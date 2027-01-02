@@ -1982,6 +1982,66 @@ mod background_and_cli_lifecycle_tests {
         );
     }
 
+    /// Verifies non-ASCII malformed URI tokens never panic on UTF-8 byte boundaries during scheme matching.
+    #[test]
+    fn deep_link_argv_parsing_handles_non_ascii_uri_tokens_without_panicking() {
+        for scheme in ["pamu", "pamu-dev"] {
+            for malformed in ["pamu:中文", "ab://中文"] {
+                let parsed = parse_launch_args_for_scheme(["pamu", malformed], scheme);
+                assert!(
+                    matches!(
+                        parsed,
+                        LaunchCommand::Desktop {
+                            mode: DesktopLaunchMode::Foreground,
+                            workspace_arg: None,
+                            deep_link: Some(DeepLinkArg::RejectedArgv { .. }),
+                        }
+                    ),
+                    "expected RejectedArgv for {malformed:?} under scheme {scheme}, got {parsed:?}"
+                );
+                let forwarded = vec!["pamu".to_string(), malformed.to_string()];
+                assert!(matches!(
+                    classify_single_instance_args_for_scheme(&forwarded, scheme),
+                    SingleInstanceAction::RejectDeepLink { .. }
+                ));
+            }
+        }
+
+        // Valid prefix with non-ASCII path passes scheme check for `"pamu"`, and rejects cleanly for `"pamu-dev"`.
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", "pamu://中文"], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw("pamu://中文".into())),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args_for_scheme(
+                &["pamu".into(), "pamu://中文".into()],
+                "pamu"
+            ),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: "pamu://中文".into(),
+            }
+        );
+        assert!(matches!(
+            parse_launch_args_for_scheme(["pamu", "pamu://中文"], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv { .. }),
+            }
+        ));
+        assert!(matches!(
+            classify_single_instance_args_for_scheme(
+                &["pamu".into(), "pamu://中文".into()],
+                "pamu-dev"
+            ),
+            SingleInstanceAction::RejectDeepLink { .. }
+        ));
+    }
+
     /// Verifies monotonic `peek`/`ack` deep-link queue survives StrictMode double-peeks, enforces
     /// `MAX_PENDING_DEEP_LINKS` drop-oldest bounds, and bypasses silent autostart on cold start.
     #[test]

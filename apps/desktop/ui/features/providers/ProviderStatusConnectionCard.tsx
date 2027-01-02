@@ -91,7 +91,7 @@ export interface ProviderStatusConnectionCardProps {
   onOpenDocs: (providerId: string) => Promise<void>;
 }
 
-// Surfaces persisted auth success or failure details inside non-OAuth / API key mode rows.
+// Surfaces persisted auth success, unauthenticated, or unknown details inside non-OAuth / API key mode rows.
 function resolveInlineAuthNote(
   active: ProviderInstanceState,
   fallbackHint: string,
@@ -120,6 +120,22 @@ function resolveInlineAuthNote(
         {detail && <p className="text-sm text-subtle-foreground">{detail}</p>}
       </div>
     );
+  }
+  if (auth?.status === "unknown") {
+    const detail = localizeProviderAuthDetail(auth.detail, t);
+    if (detail) {
+      return (
+        <div className="flex flex-col gap-0.5">
+          <ProviderStateText
+            dotClass="bg-subtle-foreground"
+            testId="provider-auth-state"
+          >
+            {t("provider.authUnknown")}
+          </ProviderStateText>
+          <p className="text-sm text-subtle-foreground">{detail}</p>
+        </div>
+      );
+    }
   }
   return fallbackHint;
 }

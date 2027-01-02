@@ -172,16 +172,16 @@ impl UsageCoordinator {
             .await
     }
 
-    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown-gated pricing
-    /// refresh only when at least one non-loopback record remained unpriced (`Unknown`).
+    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown- and
+    /// TTL-gated pricing refresh when at least one non-loopback record used `Catalog` pricing.
     pub async fn get_usage_dashboard(
         self: &Arc<Self>,
         query: UsageDashboardQuery,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let (snapshot, saw_refreshable_unknown) =
+        let (snapshot, saw_catalog_dependent_record) =
             self.get_usage_dashboard_at_inner(query, now_ms).await?;
-        if saw_refreshable_unknown {
+        if saw_catalog_dependent_record {
             self.maybe_spawn_query_pricing_refresh(now_ms);
         }
         Ok(snapshot)
@@ -197,14 +197,25 @@ impl UsageCoordinator {
         Ok(snapshot)
     }
 
-    /// Executes the dashboard query and reports whether any non-loopback record resolved as `Unknown`.
+    /// Executes the dashboard query and reports whether any non-loopback record used `Catalog` pricing.
     async fn get_usage_dashboard_at_inner(
         &self,
         query: UsageDashboardQuery,
         now_ms: i64,
     ) -> Result<(UsageDashboardSnapshot, bool), RuntimeError> {
-        let pricing = self.pricing_resolver();
-        let pricing_for_query = Arc::clone(&pricing);
+        let (pricing, override_resolver): (
+            Arc<dyn PricingResolver>,
+            Option<Arc<InstanceOverridePricingResolver>>,
+        ) = if let Some(custom) = &self.custom_pricing_resolver {
+            (Arc::clone(custom), None)
+        } else {
+            let resolver = Arc::new(InstanceOverridePricingResolver::new(
+                Arc::clone(&self.pricing_service),
+                self.instance_resolver.list_pricing_policies(),
+            ));
+            let trait_obj: Arc<dyn PricingResolver> = Arc::clone(&resolver) as _;
+            (trait_obj, Some(resolver))
+        };
         let pricing_status = self.pricing_status.read().expect("lock poisoned").clone();
         let usage_policy = self.usage_policy;
         let snapshot = self
@@ -214,12 +225,15 @@ impl UsageCoordinator {
                     &query,
                     now_ms,
                     usage_policy,
-                    pricing_for_query.as_ref(),
+                    pricing.as_ref(),
                     pricing_status,
                 )
             })
             .await?;
-        Ok((snapshot, pricing.saw_refreshable_unknown()))
+        let saw_catalog_dependent = override_resolver
+            .as_deref()
+            .is_some_and(InstanceOverridePricingResolver::saw_catalog_dependent_record);
+        Ok((snapshot, saw_catalog_dependent))
     }
 
     /// Queries cumulative token, cache-hit, and three-state cost metrics for a single active thread.

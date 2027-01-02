@@ -231,8 +231,16 @@ describe("OS unread badge derivation and host sync", () => {
       });
       expect(badgeCalls).toEqual([0, 1]);
 
-      // Pending approval on a side-chat thread raises badge to 2.
-      useThreadActivityStore.getState().syncSideChatApproval("side-1", true);
+      // Pending approval on a side-chat thread maps to its distinct parent primary thread, raising badge to 2.
+      useThreadActivityStore
+        .getState()
+        .syncSideChatApproval("side-1", true, "parent-1");
+      expect(badgeCalls).toEqual([0, 1, 2]);
+
+      // A second side-chat approval under an already-counted primary thread must NOT double-count.
+      useThreadActivityStore
+        .getState()
+        .syncSideChatApproval("side-on-approval", true, "t-approval");
       expect(badgeCalls).toEqual([0, 1, 2]);
 
       // Unread failed and unread completed threads increment unique count.
@@ -246,23 +254,24 @@ describe("OS unread badge derivation and host sync", () => {
       }));
       expect(badgeCalls).toEqual([0, 1, 2, 4]);
 
-      // Duplicate thread present in both pending and unread still counts once (no duplicate IPC).
+      // Duplicate primary threads (primary approval + unread, or side-chat parent + unread) still count once.
       useThreadActivityStore.setState((state) => ({
         unreadOutcomeByThreadId: {
           ...state.unreadOutcomeByThreadId,
           "t-approval": "completed",
+          "parent-1": "completed",
         },
-        unreadOrder: [...state.unreadOrder, "t-approval"],
+        unreadOrder: [...state.unreadOrder, "t-approval", "parent-1"],
       }));
       expect(badgeCalls).toEqual([0, 1, 2, 4]);
 
-      // Reading unread threads decrements the badge count cleanly.
+      // Reading unread threads decrements the badge count cleanly while preserving active approvals.
       useThreadActivityStore
         .getState()
-        .markThreadsViewed(["t-failed", "t-done", "t-approval"]);
+        .markThreadsViewed(["t-failed", "t-done", "t-approval", "parent-1"]);
       expect(badgeCalls).toEqual([0, 1, 2, 4, 2]);
 
-      // Clearing approvals drops the badge back to 0 so the host removes Dock badge / overlay dot.
+      // Clearing primary t-approval also removes its mapped side-chat approval; clearing side-1 drops badge to 0.
       useThreadActivityStore.getState().clearThreadActivity("t-approval");
       expect(badgeCalls).toEqual([0, 1, 2, 4, 2, 1]);
       useThreadActivityStore.getState().syncSideChatApproval("side-1", false);

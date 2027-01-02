@@ -5,7 +5,10 @@ use std::{fs, path::Path};
 
 use crate::{
     ExtensionsError,
-    extensions::{ProviderConfigRoots, SkillManageScope},
+    extensions::{
+        ProviderConfigRoots, SkillConflictEntry, SkillConflictReason, SkillManageScope,
+        SkillMutationStatus,
+    },
 };
 
 use super::{
@@ -303,4 +306,174 @@ fn sync_canonical_skill_rejects_oversized_skill_md() {
     )
     .unwrap_err();
     assert!(matches!(err, ExtensionsError::SkillPackageInvalid(_)));
+}
+
+/// Verifies `import_local_skill_for_platform` rejects an oversized (> 64 KiB) `SKILL.md` cleanly
+/// with `SkillPackageInvalid` rather than truncating mid-UTF-8 or succeeding only to fail on sync.
+#[test]
+fn import_local_skill_rejects_oversized_skill_md() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let home = tmp.path().join("home");
+    let manifest = tmp.path().join("managed-skills.json");
+    let src = tmp.path().join("huge-import-src");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&src).unwrap();
+
+    // Include multi-byte UTF-8 past the 64 KiB boundary so truncation would fail differently if present.
+    let huge = format!(
+        "---\nname: huge-import\ndescription: Oversized\n---\n{}\n",
+        "中".repeat(25 * 1024)
+    );
+    assert!(huge.len() as u64 > super::import::MAX_SKILL_MD_VALIDATE_BYTES);
+    fs::write(src.join("SKILL.md"), huge).unwrap();
+
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+    let err = import_local_skill_for_platform(
+        &src,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillPackageInvalid(_)));
+    assert!(!ws.join(".agents/skills/huge-import").exists());
+    assert!(!manifest.exists());
+}
+
+/// Verifies an unmanaged external leaf symlink inside a real `.claude/skills/` directory produces
+/// `SkillConflictReason::UnmanagedExisting` on sync and is left untouched when uninstalling the
+/// canonical `.agents/skills/<slug>` skill.
+#[test]
+fn workspace_unmanaged_external_leaf_symlink_reports_conflict_on_sync_and_is_preserved_on_uninstall()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let home = tmp.path().join("home");
+    let shared_external = tmp.path().join("shared-external").join("leaf-skill");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    write_sample_skill(&shared_external, "leaf-skill", "EXTERNAL_SHARED_BODY");
+    write_sample_skill(
+        &ws.join(".agents/skills/leaf-skill"),
+        "leaf-skill",
+        "WORKSPACE_CANONICAL_BODY",
+    );
+
+    // Real `.claude/skills/` containing an unmanaged external leaf symlink/junction.
+    let claude_leaf = ws.join(".claude").join("skills").join("leaf-skill");
+    create_dir_link(&shared_external, &claude_leaf);
+
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+    let sync_res = sync_canonical_skill_for_platform(
+        "leaf-skill",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::current(),
+    )
+    .expect("unmanaged leaf symlink inside real .claude/skills must report conflict, not error");
+    assert_eq!(sync_res.status, SkillMutationStatus::Conflict);
+    assert!(sync_res.conflicts.contains(&SkillConflictEntry {
+        provider_id: Some("claude".into()),
+        display_path: ".claude/skills/leaf-skill".into(),
+        reason: SkillConflictReason::UnmanagedExisting,
+    }));
+    assert!(
+        fs::read_to_string(shared_external.join("SKILL.md"))
+            .unwrap()
+            .contains("EXTERNAL_SHARED_BODY")
+    );
+
+    // Uninstalling `.agents/skills/leaf-skill` must succeed while leaving the unmanaged leaf untouched.
+    let uninstall_res = uninstall_canonical_skill_for_platform(
+        "leaf-skill",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("uninstall must succeed without deleting unmanaged external leaf symlink");
+    assert_eq!(uninstall_res.status, SkillMutationStatus::Applied);
+    assert!(
+        uninstall_res
+            .skipped_targets
+            .contains(&".claude/skills/leaf-skill".to_string())
+    );
+    assert!(!ws.join(".agents/skills/leaf-skill").exists());
+    assert!(fs::symlink_metadata(&claude_leaf).is_ok());
+    assert!(
+        fs::read_to_string(shared_external.join("SKILL.md"))
+            .unwrap()
+            .contains("EXTERNAL_SHARED_BODY")
+    );
+}
+
+/// Verifies importing over an unmanaged external leaf symlink at `.agents/skills/<slug>` inside
+/// a real `.agents/skills/` reports `UnmanagedExisting` and replaces only the leaf link on overwrite.
+#[test]
+fn workspace_import_over_unmanaged_ssot_leaf_symlink_conflicts_then_replaces_safely() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let home = tmp.path().join("home");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+
+    let ssot_external = tmp.path().join("shared-external").join("ssot-leaf");
+    write_sample_skill(&ssot_external, "ssot-leaf", "SSOT_EXTERNAL_KEEP");
+    let ssot_leaf = ws.join(".agents").join("skills").join("ssot-leaf");
+    create_dir_link(&ssot_external, &ssot_leaf);
+
+    let incoming = tmp.path().join("incoming-ssot-leaf");
+    write_sample_skill(&incoming, "ssot-leaf", "NEW_IMPORT_BODY");
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    let import_conflict = import_local_skill_for_platform(
+        &incoming,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::current(),
+    )
+    .expect("import over unmanaged leaf symlink at SSOT must report conflict");
+    assert_eq!(import_conflict.status, SkillMutationStatus::Conflict);
+    assert!(import_conflict.conflicts.contains(&SkillConflictEntry {
+        provider_id: None,
+        display_path: ".agents/skills/ssot-leaf".into(),
+        reason: SkillConflictReason::UnmanagedExisting,
+    }));
+
+    let import_applied = import_local_skill_for_platform(
+        &incoming,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("import overwrite must replace SSOT leaf symlink without touching external target");
+    assert_eq!(import_applied.status, SkillMutationStatus::Applied);
+    assert!(
+        fs::read_to_string(ssot_leaf.join("SKILL.md"))
+            .unwrap()
+            .contains("NEW_IMPORT_BODY")
+    );
+    assert!(
+        fs::read_to_string(ssot_external.join("SKILL.md"))
+            .unwrap()
+            .contains("SSOT_EXTERNAL_KEEP")
+    );
 }

@@ -240,12 +240,14 @@ export function ModelPickerHeader({
 export function ModelPickerInstanceList({
   switcher,
   compactSubmenu = false,
+  hideHighQuotaHint = false,
   nowMs,
   onBack,
   onOpenProviderSettings,
 }: {
   switcher: ProviderInstanceSwitchControl;
   compactSubmenu?: boolean;
+  hideHighQuotaHint?: boolean;
   nowMs?: number;
   onBack: () => void;
   onOpenProviderSettings?: () => void;
@@ -295,11 +297,11 @@ export function ModelPickerInstanceList({
           )}
         </div>
       )}
-      {!compactSubmenu && activeHighUsage && (
+      {!hideHighQuotaHint && activeHighUsage && (
         <HighQuotaSwitchHint
           highUsage={activeHighUsage}
           canSwitch={switcher.options.length > 1}
-          className="mt-1.5"
+          className={compactSubmenu ? undefined : "mt-1.5"}
         />
       )}
       <div

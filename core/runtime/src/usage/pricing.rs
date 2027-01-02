@@ -363,11 +363,13 @@ impl PricingCatalogService {
 }
 
 /// Query-scoped `PricingResolver` combining `PricingCatalogService` with a point-in-time snapshot
-/// of per-instance pricing policies while tracking whether any non-loopback `Unknown` turn appeared.
+/// of per-instance pricing policies while tracking whether any non-loopback catalog-dependent or
+/// `Unknown` turn appeared.
 pub(crate) struct InstanceOverridePricingResolver {
     catalog: Arc<PricingCatalogService>,
     policies: HashMap<String, InstancePricingPolicy>,
     saw_refreshable_unknown: AtomicBool,
+    saw_catalog_dependent_record: AtomicBool,
 }
 
 impl InstanceOverridePricingResolver {
@@ -380,7 +382,13 @@ impl InstanceOverridePricingResolver {
             catalog,
             policies,
             saw_refreshable_unknown: AtomicBool::new(false),
+            saw_catalog_dependent_record: AtomicBool::new(false),
         }
+    }
+
+    /// Returns whether any resolved record belonged to a non-loopback endpoint using `Catalog` pricing.
+    pub(crate) fn saw_catalog_dependent_record(&self) -> bool {
+        self.saw_catalog_dependent_record.load(Ordering::Acquire)
     }
 }
 
@@ -398,6 +406,16 @@ impl PricingResolver for InstanceOverridePricingResolver {
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .and_then(|id| self.policies.get(id));
+        let is_loopback = policy.is_some_and(|pol| pol.is_loopback_endpoint);
+        let trimmed_model = model_id.map(str::trim).filter(|m| !m.is_empty());
+        let model_pricing = match (policy, trimmed_model) {
+            (Some(pol), Some(model)) => pol.resolve_model_pricing(model),
+            _ => CustomModelPricing::Catalog,
+        };
+        if !is_loopback && matches!(model_pricing, CustomModelPricing::Catalog) {
+            self.saw_catalog_dependent_record
+                .store(true, Ordering::Release);
+        }
         let resolved = self.catalog.resolve_record_cost_with_policy(
             provider,
             model_id,
@@ -405,9 +423,7 @@ impl PricingResolver for InstanceOverridePricingResolver {
             reported_cost_nanodollars,
             policy,
         );
-        if resolved.confidence == CostConfidence::Unknown
-            && !policy.is_some_and(|pol| pol.is_loopback_endpoint)
-        {
+        if resolved.confidence == CostConfidence::Unknown && !is_loopback {
             self.saw_refreshable_unknown.store(true, Ordering::Release);
         }
         resolved

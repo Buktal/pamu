@@ -846,18 +846,51 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     expect(enHighListHtml).toContain("85% left");
     expect(enHighListHtml).toContain("92%");
 
-    // Compact floating submenu omits duplicate high-quota hint since parent ModelPickerContent already renders it.
-    const compactSubmenuHtml = renderToStaticMarkup(
+    // Floating hover submenu passes hideHighQuotaHint so parent ModelPickerContent does not duplicate the warning.
+    const hoverSubmenuHtml = renderToStaticMarkup(
       createElement(ModelPickerInstanceList, {
         compactSubmenu: true,
+        hideHighQuotaHint: true,
         nowMs: fixedNowMs,
         onBack: () => {},
         switcher: highQuotaSwitcher,
       }),
     );
-    expect(compactSubmenuHtml).not.toContain(
+    expect(hoverSubmenuHtml).not.toContain(
       'data-testid="model-picker-high-quota-hint"',
     );
+
+    // Single-view modelCatalogDisabled popover uses compactSubmenu without hideHighQuotaHint and keeps the >=90% warning visible.
+    const catalogDisabledHtml = renderToStaticMarkup(
+      createElement(ModelPickerContent, {
+        providerLabel: "Codex Hot",
+        nowMs: fixedNowMs,
+        snapshot: {
+          models: [],
+          slashCommands: [],
+          fetchedAt: 1_500,
+          stale: false,
+          error: null,
+        },
+        isLoading: false,
+        isRefreshing: false,
+        modelId: null,
+        reasoningEffort: null,
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+        modelCatalogDisabled: true,
+        providerSwitcher: highQuotaSwitcher,
+      }),
+    );
+    expect(catalogDisabledHtml).toContain(
+      'data-testid="model-picker-instance-list"',
+    );
+    expect(catalogDisabledHtml).toContain(
+      'data-testid="model-picker-high-quota-hint"',
+    );
+    expect(catalogDisabledHtml).toContain("92%");
 
     const highTriggerHtml = renderToStaticMarkup(
       createElement(ModelPickerPopover, {

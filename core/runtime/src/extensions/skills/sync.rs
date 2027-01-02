@@ -448,22 +448,54 @@ pub(crate) fn verify_workspace_path_contained(
     Ok(())
 }
 
+/// Verifies that the parent directory of `target_path` resolves strictly inside `canonical_base`
+/// and that `target_path` adds one normal leaf component without following a leaf symlink.
+pub(crate) fn verify_workspace_parent_contained(
+    canonical_base: &Path,
+    target_path: &Path,
+) -> Result<(), ExtensionsError> {
+    let parent = target_path.parent().ok_or_else(|| {
+        ExtensionsError::SkillUnsafePath(
+            "Workspace skill path is missing a parent directory".into(),
+        )
+    })?;
+    let leaf = target_path.strip_prefix(parent).map_err(|_| {
+        ExtensionsError::SkillUnsafePath(
+            "Workspace skill path is outside its parent directory".into(),
+        )
+    })?;
+    let mut leaf_components = leaf.components();
+    if !matches!(
+        (leaf_components.next(), leaf_components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return Err(ExtensionsError::SkillUnsafePath(
+            "Workspace skill leaf name contains an unsafe path component".into(),
+        ));
+    }
+    verify_workspace_path_contained(canonical_base, parent)
+}
+
 /// Deploys one non-native CLI target from `canonical_ssot` using the platform strategy,
-/// enforcing workspace boundary containment when `workspace_boundary` is `Some`.
+/// enforcing workspace boundary containment on the target's parent directory when
+/// `workspace_boundary` is `Some` so unmanaged leaf symlinks are replaced without traversal.
 pub(crate) fn deploy_sync_target(
     target: &ResolvedSyncTarget,
     canonical_ssot: &Path,
     workspace_boundary: Option<&Path>,
 ) -> Result<SkillSyncMethod, ExtensionsError> {
-    if let Some(boundary) = workspace_boundary {
-        verify_workspace_path_contained(boundary, &target.target_path)?;
-    }
     let parent = target.target_path.parent().ok_or_else(|| {
         ExtensionsError::InvalidConfig("Sync target path has no parent directory".into())
     })?;
+    if let Some(boundary) = workspace_boundary {
+        verify_workspace_parent_contained(boundary, &target.target_path)?;
+    }
     fs::create_dir_all(parent).map_err(|err| {
         ExtensionsError::InvalidConfig(format!("Failed to create CLI skills directory: {err}"))
     })?;
+    if let Some(boundary) = workspace_boundary {
+        verify_workspace_path_contained(boundary, parent)?;
+    }
 
     if target.uses_real_copy {
         copy_directory_atomic(canonical_ssot, &target.target_path)?;

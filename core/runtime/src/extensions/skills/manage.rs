@@ -6,9 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_platform::{
-    fs_atomic::{BoundedFileReadError, read_bounded_regular_file},
-    paths::{is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path},
+use pamu_platform::paths::{
+    is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path,
 };
 
 use crate::{
@@ -23,23 +22,22 @@ use crate::{
 
 use super::{
     hash::{hash_skill_directory, try_hash_skill_directory},
-    import::{StagedSkillPackage, stage_local_skill_package, validate_skill_slug},
+    import::{
+        StagedSkillPackage, read_validated_skill_name, stage_local_skill_package,
+        validate_skill_slug,
+    },
     manifest::{
         ManagedSkillRecord, ManagedSkillsManifest, ManagedSyncedTarget,
         load_managed_skills_manifest_for_write, normalize_manifest_path_key,
         save_managed_skills_manifest,
     },
-    parse_skill_frontmatter,
     sync::{
         CLI_SKILL_SYNC_MATRIX, HostPlatform, ResolvedSyncTarget, SkillSyncStrategy,
         copy_directory_atomic, deploy_sync_target, find_recorded_target,
         inspect_sync_target_conflict, link_points_to_target, remove_entry_no_follow,
-        resolve_sync_targets, verify_workspace_path_contained,
+        resolve_sync_targets, verify_workspace_parent_contained, verify_workspace_path_contained,
     },
 };
-
-/// Maximum `SKILL.md` bytes read during canonical skill frontmatter validation (64 KiB).
-const MAX_CANONICAL_SKILL_MD_BYTES: u64 = 64 * 1024;
 
 /// Imports a local folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs.
 pub fn import_local_skill_with_roots(
@@ -408,8 +406,8 @@ impl SkillScopeContext {
     }
 }
 
-/// Verifies `.agents`, `.agents/skills`, `ssot_target`, and every CLI sync target path resolve
-/// strictly inside `canonical_base` for `Workspace` scope before any mutation or deletion.
+/// Verifies `.agents/skills` and every CLI sync target parent directory resolve strictly inside
+/// `canonical_base` for `Workspace` scope without following unmanaged leaf symlinks.
 fn validate_workspace_boundaries(
     scope_ctx: &SkillScopeContext,
     ssot_target: &Path,
@@ -418,9 +416,9 @@ fn validate_workspace_boundaries(
     let Some(boundary) = scope_ctx.workspace_boundary() else {
         return Ok(());
     };
-    verify_workspace_path_contained(boundary, ssot_target)?;
+    verify_workspace_parent_contained(boundary, ssot_target)?;
     for target in targets {
-        verify_workspace_path_contained(boundary, &target.target_path)?;
+        verify_workspace_parent_contained(boundary, &target.target_path)?;
     }
     Ok(())
 }
@@ -529,35 +527,6 @@ fn resolve_existing_ssot_dir(
         )));
     }
     Ok(canonical_target)
-}
-
-/// Reads and parses `SKILL.md` inside an existing canonical skill directory without following
-/// symlinks or exceeding the bounded 64 KiB validation cap.
-fn read_validated_skill_name(
-    canonical_ssot: &Path,
-    fallback_slug: &str,
-) -> Result<String, ExtensionsError> {
-    let skill_md_path = canonical_ssot.join("SKILL.md");
-    let raw =
-        read_bounded_regular_file(&skill_md_path, MAX_CANONICAL_SKILL_MD_BYTES).map_err(|err| {
-            match err {
-                BoundedFileReadError::NotRegularFile => ExtensionsError::SkillUnsafePath(
-                    "SKILL.md must be a regular non-symlink file".into(),
-                ),
-                BoundedFileReadError::TooLarge => ExtensionsError::SkillPackageInvalid(
-                    "SKILL.md exceeds the 64 KiB metadata validation cap".into(),
-                ),
-                BoundedFileReadError::Io(io_err) => {
-                    ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {io_err}"))
-                }
-            }
-        })?;
-    let content = String::from_utf8(raw).map_err(|_| {
-        ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
-    })?;
-    let parsed = parse_skill_frontmatter(&content, fallback_slug)
-        .map_err(ExtensionsError::SkillPackageInvalid)?;
-    Ok(parsed.name)
 }
 
 /// Deploys all non-native targets and records skipped native-`.agents/skills` CLIs in matrix order.

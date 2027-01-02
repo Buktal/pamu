@@ -14,7 +14,10 @@ use std::{
 use base64::Engine as _;
 use reqwest::Certificate;
 
-use crate::fs_atomic::{BoundedFileReadError, read_bounded_regular_file, write_bytes_atomic};
+use crate::{
+    fs_atomic::{BoundedFileReadError, read_bounded_regular_file, write_bytes_atomic},
+    paths::{LocalPathError, resolve_local_canonical_path},
+};
 
 /// Maximum character length permitted for a persisted custom CA certificate path.
 pub const MAX_CUSTOM_CA_CERT_PATH_CHARS: usize = 1024;
@@ -94,21 +97,43 @@ pub fn parse_custom_ca_pem_bytes(bytes: &[u8]) -> Result<LoadedCustomCaCerts, St
     })
 }
 
-/// Reads a bounded regular `.pem` file (`<= 2 MiB`) and parses its X.509 certificates strictly.
+/// Reads a bounded regular `.pem` file (`<= 2 MiB`), resolving legitimate local symlinks before
+/// opening while keeping network-path, symlink-cycle, FIFO, and size bounds intact.
 pub fn load_custom_ca_pem_file(path: &Path) -> Result<LoadedCustomCaCerts, String> {
+    let (canonical, _) = resolve_local_canonical_path(path).map_err(|err| match err {
+        LocalPathError::NetworkPath => {
+            "Custom CA certificate path must point to a local file, not a network path".to_string()
+        }
+        LocalPathError::TooManyHops => {
+            "Custom CA certificate path contains too many symlink levels".to_string()
+        }
+        LocalPathError::AboveRoot => {
+            "Custom CA certificate path traverses above the filesystem root".to_string()
+        }
+        LocalPathError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => {
+            "Custom CA certificate file does not exist".to_string()
+        }
+        LocalPathError::Io(_) => "Could not read custom CA certificate file".to_string(),
+    })?;
     let bytes =
-        read_bounded_regular_file(path, MAX_CUSTOM_CA_CERT_BYTES).map_err(|err| match err {
-            BoundedFileReadError::TooLarge => {
-                "Custom CA certificate file exceeds the 2 MiB size limit".to_string()
-            }
-            BoundedFileReadError::NotRegularFile => {
-                "Custom CA certificate path must point to a regular file".to_string()
-            }
-            BoundedFileReadError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => {
-                "Custom CA certificate file does not exist".to_string()
-            }
-            BoundedFileReadError::Io(_) => "Could not read custom CA certificate file".to_string(),
-        })?;
+        read_bounded_regular_file(&canonical, MAX_CUSTOM_CA_CERT_BYTES).map_err(
+            |err| match err {
+                BoundedFileReadError::TooLarge => {
+                    "Custom CA certificate file exceeds the 2 MiB size limit".to_string()
+                }
+                BoundedFileReadError::NotRegularFile => {
+                    "Custom CA certificate path must point to a regular file".to_string()
+                }
+                BoundedFileReadError::Io(io_err)
+                    if io_err.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    "Custom CA certificate file does not exist".to_string()
+                }
+                BoundedFileReadError::Io(_) => {
+                    "Could not read custom CA certificate file".to_string()
+                }
+            },
+        )?;
     parse_custom_ca_pem_bytes(&bytes)
 }
 

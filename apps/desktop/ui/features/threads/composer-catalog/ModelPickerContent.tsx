@@ -118,6 +118,7 @@ function ModelPickerProviderSubmenu({
         <ModelPickerInstanceList
           switcher={switcher}
           compactSubmenu
+          hideHighQuotaHint
           nowMs={nowMs}
           onBack={onClose}
           onOpenProviderSettings={onOpenProviderSettings}

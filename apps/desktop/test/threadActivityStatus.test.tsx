@@ -15,6 +15,7 @@ import { I18nextProvider } from "react-i18next";
 import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
 import i18n from "@/i18n";
 import {
+  countUnreadAttentionThreads,
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
   useThreadActivityStore,
@@ -501,14 +502,58 @@ describe("sidebar thread activity store & status dots", () => {
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
     ).toBe("idle");
 
-    // Explicit side-chat approval tracking resolves to pending-approval until cleared.
-    store.syncSideChatApproval("side-1", true);
+    // Explicit side-chat approval maps child -> parent so both resolve pending-approval without double-counting.
+    expect(store.syncSideChatApproval("side-1", true, "parent-1")).toEqual({
+      notify: "approval",
+    });
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId,
+    ).toEqual({ "side-1": "parent-1" });
     expect(
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
     ).toBe("pending-approval");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-1"),
+    ).toBe("pending-approval");
+    expect(countUnreadAttentionThreads(useThreadActivityStore.getState())).toBe(
+      1,
+    );
+    expect(store.syncSideChatApproval("side-1", true, "parent-1")).toEqual({
+      notify: null,
+    });
+    // Missing parentThreadId is ignored without polluting unread counts.
+    expect(store.syncSideChatApproval("side-orphan", true)).toEqual({
+      notify: null,
+    });
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId[
+        "side-orphan"
+      ],
+    ).toBeUndefined();
+
     store.syncSideChatApproval("side-1", false);
     expect(
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
     ).toBe("idle");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-1"),
+    ).toBe("idle");
+    expect(countUnreadAttentionThreads(useThreadActivityStore.getState())).toBe(
+      0,
+    );
+
+    // Clearing a parent thread also drops all pending side-chat approvals mapped to it.
+    store.syncSideChatApproval("side-2", true, "parent-1");
+    store.syncSideChatApproval("side-other", true, "parent-2");
+    store.clearThreadActivity("parent-1");
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId,
+    ).toEqual({ "side-other": "parent-2" });
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-1"),
+    ).toBe("idle");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-2"),
+    ).toBe("pending-approval");
   });
 });

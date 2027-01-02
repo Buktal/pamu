@@ -456,11 +456,10 @@ function useConflictAgentHandoff(
   };
 }
 
-// Tracks auto-refresh nonces for History and Branch vs Base views when HEAD/base metadata changes.
+// Tracks History auto-refresh and explicit manual refresh nonces alongside the derived branch signature.
 function useAuxViewRefreshNonces(
   status: ReturnType<typeof useChangesStoreState>["status"],
   historyMode: boolean,
-  branchVsBaseMode: boolean,
 ) {
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
   const [branchRefreshNonce, setBranchRefreshNonce] = useState(0);
@@ -474,14 +473,6 @@ function useAuxViewRefreshNonces(
   }, [historyMode, headSignature]);
 
   const branchSignature = `${headSignature}:${status?.summary.defaultBranch ?? ""}:${status?.summary.aheadCount ?? 0}:${status?.summary.behindCount ?? 0}`;
-  const prevBranchSigRef = useRef(branchSignature);
-  useEffect(() => {
-    if (!branchVsBaseMode || prevBranchSigRef.current === branchSignature) {
-      return;
-    }
-    prevBranchSigRef.current = branchSignature;
-    setBranchRefreshNonce((n) => n + 1);
-  }, [branchVsBaseMode, branchSignature]);
 
   const refreshAuxViews = useCallback(() => {
     setHistoryRefreshNonce((n) => n + 1);
@@ -610,11 +601,7 @@ export function useWorkspaceChangesPane(
 
   const historyMode = paneMode === "history";
   const branchVsBaseMode = paneMode === "branch_vs_base";
-  const aux = useAuxViewRefreshNonces(
-    storeState.status,
-    historyMode,
-    branchVsBaseMode,
-  );
+  const aux = useAuxViewRefreshNonces(storeState.status, historyMode);
   const commentCounts = useChangesCommentCounts(executionRoot);
   const workingSelection = useWorkingTreeFilteredSelection({
     active: paneMode === "working",

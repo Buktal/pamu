@@ -9,7 +9,9 @@ use std::{
 };
 
 use pamu_platform::{
-    fs_atomic::{TempDir, create_ephemeral_temp_dir},
+    fs_atomic::{
+        BoundedFileReadError, TempDir, create_ephemeral_temp_dir, read_bounded_regular_file,
+    },
     paths::{
         LocalPathError, is_symlink_or_name_surrogate, is_within_canonical_root,
         resolve_local_canonical_path,
@@ -24,7 +26,7 @@ use super::{
 };
 
 /// Maximum `SKILL.md` bytes read during frontmatter validation (64 KiB).
-const MAX_SKILL_MD_VALIDATE_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_SKILL_MD_VALIDATE_BYTES: u64 = 64 * 1024;
 /// Maximum character length allowed for a canonical skill folder slug.
 const MAX_SKILL_SLUG_CHARS: usize = 64;
 /// Maximum central-directory entries inspected in a single `.zip` archive to prevent zip-entry DoS.
@@ -622,40 +624,55 @@ pub(crate) fn is_skill_md_name(name: &str) -> bool {
     }
 }
 
+/// Reads and parses `SKILL.md` inside `skill_dir` without following symlinks or exceeding the
+/// bounded 64 KiB validation cap, returning the parsed frontmatter display name.
+pub(crate) fn read_validated_skill_name(
+    skill_dir: &Path,
+    fallback_name: &str,
+) -> Result<String, ExtensionsError> {
+    let skill_md_path = skill_dir.join("SKILL.md");
+    let raw =
+        read_bounded_regular_file(&skill_md_path, MAX_SKILL_MD_VALIDATE_BYTES).map_err(|err| {
+            match err {
+                BoundedFileReadError::NotRegularFile => ExtensionsError::SkillUnsafePath(
+                    "SKILL.md must be a regular non-symlink file".into(),
+                ),
+                BoundedFileReadError::TooLarge => ExtensionsError::SkillPackageInvalid(
+                    "SKILL.md exceeds the 64 KiB metadata validation cap".into(),
+                ),
+                BoundedFileReadError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
+                    ExtensionsError::SkillPackageInvalid(
+                        "Skill package is missing a root SKILL.md".into(),
+                    )
+                }
+                BoundedFileReadError::Io(io_err) => {
+                    ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {io_err}"))
+                }
+            }
+        })?;
+    let content = String::from_utf8(raw).map_err(|_| {
+        ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
+    })?;
+    let parsed = parse_skill_frontmatter(&content, fallback_name)
+        .map_err(ExtensionsError::SkillPackageInvalid)?;
+    Ok(parsed.name)
+}
+
 /// Validates root `SKILL.md` frontmatter, derives the canonical slug, and computes directory SHA-256.
 fn finalize_staged_package(
     temp_dir: TempDir,
     staged_root: PathBuf,
     fallback_stem: &str,
 ) -> Result<StagedSkillPackage, ExtensionsError> {
-    let skill_md_path = staged_root.join("SKILL.md");
-    let skill_md_meta = fs::symlink_metadata(&skill_md_path).map_err(|_| {
-        ExtensionsError::SkillPackageInvalid("Skill package is missing a root SKILL.md".into())
-    })?;
-    if !skill_md_meta.is_file() {
-        return Err(ExtensionsError::SkillPackageInvalid(
-            "Skill package SKILL.md must be a regular file".into(),
-        ));
-    }
-    let mut raw = Vec::new();
-    File::open(&skill_md_path)
-        .and_then(|file| file.take(MAX_SKILL_MD_VALIDATE_BYTES).read_to_end(&mut raw))
-        .map_err(|err| {
-            ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {err}"))
-        })?;
-    let content = String::from_utf8(raw).map_err(|_| {
-        ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
-    })?;
-    let parsed = parse_skill_frontmatter(&content, fallback_stem)
-        .map_err(ExtensionsError::SkillPackageInvalid)?;
-    let skill_slug = derive_skill_slug(&parsed.name, fallback_stem)?;
+    let skill_name = read_validated_skill_name(&staged_root, fallback_stem)?;
+    let skill_slug = derive_skill_slug(&skill_name, fallback_stem)?;
     let content_hash = hash_skill_directory(&staged_root)?;
 
     Ok(StagedSkillPackage {
         _temp_dir: temp_dir,
         staged_root,
         skill_slug,
-        skill_name: parsed.name,
+        skill_name,
         content_hash,
     })
 }

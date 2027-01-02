@@ -240,7 +240,7 @@ function useProviderProbeSync(
   );
 
   const recheckAll = useCallback(async () => {
-    await Promise.all(
+    await Promise.allSettled(
       orderedConfigs.map((instance) => {
         if (!instance.enabled) return Promise.resolve();
         const fingerprint = computeInstanceProbeFingerprint(instance);

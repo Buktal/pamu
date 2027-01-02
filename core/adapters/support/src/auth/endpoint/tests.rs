@@ -1542,7 +1542,7 @@ async fn dry_run_gemini_connection_probe_distinguishes_200_404_405_and_401() {
 }
 
 #[tokio::test]
-async fn models_unsupported_404_405_marks_auth_authenticated_and_falls_back_to_custom_models() {
+async fn models_unsupported_404_405_marks_auth_unknown_and_falls_back_to_custom_models() {
     use pamu_provider_api::{CustomModelConfig, ProviderError};
 
     let custom_models = vec![CustomModelConfig {
@@ -1569,9 +1569,10 @@ async fn models_unsupported_404_405_marks_auth_authenticated_and_falls_back_to_c
         let auth = probe_api_endpoint_auth(&ep, &[]).await;
         assert_eq!(
             auth,
-            ProviderAuthStatus::Authenticated {
-                label: Some("Anthropic API Key".into()),
-                account: None,
+            ProviderAuthStatus::Unknown {
+                detail: Some(format!(
+                    "API endpoint returned HTTP {code_str}; /models is unavailable"
+                )),
             }
         );
 

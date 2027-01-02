@@ -172,8 +172,9 @@ pub(super) fn map_transport_error_to_result(
 }
 
 /// Performs a real, bounded-timeout authenticated probe against `endpoint`, returning
-/// `Authenticated` on a valid JSON models response or a reachable relay whose `/models`
-/// endpoint is unsupported (`404`/`405`), and `Unauthenticated` with a redacted detail otherwise.
+/// `Authenticated` on a valid JSON models response, `Unknown` when `/models` is unsupported
+/// (`404`/`405`) so credentials are not falsely marked verified, and `Unauthenticated` with a
+/// redacted detail otherwise.
 pub async fn probe_api_endpoint_auth(
     endpoint: &ConfiguredApiEndpoint,
     secret_values: &[String],
@@ -186,10 +187,15 @@ pub async fn probe_api_endpoint_auth(
     )
     .await
     {
-        EndpointProbeOutcome::Connected { .. } | EndpointProbeOutcome::ModelsUnsupported { .. } => {
-            ProviderAuthStatus::Authenticated {
-                label: Some(endpoint.auth_label.clone()),
-                account: None,
+        EndpointProbeOutcome::Connected { .. } => ProviderAuthStatus::Authenticated {
+            label: Some(endpoint.auth_label.clone()),
+            account: None,
+        },
+        EndpointProbeOutcome::ModelsUnsupported { http_status, .. } => {
+            ProviderAuthStatus::Unknown {
+                detail: Some(format!(
+                    "API endpoint returned HTTP {http_status}; /models is unavailable"
+                )),
             }
         }
         outcome => {

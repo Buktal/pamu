@@ -35,7 +35,7 @@ export interface ThreadActivitySnapshotOutcome {
 export interface ThreadActivityStoreState {
   runningThreadIds: Record<string, true>;
   pendingApprovalThreadIds: Record<string, true>;
-  pendingSideChatApprovalByThreadId: Record<string, true>;
+  pendingSideChatApprovalByThreadId: Record<string, string>;
   unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
   unreadOrder: string[];
   applyThreadActivityEvent: (
@@ -50,8 +50,9 @@ export interface ThreadActivityStoreState {
     windowFocused?: boolean,
   ) => ThreadActivitySnapshotOutcome;
   syncSideChatApproval: (
-    threadId: string,
+    childThreadId: string,
     hasPending: boolean,
+    parentThreadId?: string | null,
   ) => ThreadActivitySnapshotOutcome;
   markThreadViewed: (threadId: string) => void;
   markThreadsViewed: (threadIds: readonly string[]) => void;
@@ -71,7 +72,8 @@ export function resolveThreadLiveStatus(
 ): ThreadLiveStatus {
   if (
     state.pendingApprovalThreadIds[threadId] ||
-    state.pendingSideChatApprovalByThreadId[threadId]
+    state.pendingSideChatApprovalByThreadId[threadId] ||
+    Object.values(state.pendingSideChatApprovalByThreadId).includes(threadId)
   ) {
     return "pending-approval";
   }
@@ -82,7 +84,7 @@ export function resolveThreadLiveStatus(
   return "idle";
 }
 
-// Counts unique threads requiring attention across pending approvals (primary + side chat) and unread outcomes.
+// Counts unique primary threads requiring attention across pending approvals (primary + side chat) and unread outcomes.
 export function countUnreadAttentionThreads(
   state: Pick<
     ThreadActivityStoreState,
@@ -93,8 +95,10 @@ export function countUnreadAttentionThreads(
 ): number {
   const unique = new Set<string>();
   for (const id of Object.keys(state.pendingApprovalThreadIds)) unique.add(id);
-  for (const id of Object.keys(state.pendingSideChatApprovalByThreadId)) {
-    unique.add(id);
+  for (const parentId of Object.values(
+    state.pendingSideChatApprovalByThreadId,
+  )) {
+    unique.add(parentId);
   }
   for (const id of Object.keys(state.unreadOutcomeByThreadId)) unique.add(id);
   return unique.size;
@@ -249,6 +253,72 @@ function commitTransition(
   return { notify };
 }
 
+// Applies one side-chat approval state update mapping childThreadId -> parentThreadId.
+function commitSideChatApproval(
+  get: () => ThreadActivityStoreState,
+  set: (
+    partial:
+      | Partial<ThreadActivityStoreState>
+      | ((
+          state: ThreadActivityStoreState,
+        ) => Partial<ThreadActivityStoreState>),
+  ) => void,
+  childThreadId: string,
+  hasPending: boolean,
+  parentThreadId?: string | null,
+): ThreadActivitySnapshotOutcome {
+  const existingParent = get().pendingSideChatApprovalByThreadId[childThreadId];
+  const hadPending = Boolean(existingParent);
+  if (!hasPending) {
+    if (!hadPending) return { notify: null };
+    set((state) => {
+      const next = { ...state.pendingSideChatApprovalByThreadId };
+      delete next[childThreadId];
+      return { pendingSideChatApprovalByThreadId: next };
+    });
+    return { notify: null };
+  }
+  const normalizedParentId = parentThreadId?.trim() || null;
+  if (!normalizedParentId || existingParent === normalizedParentId) {
+    return { notify: null };
+  }
+  set((state) => ({
+    pendingSideChatApprovalByThreadId: {
+      ...state.pendingSideChatApprovalByThreadId,
+      [childThreadId]: normalizedParentId,
+    },
+  }));
+  return { notify: !hadPending ? "approval" : null };
+}
+
+// Removes all running, approval, side-chat, and unread entries associated with `threadId`.
+function pruneClearedThreadActivity(
+  state: ThreadActivityStoreState,
+  threadId: string,
+): Partial<ThreadActivityStoreState> {
+  const runningThreadIds = { ...state.runningThreadIds };
+  const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
+  const pendingSideChatApprovalByThreadId = {
+    ...state.pendingSideChatApprovalByThreadId,
+  };
+  delete runningThreadIds[threadId];
+  delete pendingApprovalThreadIds[threadId];
+  delete pendingSideChatApprovalByThreadId[threadId];
+  for (const [childId, parentId] of Object.entries(
+    pendingSideChatApprovalByThreadId,
+  )) {
+    if (parentId === threadId) {
+      delete pendingSideChatApprovalByThreadId[childId];
+    }
+  }
+  return {
+    runningThreadIds,
+    pendingApprovalThreadIds,
+    pendingSideChatApprovalByThreadId,
+    ...removeUnread(state.unreadOutcomeByThreadId, state.unreadOrder, threadId),
+  };
+}
+
 export const useThreadActivityStore = create<ThreadActivityStoreState>(
   (set, get) => ({
     runningThreadIds: {},
@@ -262,11 +332,7 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       activeViewedThreadId,
       windowFocused = true,
     ) => {
-      if (event.sideChatParentThreadId) {
-        get().clearThreadActivity(event.threadId);
-        return { notify: null };
-      }
-      if (event.status === "idle") {
+      if (event.sideChatParentThreadId || event.status === "idle") {
         get().clearThreadActivity(event.threadId);
         return { notify: null };
       }
@@ -305,21 +371,14 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       });
     },
 
-    syncSideChatApproval: (threadId, hasPending) => {
-      const hadPending = Boolean(
-        get().pendingSideChatApprovalByThreadId[threadId],
-      );
-      if (hadPending === hasPending) {
-        return { notify: null };
-      }
-      set((state) => {
-        const next = { ...state.pendingSideChatApprovalByThreadId };
-        if (hasPending) next[threadId] = true;
-        else delete next[threadId];
-        return { pendingSideChatApprovalByThreadId: next };
-      });
-      return { notify: !hadPending && hasPending ? "approval" : null };
-    },
+    syncSideChatApproval: (childThreadId, hasPending, parentThreadId) =>
+      commitSideChatApproval(
+        get,
+        set,
+        childThreadId,
+        hasPending,
+        parentThreadId,
+      ),
 
     markThreadViewed: (threadId) => {
       const state = get();
@@ -354,26 +413,7 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
     },
 
     clearThreadActivity: (threadId) => {
-      set((state) => {
-        const runningThreadIds = { ...state.runningThreadIds };
-        const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
-        const pendingSideChatApprovalByThreadId = {
-          ...state.pendingSideChatApprovalByThreadId,
-        };
-        delete runningThreadIds[threadId];
-        delete pendingApprovalThreadIds[threadId];
-        delete pendingSideChatApprovalByThreadId[threadId];
-        return {
-          runningThreadIds,
-          pendingApprovalThreadIds,
-          pendingSideChatApprovalByThreadId,
-          ...removeUnread(
-            state.unreadOutcomeByThreadId,
-            state.unreadOrder,
-            threadId,
-          ),
-        };
-      });
+      set((state) => pruneClearedThreadActivity(state, threadId));
     },
   }),
 );

@@ -176,8 +176,10 @@ fn classify_protocol_argv(tail: &[String], expected_scheme: &str) -> Option<Deep
     let uri_token = tail.iter().find(|arg| is_uri_scheme_token(arg))?;
     let expected_prefix = format!("{expected_scheme}://");
     if tail.len() == 1
-        && uri_token.len() >= expected_prefix.len()
-        && uri_token[..expected_prefix.len()].eq_ignore_ascii_case(&expected_prefix)
+        && uri_token
+            .as_bytes()
+            .get(..expected_prefix.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(expected_prefix.as_bytes()))
     {
         Some(DeepLinkArg::Raw(uri_token.clone()))
     } else {

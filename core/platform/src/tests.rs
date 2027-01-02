@@ -1676,6 +1676,56 @@ w7iyKU0=\n\
         assert_eq!(loaded.certs.len(), 1);
     }
 
+    /// Verifies `load_custom_ca_pem_file` loads a `.pem` bundle through legitimate local symlinks
+    /// (and Windows directory junctions) while still rejecting network paths.
+    #[test]
+    fn loads_custom_ca_pem_through_local_symlink() {
+        use crate::http::load_custom_ca_pem_file;
+
+        let dir = tempfile::tempdir().unwrap();
+        let real_dir = dir.path().join("certs-real");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        let real_pem = real_dir.join("enterprise-root.pem");
+        std::fs::write(&real_pem, TEST_ENTERPRISE_ROOT_CA_PEM.as_bytes()).unwrap();
+
+        // Direct file symlink (gracefully skipped on Windows when unprivileged).
+        let link_pem = dir.path().join("cert-link.pem");
+        #[cfg(unix)]
+        let file_symlink_created = {
+            std::os::unix::fs::symlink(&real_pem, &link_pem).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let file_symlink_created = match std::os::windows::fs::symlink_file(&real_pem, &link_pem) {
+            Ok(()) => true,
+            Err(err)
+                if err.raw_os_error() == Some(1314)
+                    || err.kind() == std::io::ErrorKind::PermissionDenied =>
+            {
+                false
+            }
+            Err(err) => panic!("unexpected symlink_file error: {err}"),
+        };
+        if file_symlink_created {
+            let loaded =
+                load_custom_ca_pem_file(&link_pem).expect("symlinked .pem bundle must load");
+            assert_eq!(loaded.certs.len(), 1);
+        }
+
+        // Symlinked/junctioned parent directory (works without elevation on all platforms).
+        let linked_dir = dir.path().join("certs-linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real_dir, &linked_dir).unwrap();
+        #[cfg(windows)]
+        crate::process::create_windows_junction(&linked_dir, &real_dir).unwrap();
+        let via_linked_dir = load_custom_ca_pem_file(&linked_dir.join("enterprise-root.pem"))
+            .expect(".pem inside symlinked/junctioned directory must load");
+        assert_eq!(via_linked_dir.certs.len(), 1);
+
+        // Network/UNC paths remain strictly rejected.
+        assert!(load_custom_ca_pem_file(Path::new(r"\\server\share\ca.pem")).is_err());
+    }
+
     /// Verifies custom `.pem` applies across all host `reqwest` clients, writes a merged OS +
     /// custom `ca-bundle.pem`, preserves the working pool on corrupt PEM, and cleans up on clear.
     #[test]

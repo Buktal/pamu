@@ -13,6 +13,7 @@ import {
   type ThreadActivitySnapshot,
 } from "@/features/shell/sidebar/sidebarAttentionFilter";
 import type { WorkspaceThreadGroup } from "@/features/workspace/workspaceUtils";
+import { countUnreadAttentionThreads } from "@/state";
 
 function makeWorkspace(id: string, name: string): Workspace {
   return {
@@ -195,27 +196,41 @@ describe("sidebarAttentionFilter", () => {
     expect(filterAttentionWorkspaceGroups(groups, activity)).toEqual([]);
   });
 
-  test("includes threads with pending side-chat approvals at pending-approval urgency so sidebar matches OS unread badge", () => {
+  test("includes parent primary threads with pending side-chat approvals at pending-approval urgency with 1:1 OS unread badge parity and zero double-counting", () => {
     const ws1 = makeWorkspace("ws-1", "alpha");
-    const tSideApproval = makeThread("t-side-approval", "ws-1", {
-      updatedAt: 100,
-    });
+    const tParent = makeThread("t-parent", "ws-1", { updatedAt: 100 });
     const tRunning = makeThread("t-running", "ws-1", { updatedAt: 500 });
     const tIdle = makeThread("t-idle", "ws-1", { updatedAt: 900 });
     const groups: WorkspaceThreadGroup[] = [
-      { workspace: ws1, threads: [tIdle, tRunning, tSideApproval] },
+      { workspace: ws1, threads: [tIdle, tRunning, tParent] },
     ];
     const activity = makeActivity({
       runningThreadIds: { "t-running": true },
-      pendingSideChatApprovalByThreadId: { "t-side-approval": true },
+      pendingSideChatApprovalByThreadId: {
+        "side-child-1": "t-parent",
+        "side-child-2": "t-parent",
+      },
     });
 
-    expect(isThreadAttentionActive(activity, "t-side-approval")).toBe(true);
+    expect(isThreadAttentionActive(activity, "t-parent")).toBe(true);
+    expect(isThreadAttentionActive(activity, "side-child-1")).toBe(true);
+    expect(isThreadAttentionActive(activity, "t-idle")).toBe(false);
     expect(countAttentionThreads(groups, activity)).toBe(2);
+    expect(countUnreadAttentionThreads(activity)).toBe(1);
     const filtered = filterAttentionWorkspaceGroups(groups, activity);
     expect(filtered[0]?.threads.map((thread) => thread.id)).toEqual([
-      "t-side-approval",
+      "t-parent",
       "t-running",
     ]);
+
+    // Primary thread having side-chat approval + primary approval + unread outcome still counts once.
+    const overlapping = makeActivity({
+      runningThreadIds: { "t-running": true },
+      pendingApprovalThreadIds: { "t-parent": true },
+      pendingSideChatApprovalByThreadId: { "side-child-1": "t-parent" },
+      unreadOutcomeByThreadId: { "t-parent": "completed" },
+    });
+    expect(countAttentionThreads(groups, overlapping)).toBe(2);
+    expect(countUnreadAttentionThreads(overlapping)).toBe(1);
   });
 });

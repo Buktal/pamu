@@ -24,14 +24,21 @@ import {
   classifyConnectionLatencyTier,
   resolveConnectionAuthMode,
 } from "@/features/providers/config/providerConnectionTest";
-import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
+import {
+  createInstanceFormDraft,
+  type EnvVarDraftRow,
+} from "@/features/providers/config/providerFieldSchema";
 import {
   isValidApiBaseUrl,
   validateApiCredentialsDraft,
 } from "@/features/providers/config/providerPresets";
 import { ProviderModelsCardView } from "@/features/providers/models";
 import { ProviderSaveBar } from "@/features/providers/ProviderDetailSection";
+import { ProviderStatusConnectionCard } from "@/features/providers/ProviderStatusConnectionCard";
+import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
 import { localizeProviderAuthDetail } from "@/features/providers/status/localizeProviderProbe";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import i18n from "@/i18n";
 import {
   buildInstanceProviderSettings,
@@ -206,6 +213,18 @@ describe("Bilingual API endpoint error localization and UI rendering", () => {
           i18n.t.bind(i18n),
         ),
       ).toContain("无法连接");
+      expect(
+        localizeProviderAuthDetail(
+          "API endpoint returned HTTP 404; /models is unavailable",
+          i18n.t.bind(i18n),
+        ),
+      ).toBe("主机可达，但接口未开放模型列表（HTTP 404）");
+      expect(
+        localizeProviderAuthDetail(
+          "API endpoint returned HTTP 405; /models is unavailable",
+          i18n.t.bind(i18n),
+        ),
+      ).toBe("主机可达，但接口未开放模型列表（HTTP 405）");
 
       await i18n.changeLanguage("en-US");
       expect(
@@ -214,6 +233,18 @@ describe("Bilingual API endpoint error localization and UI rendering", () => {
           i18n.t.bind(i18n),
         ),
       ).toContain("HTTP 500");
+      expect(
+        localizeProviderAuthDetail(
+          "API endpoint returned HTTP 404; /models is unavailable",
+          i18n.t.bind(i18n),
+        ),
+      ).toBe("Host reachable, but /models is disabled (HTTP 404)");
+      expect(
+        localizeProviderAuthDetail(
+          "API endpoint returned HTTP 405; /models is unavailable",
+          i18n.t.bind(i18n),
+        ),
+      ).toBe("Host reachable, but /models is disabled (HTTP 405)");
     } finally {
       await i18n.changeLanguage(prevLang);
     }
@@ -698,6 +729,119 @@ describe("Dry-run Test Connection payload builder, TTFB tiers, and result render
       expect(unreachableHtml).toContain('data-status="unreachable"');
       expect(unreachableHtml).toContain('role="alert"');
       expect(unreachableHtml).toContain("Could not connect");
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+
+  test("renders localized unknown /models unavailable detail calmly in ProviderStatusConnectionCard while keeping workbench entry enabled", async () => {
+    const prevLang = i18n.language;
+    const instance = makeClaudeInstance([
+      {
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        value: null,
+        secretRef: "env:claude-default:ANTHROPIC_API_KEY",
+      },
+      {
+        name: "ANTHROPIC_BASE_URL",
+        sensitive: false,
+        value: "https://relay.example.com",
+        secretRef: null,
+      },
+    ]);
+    const idleAgyController = {
+      phase: "idle" as const,
+      isLoginInProgress: false,
+      authUrl: null,
+      hint: null,
+      error: null,
+      isLoggingOut: false,
+      refreshedModelCount: null,
+      startLogin: () => {},
+      cancelLogin: () => {},
+      logout: () => {},
+    };
+    const renderWithDetail = (detail: string | null) => {
+      const readiness = deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "2.1.0",
+          executablePath: "/usr/local/bin/claude",
+          auth: { status: "unknown", detail },
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      });
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderStatusConnectionCard
+            active={{
+              instance,
+              meta: PROVIDER_UI_CATALOG.claude,
+              configuredPath: null,
+              readiness,
+              capabilities: DEFAULT_PROVIDER_CAPABILITIES.claude,
+              capabilitiesNegotiated: false,
+              isProbing: false,
+              isDefault: true,
+            }}
+            hostActionsAvailable
+            cliGuidance={{ guidance: null, latestVersion: null }}
+            connection={{
+              supportsApiKeySwitch: true,
+              mode: "api-key",
+              persistedMode: "api-key",
+              onModeChange: () => {},
+            }}
+            form={{
+              draft: createInstanceFormDraft(instance),
+              isDirty: false,
+              saving: false,
+              onDraftChange: () => {},
+            }}
+            runtimeStatus={null}
+            agyController={idleAgyController}
+            onRecheck={async () => {}}
+            onUpdate={async () => null}
+            onOpenDocs={async () => {}}
+          />
+        </I18nextProvider>,
+      );
+      return { readiness, html };
+    };
+
+    try {
+      await i18n.changeLanguage("zh-CN");
+      const zh404 = renderWithDetail(
+        "API endpoint returned HTTP 404; /models is unavailable",
+      );
+      expect(zh404.readiness.kind).toBe("auth-unknown");
+      expect(zh404.readiness.canEnterWorkbench).toBe(true);
+      expect(zh404.html).toContain('data-testid="provider-auth-state"');
+      expect(zh404.html).toContain("bg-subtle-foreground");
+      expect(zh404.html).not.toContain("bg-destructive");
+      expect(zh404.html).toContain("登录状态未知");
+      expect(zh404.html).toContain(
+        "主机可达，但接口未开放模型列表（HTTP 404）",
+      );
+
+      await i18n.changeLanguage("en-US");
+      const en405 = renderWithDetail(
+        "API endpoint returned HTTP 405; /models is unavailable",
+      );
+      expect(en405.readiness.canEnterWorkbench).toBe(true);
+      expect(en405.html).toContain('data-testid="provider-auth-state"');
+      expect(en405.html).toContain("Sign-in unknown");
+      expect(en405.html).toContain(
+        "Host reachable, but /models is disabled (HTTP 405)",
+      );
+
+      // Unknown status without detail falls back cleanly to the default API key hint.
+      const enNull = renderWithDetail(null);
+      expect(enNull.html).not.toContain('data-testid="provider-auth-state"');
+      expect(enNull.html).toContain("Injects encrypted API key");
     } finally {
       await i18n.changeLanguage(prevLang);
     }

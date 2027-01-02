@@ -89,7 +89,6 @@ function DeepLinkConfirmFooter({
         variant="outline"
         disabled={busy}
         data-testid="deep-link-confirm-cancel"
-        data-deep-link-action="cancel"
         {...{ [CONFIRM_DEFAULT_FOCUS_ATTR]: "true" }}
         onClick={onCancel}
       >
@@ -100,7 +99,6 @@ function DeepLinkConfirmFooter({
         variant="default"
         disabled={busy}
         data-testid="deep-link-confirm-accept"
-        data-deep-link-action="confirm"
         onClick={onConfirm}
       >
         {confirmLabel}

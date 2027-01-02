@@ -1151,3 +1151,204 @@ async fn pricing_catalog_supports_gzip_and_suppresses_futile_refetches_for_free_
 
     runtime.shutdown().await;
 }
+
+/// Verifies `get_usage_dashboard` suppresses expired-catalog refetches when only `free` and
+/// loopback records exist, while triggering 24h TTL refresh when catalog-priced remote records exist.
+#[tokio::test]
+async fn get_usage_dashboard_refreshes_expired_catalog_for_remote_records_while_suppressing_free_and_loopback()
+ {
+    use pamu_provider_api::{CustomModelConfig, CustomModelPricing, InstancePricingPolicy};
+
+    let dir = tempdir().expect("tempdir");
+    let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
+    std::fs::create_dir_all(cache_path.parent().unwrap()).unwrap();
+
+    let now_ms = pamu_agent_runtime::now_epoch_millis();
+    let expired_synced_at_ms = now_ms - 25 * 60 * 60 * 1_000;
+    std::fs::write(
+        &cache_path,
+        serde_json::to_vec(&serde_json::json!({
+            "synced_at_ms": expired_synced_at_ms,
+            "source_url": "https://models.dev/api.json",
+            "models": {
+                "claude-sonnet-4": {
+                    "input_nanodollars_per_million": 3_000_000_000_i64,
+                    "output_nanodollars_per_million": 15_000_000_000_i64
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let updated_catalog = serde_json::to_vec(&serde_json::json!({
+        "anthropic": {
+            "id": "anthropic",
+            "models": {
+                "claude-sonnet-4": {
+                    "id": "claude-sonnet-4",
+                    "cost": { "input": 4.0, "output": 20.0 }
+                }
+            }
+        }
+    }))
+    .unwrap();
+    let (mock_url, hits) = spawn_http_mock(move |_| (200, updated_catalog.clone())).await;
+
+    let mut policies = std::collections::HashMap::new();
+    policies.insert(
+        "free-inst".to_string(),
+        InstancePricingPolicy {
+            cost_multiplier_bps: None,
+            custom_models: vec![CustomModelConfig {
+                id: "claude-sonnet-4".into(),
+                pricing: CustomModelPricing::Free,
+                ..Default::default()
+            }],
+            is_loopback_endpoint: false,
+        },
+    );
+    policies.insert(
+        "loopback-inst".to_string(),
+        InstancePricingPolicy {
+            cost_multiplier_bps: None,
+            custom_models: Vec::new(),
+            is_loopback_endpoint: true,
+        },
+    );
+    policies.insert(
+        "remote-catalog-inst".to_string(),
+        InstancePricingPolicy {
+            cost_multiplier_bps: None,
+            custom_models: Vec::new(),
+            is_loopback_endpoint: false,
+        },
+    );
+    let resolver = Arc::new(MutablePricingPolicyResolver::new(policies));
+
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("ttl.sqlite3"), [])
+        .instance_resolver(resolver as Arc<dyn pamu_provider_api::ProviderInstanceResolver>)
+        .pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
+            cache_path,
+            mock_url,
+            64 * 1024,
+            24 * 60 * 60 * 1_000,
+            60_000,
+            Duration::from_secs(5),
+        )))
+        .build()
+        .expect("open runtime");
+
+    // 1. Only `free` and `loopback` records must trigger 0 catalog refetches even when cache is >24h old.
+    for (instance_id, model_id) in [
+        ("free-inst", "claude-sonnet-4"),
+        ("loopback-inst", "ollama/qwen-32b"),
+    ] {
+        runtime
+            .record_usage(NewUsageRecordInput {
+                turn_id: Uuid::new_v4(),
+                thread_id: None,
+                workspace_id: None,
+                thread_title_snapshot: Some(instance_id.into()),
+                instance_id: Some(instance_id.into()),
+                provider: "claude".into(),
+                native_session_id: None,
+                model_id: Some(model_id.into()),
+                started_at: now_ms - 1_000,
+                completed_at: now_ms,
+                duration_ms: Some(1_000),
+                input_tokens: 1_000_000,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+                reported_cost_nanodollars: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let before_remote = runtime
+        .get_usage_dashboard(UsageDashboardQuery {
+            date_range: UsageDateRange::All,
+            workspace_id: None,
+            thread_limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(before_remote.summary.total_turns, 2);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "expired catalog must not refetch when only free and loopback records exist"
+    );
+
+    // 2. Adding a catalog-priced remote record (present in expired cache -> Estimated, not Unknown)
+    //    must trigger the 24h TTL background refresh on `get_usage_dashboard`.
+    runtime
+        .record_usage(NewUsageRecordInput {
+            turn_id: Uuid::new_v4(),
+            thread_id: None,
+            workspace_id: None,
+            thread_title_snapshot: Some("Remote Catalog Turn".into()),
+            instance_id: Some("remote-catalog-inst".into()),
+            provider: "claude".into(),
+            native_session_id: None,
+            model_id: Some("claude-sonnet-4".into()),
+            started_at: now_ms - 500,
+            completed_at: now_ms,
+            duration_ms: Some(500),
+            input_tokens: 1_000_000,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            reported_cost_nanodollars: None,
+        })
+        .await
+        .unwrap();
+
+    let first_remote = runtime
+        .get_usage_dashboard(UsageDashboardQuery {
+            date_range: UsageDateRange::All,
+            workspace_id: None,
+            thread_limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        first_remote.summary.cost.total_priced_cost_nanodollars,
+        Some(3_000_000_000)
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut refreshed_cost = None;
+    while tokio::time::Instant::now() < deadline {
+        let dash = runtime
+            .get_usage_dashboard(UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: None,
+                thread_limit: None,
+            })
+            .await
+            .unwrap();
+        if dash.pricing_status.synced_at_ms > Some(expired_synced_at_ms) {
+            refreshed_cost = dash.summary.cost.total_priced_cost_nanodollars;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "expired catalog must refresh once on get_usage_dashboard for catalog-priced remote records"
+    );
+    assert_eq!(
+        refreshed_cost,
+        Some(4_000_000_000),
+        "refreshed catalog rate ($4/1M) must apply after 24h TTL refresh"
+    );
+
+    runtime.shutdown().await;
+}

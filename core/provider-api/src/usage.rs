@@ -62,9 +62,10 @@ pub fn strip_model_version_suffix(model: &str) -> Option<&str> {
     }
     if model.len() > 9 {
         let split = model.len() - 9;
-        let sep = model.as_bytes()[split];
-        let tail = &model[split + 1..];
-        if (sep == b'-' || sep == b'@') && tail.bytes().all(|b| b.is_ascii_digit()) {
+        let bytes = model.as_bytes();
+        if (bytes[split] == b'-' || bytes[split] == b'@')
+            && bytes[split + 1..].iter().all(u8::is_ascii_digit)
+        {
             return Some(&model[..split]);
         }
     }
