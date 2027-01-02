@@ -117,14 +117,16 @@
 
 ### 集成终端（PTY）
 
-| 常量                                                                              | 值                                     |
-| --------------------------------------------------------------------------------- | -------------------------------------- |
-| `MAX_ACTIVE_TERMINALS_GLOBAL`                                                     | `64`（仅计活跃；不设单执行根目录上限） |
-| `TERMINAL_SCROLLBACK_MAX_LINES` / `TERMINAL_SCROLLBACK_MAX_BYTES`                 | `10,000` 行 / `4 MiB`                  |
-| `TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES` / `TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES` | `128 KiB` / `256 KiB`                  |
-| `TERMINAL_MAX_WRITE_BYTES`                                                        | `64 KiB`                               |
-| `TERMINAL_DEFAULT_COLS` × `TERMINAL_DEFAULT_ROWS`                                 | `80 × 24`                              |
-| `TERMINAL_MIN_COLS` × `TERMINAL_MIN_ROWS`                                         | `2 × 1`                                |
+| 常量                                                                              | 值                                                     |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `MAX_ACTIVE_TERMINALS_GLOBAL`                                                     | `64`（计活跃及在途关闭 PTY；不设单执行根目录上限）     |
+| `MAX_TERMINAL_HOST_ENTRIES`（`terminalHostRegistry.ts`）                          | `64`（前端模块级 DOM 宿主注册表上限，按 LRU 淘汰暂存） |
+| `TERMINAL_SCROLLBACK_MAX_LINES` / `TERMINAL_SCROLLBACK_MAX_BYTES`                 | `10,000` 行 / `4 MiB`                                  |
+| `TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES` / `TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES` | `128 KiB` / `256 KiB`                                  |
+| `TERMINAL_MAX_WRITE_BYTES`                                                        | `64 KiB`                                               |
+| `CONPTY_INITIAL_DSR_TIMEOUT`（`core/runtime/src/terminal/live_pty.rs`）           | `1 s`（Windows ConPTY 初始 DSR 过滤器自动解除窗口）    |
+| `TERMINAL_DEFAULT_COLS` × `TERMINAL_DEFAULT_ROWS`                                 | `80 × 24`                                              |
+| `TERMINAL_MIN_COLS` × `TERMINAL_MIN_ROWS`                                         | `2 × 1`                                                |
 
 ### 会话进阶操作与子 Agent
 
