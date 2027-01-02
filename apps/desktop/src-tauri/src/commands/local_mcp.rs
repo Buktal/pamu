@@ -26,7 +26,7 @@ use crate::{
         ExternalHttpError,
         client_config::{
             ClientConfigError, preview_client_config_at, resolve_client_config_path,
-            resolve_stdio_command_path, write_client_config_at,
+            resolve_stdio_command_path_for, write_client_config_at,
         },
         format_external_mcp_url,
     },
@@ -60,15 +60,17 @@ async fn build_local_mcp_state_snapshot(services: &OpenedHostServices) -> LocalM
 
     let settings_ref = Arc::clone(&services.settings);
     let secrets_ref = Arc::clone(&services.secrets);
-    let masked_token = tokio::task::spawn_blocking(move || {
-        read_local_mcp_http_token(&settings_ref, &secrets_ref)
+    let data_dir = services.settings.data_directory();
+    let (masked_token, stdio_command) = tokio::task::spawn_blocking(move || {
+        let token = read_local_mcp_http_token(&settings_ref, &secrets_ref)
             .ok()
             .flatten()
-            .map(|token| mask_http_auth_token(&token))
+            .map(|token| mask_http_auth_token(&token));
+        let cmd = resolve_stdio_command_path_for(crate::AUTOSTART_APP_NAME, &data_dir);
+        (token, cmd)
     })
     .await
-    .ok()
-    .flatten();
+    .unwrap_or_else(|_| (None, pamu_platform::cli_path::CLI_COMMAND_NAME.to_string()));
 
     let has_http_auth_token =
         settings.http_auth_token_secret_ref.is_some() && masked_token.is_some();
@@ -87,7 +89,7 @@ async fn build_local_mcp_state_snapshot(services: &OpenedHostServices) -> LocalM
         http_auth_token_masked: masked_token,
         http_error,
         http_port_in_use,
-        stdio_command: resolve_stdio_command_path(),
+        stdio_command,
         stdio_args: vec![PAMU_MCP_SUBCOMMAND.to_string()],
     }
 }
@@ -209,9 +211,10 @@ pub async fn shell_regenerate_local_mcp_http_token(
 #[tauri::command]
 pub async fn shell_preview_local_mcp_client_config(
     _main: MainWindow,
-    _host: State<'_, DesktopHost>,
+    host: State<'_, DesktopHost>,
     client: LocalMcpClientTarget,
 ) -> HostResult<LocalMcpClientConfigPreview> {
+    let data_dir = host.require_services()?.settings.data_directory();
     run_blocking_command(
         CommandFailureCode::LocalMcpConfigWriteFailed,
         stage::HOST,
@@ -219,7 +222,7 @@ pub async fn shell_preview_local_mcp_client_config(
         move || {
             let path = resolve_client_config_path(client)
                 .map_err(|err| map_client_config_error("解析外部客户端配置路径失败", err))?;
-            let command = resolve_stdio_command_path();
+            let command = resolve_stdio_command_path_for(crate::AUTOSTART_APP_NAME, &data_dir);
             Ok(preview_client_config_at(
                 client,
                 &path,
@@ -236,9 +239,10 @@ pub async fn shell_preview_local_mcp_client_config(
 #[tauri::command]
 pub async fn shell_write_local_mcp_client_config(
     _main: MainWindow,
-    _host: State<'_, DesktopHost>,
+    host: State<'_, DesktopHost>,
     client: LocalMcpClientTarget,
 ) -> HostResult<LocalMcpClientConfigWriteResult> {
+    let data_dir = host.require_services()?.settings.data_directory();
     run_blocking_command(
         CommandFailureCode::LocalMcpConfigWriteFailed,
         stage::HOST,
@@ -246,7 +250,7 @@ pub async fn shell_write_local_mcp_client_config(
         move || {
             let path = resolve_client_config_path(client)
                 .map_err(|err| map_client_config_error("解析外部客户端配置路径失败", err))?;
-            let command = resolve_stdio_command_path();
+            let command = resolve_stdio_command_path_for(crate::AUTOSTART_APP_NAME, &data_dir);
             write_client_config_at(client, &path, &command, &[PAMU_MCP_SUBCOMMAND])
                 .map_err(|err| map_client_config_error("写入外部客户端 MCP 配置失败", err))
         },

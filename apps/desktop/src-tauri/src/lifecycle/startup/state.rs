@@ -10,8 +10,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, StorageFailureKind, diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
-    host_contracts::NotificationClickedEvent,
+    CommandFailureCode, StorageFailureKind,
+    diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
+    host_contracts::{NotificationClickedEvent, WorkspaceLaunchRequestedEvent},
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -247,6 +248,14 @@ impl LocalIpcConnectionTracker {
     }
 }
 
+/// Synchronized delivery state guaranteeing exact-once handoff of cold/warm CLI workspace launches
+/// (`pamu .` / `<dir>`) between startup buffering and frontend event subscription.
+#[derive(Default)]
+struct WorkspaceLaunchDeliveryState {
+    listener_ready: bool,
+    pending: Option<WorkspaceLaunchRequestedEvent>,
+}
+
 /// Shares reversible UI health, two-phase launch state, controlled startup/vault errors,
 /// fullscreen hide intent, and headless activity counters between the host and WebView commands.
 #[derive(Default)]
@@ -265,6 +274,7 @@ pub struct Startup {
     activity: Arc<HeadlessActivityCounters>,
     deferred_native_failure: Mutex<Option<DeferredNativeFailure>>,
     pending_notification_click: Mutex<Option<NotificationClickedEvent>>,
+    workspace_launch: Mutex<WorkspaceLaunchDeliveryState>,
 }
 
 impl Startup {
@@ -493,6 +503,46 @@ impl Startup {
             .lock()
             .expect("pending notification lock poisoned")
             .take()
+    }
+
+    /// Buffers a cold-start CLI workspace launch and promotes foreground activation so silent mode is bypassed.
+    pub fn queue_cold_workspace_launch(&self, path: String) {
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        guard.pending = Some(WorkspaceLaunchRequestedEvent { path });
+        drop(guard);
+        self.request_pending_activation();
+    }
+
+    /// Routes a warm-start CLI workspace launch: returns `Some(event)` to emit immediately when the
+    /// frontend listener is already attached and the main window exists, or buffers it until ready.
+    pub fn route_workspace_launch(
+        &self,
+        path: String,
+        main_window_present: bool,
+    ) -> Option<WorkspaceLaunchRequestedEvent> {
+        let event = WorkspaceLaunchRequestedEvent { path };
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        if guard.listener_ready && main_window_present {
+            return Some(event);
+        }
+        guard.pending = Some(event);
+        None
+    }
+
+    /// Marks the frontend workspace-launch listener ready and atomically returns any buffered launch.
+    pub fn mark_workspace_launch_ready_and_take(&self) -> Option<WorkspaceLaunchRequestedEvent> {
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        guard.listener_ready = true;
+        guard.pending.take()
     }
 
     /// Returns the raw startup phase value (`WAITING`, `READY`, `FALLBACK`, `FAILED`).

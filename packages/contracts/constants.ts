@@ -231,6 +231,7 @@ export const SCHEDULED_TASKS_CHANGED_EVENT = "pamu://scheduled-tasks-changed";
 export const THREADS_AUTO_ARCHIVED_EVENT = "pamu://threads-auto-archived";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
+export const WORKSPACE_LAUNCH_REQUESTED_EVENT = "pamu://workspace-launch-requested";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";
 export const AUTO_ARCHIVE_ALLOWED_DAYS = [3, 7, 14, 30, 60, 90] as const;
 export const DESKTOP_SETTINGS_KEYS = [

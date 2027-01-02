@@ -14,6 +14,8 @@ import {
   subscribeMenuActions,
   subscribeProviderAuthChanged,
   subscribeThreadsAutoArchived,
+  subscribeWorkspaceLaunchRequested,
+  takePendingWorkspaceLaunch,
 } from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
@@ -21,7 +23,10 @@ import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
+import {
+  openWorkspaceFromCli,
+  THREADS_QUERY_KEY,
+} from "@/features/workspace/workspaceCommands";
 import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
 import { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
@@ -279,6 +284,28 @@ export function subscribeThreadsAutoArchivedInvalidation(
   );
 }
 
+// Subscribes to host-validated CLI workspace launches (`pamu .` / `<dir>`) and consumes any buffered cold-start target.
+export function subscribeCliWorkspaceLaunches(
+  queryClient: ReturnType<typeof useQueryClient>,
+): () => void {
+  return attachAsyncSubscription(async (isActive) => {
+    const unlisten = await subscribeWorkspaceLaunchRequested((event) => {
+      if (!isActive()) return;
+      void openWorkspaceFromCli(event.path, { queryClient });
+    });
+    if (isActive()) {
+      void takePendingWorkspaceLaunch()
+        .then((pending) => {
+          if (isActive() && pending) {
+            void openWorkspaceFromCli(pending.path, { queryClient });
+          }
+        })
+        .catch(() => {});
+    }
+    return unlisten;
+  });
+}
+
 // Invalidates active sidebar thread queries without re-querying archived threads on turn metadata changes.
 export function subscribeThreadMetadataInvalidation(
   queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
@@ -323,6 +350,9 @@ export function useShellRuntime(params: {
     const stopAutoArchived = subscribeThreadsAutoArchivedInvalidation(
       queryClientRef.current,
     );
+    const stopWorkspaceLaunches = subscribeCliWorkspaceLaunches(
+      queryClientRef.current,
+    );
     const invalidateThreads = () => {
       void queryClientRef.current.invalidateQueries({
         queryKey: THREADS_QUERY_KEY,
@@ -364,6 +394,7 @@ export function useShellRuntime(params: {
       stopMenu();
       stopProviderAuth();
       stopAutoArchived();
+      stopWorkspaceLaunches();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);

@@ -11,6 +11,9 @@ export const commands = {
 	/** Acknowledges the first React render and its round trip to the desktop host. */
 	shellMainWindowReady: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_main_window_ready", undefined, options)),
+	/** Marks the frontend CLI workspace-launch listener ready and atomically consumes any buffered launch. */
+	shellTakePendingWorkspaceLaunch: (options?: InvokeOptions) =>
+		typedError<WorkspaceLaunchRequestedEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_take_pending_workspace_launch", undefined, options)),
 	/** Records a UI failure without retaining exception data from scripts or React. */
 	shellReportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_report_ui_failure", { kind }, options)),
@@ -65,6 +68,15 @@ export const commands = {
 	 */
 	shellResetCredentialsVault: (options?: InvokeOptions) =>
 		typedError<CredentialsVaultResetResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_reset_credentials_vault", undefined, options)),
+	/** Inspects current user-level `pamu` CLI `PATH` registration and conflict status. */
+	shellGetCliPathStatus: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_cli_path_status", undefined, options)),
+	/** Installs the admin-free user-level `pamu` CLI command on `PATH` and returns updated status. */
+	shellInstallCliPath: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_install_cli_path", undefined, options)),
+	/** Uninstalls Pamu's own user-level `pamu` CLI `PATH` registration and returns updated status. */
+	shellUninstallCliPath: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_uninstall_cli_path", undefined, options)),
 	/** Returns the current persisted desktop shell settings to the main WebView. */
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
@@ -800,6 +812,7 @@ export const events = {
 	pamuThreadsAutoArchived: makeEvent<ThreadsAutoArchivedPushEvent, ThreadsAutoArchivedPushEvent>("pamu://threads-auto-archived"),
 	pamuUpdaterState: makeEvent<UpdaterStateEvent, UpdaterStateEvent>("pamu://updater-state"),
 	pamuWorkspaceDirsChanged: makeEvent<WorkspaceDirsChangedPushEvent, WorkspaceDirsChangedPushEvent>("pamu://workspace-dirs-changed"),
+	pamuWorkspaceLaunchRequested: makeEvent<WorkspaceLaunchRequestedPushEvent, WorkspaceLaunchRequestedPushEvent>("pamu://workspace-launch-requested"),
 	pamuWorktreeCreationProgress: makeEvent<WorktreeCreationProgressPushEvent, WorktreeCreationProgressPushEvent>("pamu://worktree-creation-progress"),
 };
 
@@ -1243,6 +1256,23 @@ export type CliGuidanceChannelKind = "official_power_shell" | "official_shell" |
 
 /**  Structured guidance template identifier rendered into full bilingual copy by frontend `ui/i18n/`. */
 export type CliGuidanceTemplateKind = "claude_install_power_shell" | "claude_install_shell" | "claude_upgrade" | "claude_uninstall" | "codex_install" | "codex_upgrade" | "codex_uninstall" | "antigravity_install_power_shell" | "antigravity_install_shell" | "antigravity_uninstall" | "open_code_install_power_shell" | "open_code_install_shell" | "open_code_upgrade" | "open_code_uninstall" | "pi_install" | "pi_upgrade" | "pi_uninstall" | "registry_npx_install" | "registry_npx_upgrade" | "registry_npx_uninstall" | "registry_uvx_install" | "registry_uvx_upgrade" | "registry_uvx_uninstall" | "registry_binary_website";
+
+/**  Installation ownership state of the admin-free user-level `pamu` CLI command on `PATH`. */
+export type CliPathInstallState = "not_installed" | "installed_managed" | "installed_external";
+
+/**
+ *  Status snapshot for user-level `pamu` CLI `PATH` registration, external shadowing conflicts,
+ *  shell `PATH` reachability, and portable local MCP command readiness.
+ */
+export type CliPathStatus = {
+	state: CliPathInstallState,
+	entryPath: string,
+	targetExecutable: string,
+	onPath: boolean,
+	conflictPath: string | null,
+	portableMcpReady: boolean,
+	shellPathHint: string | null,
+};
 
 /**  Typed persisted configuration for a Codex provider instance. */
 export type CodexInstanceConfig = {
@@ -4697,6 +4727,14 @@ export type WorkspaceGrepResponse = {
 	truncated: boolean,
 	filesScanned: number,
 };
+
+/**  Target canonical local workspace directory requested by a terminal `pamu .` / `pamu <dir>` launch. */
+export type WorkspaceLaunchRequestedEvent = {
+	path: string,
+};
+
+/**  Typed backend push event for `pamu://workspace-launch-requested`. */
+export type WorkspaceLaunchRequestedPushEvent = WorkspaceLaunchRequestedEvent;
 
 /**  Per-workspace, per-instance sticky reasoning effort update patch. */
 export type WorkspaceReasoningEffortPatch = {

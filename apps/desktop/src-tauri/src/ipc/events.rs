@@ -1,11 +1,11 @@
-//! Typed `tauri-specta` v2 backend push event wrappers matching all 15 `pamu://*` host event names.
+//! Typed `tauri-specta` v2 backend push event wrappers matching all 16 `pamu://*` host event names.
 
 use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
         AntigravityAuthEventPayload, BrowserPreviewEventPayload, MenuAction,
         NotificationClickedEvent, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
-        ThreadActivityEvent, ThreadsAutoArchivedEvent,
+        ThreadActivityEvent, ThreadsAutoArchivedEvent, WorkspaceLaunchRequestedEvent,
     },
     model::RuntimeExitSummary,
     updater::DesktopUpdateState,
@@ -86,12 +86,17 @@ pub struct UpdaterStateEvent(pub DesktopUpdateState);
 #[tauri_specta(event_name = "pamu://workspace-dirs-changed")]
 pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 
+/// Typed backend push event for `pamu://workspace-launch-requested`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://workspace-launch-requested")]
+pub struct WorkspaceLaunchRequestedPushEvent(pub WorkspaceLaunchRequestedEvent);
+
 /// Typed backend push event for `pamu://worktree-creation-progress`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
 
-/// Collects all 15 authoritative typed backend push events for both production and mock runtimes.
+/// Collects all 16 authoritative typed backend push events for both production and mock runtimes.
 pub(crate) fn collect_ipc_events() -> Events {
     collect_events![
         AntigravityAuthPushEvent,
@@ -108,6 +113,7 @@ pub(crate) fn collect_ipc_events() -> Events {
         ThreadsAutoArchivedPushEvent,
         UpdaterStateEvent,
         WorkspaceDirsChangedPushEvent,
+        WorkspaceLaunchRequestedPushEvent,
         WorktreeCreationProgressPushEvent,
     ]
 }

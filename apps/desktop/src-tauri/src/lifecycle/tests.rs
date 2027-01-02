@@ -1725,8 +1725,9 @@ mod background_and_cli_lifecycle_tests {
             InitialWindowAction, resolve_initial_window_action, should_mount_startup_tray,
         },
         cli::{
-            AUTOSTART_FLAG, BACKGROUND_FLAG, DesktopLaunchMode, LaunchCommand, MCP_SUBCOMMAND,
-            SingleInstanceAction, classify_single_instance_args, parse_launch_args,
+            AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DesktopLaunchMode,
+            LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction, classify_single_instance_args,
+            is_cli_network_path, parse_launch_args, resolve_cli_workspace_path,
         },
         idle_exit::{
             HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot,
@@ -1760,49 +1761,78 @@ mod background_and_cli_lifecycle_tests {
     }
 
     /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and
-    /// strictly separates `Foreground`, `--autostart`, `--background`, and post-`--` arguments.
+    /// strictly separates `Foreground`, `--autostart`, `--background`, positional paths, and post-`--` arguments.
     #[test]
     fn early_cli_dispatch_separates_mcp_subcommand_and_background_flag() {
         assert_eq!(
             parse_launch_args(["pamu"]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "."]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: Some(".".into()),
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "-psn_0_12345", "/tmp/project"]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: Some("/tmp/project".into()),
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", AUTOSTART_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::Autostart,
+                workspace_arg: None,
+            }
+        );
+        // Explicit positional directory overrides silent `--autostart` mode to foreground.
+        assert_eq!(
+            parse_launch_args(["pamu", AUTOSTART_FLAG, "."]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: Some(".".into()),
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", AUTOSTART_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::Autostart,
+                workspace_arg: None,
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", AUTOSTART_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::Foreground,
+                workspace_arg: Some(AUTOSTART_FLAG.into()),
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", BACKGROUND_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::BackgroundMcp,
+                workspace_arg: None,
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", BACKGROUND_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::BackgroundMcp,
+                workspace_arg: None,
             }
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", BACKGROUND_FLAG]),
             LaunchCommand::Desktop {
                 mode: DesktopLaunchMode::Foreground,
+                workspace_arg: Some(BACKGROUND_FLAG.into()),
             }
         );
         assert_eq!(
@@ -1818,7 +1848,7 @@ mod background_and_cli_lifecycle_tests {
     }
 
     /// Verifies secondary single-instance invocations ignore `--background`, `--autostart`, and `mcp`
-    /// while plain foreground launches activate or lazily create the main window.
+    /// while plain launches activate the window and `pamu .` / `<dir>` opens the workspace.
     #[test]
     fn single_instance_callback_ignores_background_and_activates_foreground() {
         let to_vec = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
@@ -1860,12 +1890,172 @@ mod background_and_cli_lifecycle_tests {
             SingleInstanceAction::ActivateMainWindow
         );
         assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "."])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: ".".into(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "./nested"])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: "./nested".into(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--", "-dash-dir"])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: "-dash-dir".into(),
+            }
+        );
+        assert_eq!(
             classify_single_instance_args(&to_vec(&["pamu", "--", BACKGROUND_FLAG])),
-            SingleInstanceAction::ActivateMainWindow
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: BACKGROUND_FLAG.into(),
+            }
         );
         assert_eq!(
             classify_single_instance_args(&to_vec(&["pamu", "--", AUTOSTART_FLAG])),
-            SingleInstanceAction::ActivateMainWindow
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: AUTOSTART_FLAG.into(),
+            }
+        );
+    }
+
+    /// Verifies CLI workspace path resolution handles `.` and relative directories against caller `cwd`,
+    /// strictly rejects UNC/SMB/automounter network paths before `stat`, and rejects missing or file paths.
+    #[test]
+    fn cli_workspace_path_resolution_accepts_local_dirs_and_rejects_network_missing_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("project-a");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("README.md");
+        std::fs::write(&file, "hello").unwrap();
+
+        let canonical_root = dunce::canonicalize(dir.path()).unwrap();
+        let canonical_nested = dunce::canonicalize(&nested).unwrap();
+
+        // `.` resolves against forwarded caller `cwd`.
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(dir.path())).unwrap(),
+            canonical_root
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("project-a", Some(dir.path())).unwrap(),
+            canonical_nested
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("./project-a", Some(dir.path())).unwrap(),
+            canonical_nested
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(&nested.to_string_lossy(), None).unwrap(),
+            canonical_nested
+        );
+
+        // UNC, SMB, Windows device namespace, and Unix `/net/...` network paths are rejected before stat.
+        for network in [
+            r"\\server\share",
+            r"\\server\share\repo",
+            "//server/share",
+            "//server/share/repo",
+            r"\\?\UNC\server\share",
+            r"\\.\GLOBALROOT\Device\LanmanRedirector\server\share",
+            "/net",
+            "/net/fileserver/repo",
+        ] {
+            assert!(is_cli_network_path(network), "expected network: {network}");
+            assert_eq!(
+                resolve_cli_workspace_path(network, Some(dir.path())),
+                Err(CliWorkspacePathError::NetworkPath),
+                "network path must be rejected: {network}"
+            );
+        }
+
+        // Relative `.` invoked from a UNC or `/net/...` caller `cwd` is also rejected before stat.
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(std::path::Path::new(r"\\server\share\repo"))),
+            Err(CliWorkspacePathError::NetworkPath)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(std::path::Path::new("/net/host/repo"))),
+            Err(CliWorkspacePathError::NetworkPath)
+        );
+
+        // Empty, control characters, non-existent directories, and regular files are cleanly rejected.
+        assert_eq!(
+            resolve_cli_workspace_path("", Some(dir.path())),
+            Err(CliWorkspacePathError::Empty)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("bad\0dir", Some(dir.path())),
+            Err(CliWorkspacePathError::InvalidCharacters)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("bad\ndir", Some(dir.path())),
+            Err(CliWorkspacePathError::InvalidCharacters)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("definitely-missing-dir", Some(dir.path())),
+            Err(CliWorkspacePathError::NotFound)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(&file.to_string_lossy(), Some(dir.path())),
+            Err(CliWorkspacePathError::NotDirectory)
+        );
+    }
+
+    /// Verifies cold-start workspace buffering bypasses silent autostart/background residency and
+    /// hands off exact-once to the frontend listener for both cold and warm launches.
+    #[test]
+    fn startup_workspace_launch_bypasses_silent_mode_and_delivers_exact_once() {
+        let startup = Startup::default();
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        startup.queue_cold_workspace_launch("/repo/cold".into());
+
+        // Queuing a cold workspace launch activates foreground window creation even in silent autostart.
+        assert!(startup.has_pending_activation());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                true,
+                startup.has_pending_activation(),
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+
+        // Warm launch arriving before frontend listener attaches replaces buffer rather than emitting early.
+        assert_eq!(
+            startup.route_workspace_launch("/repo/cold-2".into(), true),
+            None
+        );
+
+        // Frontend attaches listener and consumes pending launch atomically once.
+        let consumed = startup
+            .mark_workspace_launch_ready_and_take()
+            .expect("buffered launch must be delivered once");
+        assert_eq!(consumed.path, "/repo/cold-2");
+        assert_eq!(startup.mark_workspace_launch_ready_and_take(), None);
+
+        // Subsequent warm launch with main window open routes directly for live event emission.
+        let live = startup
+            .route_workspace_launch("/repo/warm".into(), true)
+            .expect("ready main window receives live warm launch");
+        assert_eq!(live.path, "/repo/warm");
+
+        // Warm launch when window is not yet open (e.g. silent resident) buffers until next handshake.
+        assert_eq!(
+            startup.route_workspace_launch("/repo/after-tray".into(), false),
+            None
+        );
+        assert_eq!(
+            startup
+                .mark_workspace_launch_ready_and_take()
+                .map(|ev| ev.path)
+                .as_deref(),
+            Some("/repo/after-tray")
         );
     }
 

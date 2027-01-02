@@ -287,6 +287,20 @@ export async function openWorkspaceWithPicker(
   });
 }
 
+// Registers (idempotently) and focuses a host-validated local workspace directory opened via `pamu .` / `pamu <dir>`.
+export async function openWorkspaceFromCli(
+  path: string,
+  options?: WorkspaceCommandOptions,
+): Promise<Workspace | null> {
+  const queryClient = resolveQueryClient(options);
+  return runWorkspaceCommand("errors.registerWorkspaceFailed", async () => {
+    const registered = await registerWorkspace(path);
+    await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    useNavigationStore.getState().startNewThread(registered.id);
+    return registered;
+  });
+}
+
 // Opens the native OS folder dialog to relocate a moved workspace without losing its threads.
 export async function relocateWorkspaceWithPicker(
   workspaceId: string,

@@ -29,7 +29,8 @@ use pamu_agent_runtime::{
         RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT, ScheduledTasksChangedEvent,
         THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent, ThreadActivityStatus,
         ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
-        WORKTREE_CREATION_PROGRESS_EVENT,
+        WORKSPACE_LAUNCH_REQUESTED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
+        WorkspaceLaunchRequestedEvent,
     },
     model::{
         CreateThread, RuntimeExitSummary, StreamMessage, Thread, ThreadDraftRecord,
@@ -61,7 +62,8 @@ use super::{
         GitChangedPushEvent, MenuActionEvent, NotificationClickedPushEvent,
         ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
         ScheduledTasksChangedPushEvent, ThreadsAutoArchivedPushEvent, UpdaterStateEvent,
-        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
+        WorkspaceDirsChangedPushEvent, WorkspaceLaunchRequestedPushEvent,
+        WorktreeCreationProgressPushEvent, collect_ipc_events,
     },
     ipc_builder,
 };
@@ -599,8 +601,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        229,
-        "expected exact 229 Tauri IPC commands under src/commands/"
+        233,
+        "expected exact 233 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -848,10 +850,10 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     assert_eq!(child_envelope.code, CommandFailureCode::MainWindowRequired);
 }
 
-/// Mounts all 15 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 16 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_15_typed_events() {
+fn mock_app_emits_and_receives_all_16_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
     assert_eq!(BrowserPreviewPushEvent::NAME, BROWSER_PREVIEW_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
@@ -886,6 +888,10 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
     assert_eq!(
         WorkspaceDirsChangedPushEvent::NAME,
         WORKSPACE_DIRS_CHANGED_EVENT
+    );
+    assert_eq!(
+        WorkspaceLaunchRequestedPushEvent::NAME,
+        WORKSPACE_LAUNCH_REQUESTED_EVENT
     );
     assert_eq!(
         WorktreeCreationProgressPushEvent::NAME,
@@ -1051,6 +1057,13 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
         |ev: &WorkspaceDirsChangedPushEvent| assert_eq!(ev.0.relative_dirs, vec!["src"])
     );
     verify_event!(
+        WorkspaceLaunchRequestedPushEvent,
+        WorkspaceLaunchRequestedPushEvent(WorkspaceLaunchRequestedEvent {
+            path: "/repo/demo".into(),
+        }),
+        |ev: &WorkspaceLaunchRequestedPushEvent| assert_eq!(ev.0.path, "/repo/demo")
+    );
+    verify_event!(
         WorktreeCreationProgressPushEvent,
         WorktreeCreationProgressPushEvent(WorktreeCreationProgressEvent {
             record: WorktreeCreationRecord {
@@ -1075,7 +1088,7 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        15,
-        "all 15 typed events must fire and deserialize"
+        16,
+        "all 16 typed events must fire and deserialize"
     );
 }

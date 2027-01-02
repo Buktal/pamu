@@ -22,6 +22,7 @@ import {
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
 } from "@pamu/contracts";
 import { Channel, isTauri } from "@tauri-apps/api/core";
@@ -96,6 +97,7 @@ const HOST_EVENT_BINDING_KEYS = {
   [THREADS_AUTO_ARCHIVED_EVENT]: "pamuThreadsAutoArchived",
   [UPDATER_STATE_EVENT]: "pamuUpdaterState",
   [WORKSPACE_DIRS_CHANGED_EVENT]: "pamuWorkspaceDirsChanged",
+  [WORKSPACE_LAUNCH_REQUESTED_EVENT]: "pamuWorkspaceLaunchRequested",
   [WORKTREE_CREATION_PROGRESS_EVENT]: "pamuWorktreeCreationProgress",
 } as const satisfies Record<string, keyof typeof ipcEvents>;
 

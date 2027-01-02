@@ -73,6 +73,24 @@ export const settingsLocale = defineLocaleBundle({
           errorControlChars: "路径不能包含空字符或换行。",
           errorSaveFailed: "保存失败，已恢复为上次配置。",
         },
+        cliPath: {
+          label: "终端命令（pamu）",
+          description:
+            "免管理员注册到用户 PATH，便于终端运行 pamu . 打开目录并让本地 MCP 使用可移植命令。",
+          installAction: "安装到 PATH",
+          uninstallAction: "从 PATH 移除",
+          externalLabel: "已在 PATH 中",
+          installedNotice: "已注册到用户 PATH，新开终端后生效。",
+          uninstalledNotice: "已从用户 PATH 移除 Pamu 命令。",
+          conflictTitle: "检测到外部同名 pamu 命令",
+          conflictDescription:
+            "系统 PATH 中存在更优先的 {{path}}，终端调用与本地 MCP 可移植命令可能被其遮蔽（MCP 将自动回退为完整路径）。",
+          shellHintTitle: "当前 Shell PATH 尚未包含安装目录",
+          shellHintDescription:
+            "命令软链已创建，请将以下语句加入你的 Shell 配置文件并重开终端：",
+          copyHintAction: "复制命令",
+          copiedAction: "已复制",
+        },
         worktreesDirectory: {
           label: "工作副本目录",
           description:
@@ -334,6 +352,25 @@ export const settingsLocale = defineLocaleBundle({
           errorTooLong: "Path cannot exceed {{max}} characters.",
           errorControlChars: "Path cannot contain NUL or line breaks.",
           errorSaveFailed: "Could not save; reverted to the previous value.",
+        },
+        cliPath: {
+          label: "Command line (pamu)",
+          description:
+            "Register pamu in your user PATH without admin rights to run pamu . and use portable local MCP commands.",
+          installAction: "Install to PATH",
+          uninstallAction: "Remove from PATH",
+          externalLabel: "Already on PATH",
+          installedNotice:
+            "Registered in your user PATH. Open a new terminal to use it.",
+          uninstalledNotice: "Removed Pamu from your user PATH.",
+          conflictTitle: "Shadowed by another pamu command",
+          conflictDescription:
+            "An earlier command at {{path}} takes precedence on PATH. Local MCP configs will fall back to the full executable path until resolved.",
+          shellHintTitle: "Install folder is not on your shell PATH yet",
+          shellHintDescription:
+            "The symlink was created. Add this line to your shell profile and open a new terminal:",
+          copyHintAction: "Copy",
+          copiedAction: "Copied",
         },
         worktreesDirectory: {
           label: "Worktree copy folder",

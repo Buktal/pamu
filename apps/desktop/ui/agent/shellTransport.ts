@@ -12,6 +12,7 @@ import type {
   BrowserViewportBounds,
   CliCommandGuidance,
   CliGuidanceAction,
+  CliPathStatus,
   CreateExternalMcpServerInput,
   CreateProviderInstanceInput,
   CredentialsVaultResetResult,
@@ -54,6 +55,7 @@ import type {
   UiFailure,
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
+  WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 
 export type UnlistenFn = () => void;
@@ -85,6 +87,9 @@ export interface ShellTransport {
   getTerminalShellInfo(): Promise<TerminalShellInfo>;
   pickTerminalShell(): Promise<string | null>;
   getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
+  getCliPathStatus(): Promise<CliPathStatus>;
+  installCliPath(): Promise<CliPathStatus>;
+  uninstallCliPath(): Promise<CliPathStatus>;
   createProviderInstance(
     input: CreateProviderInstanceInput,
   ): Promise<ProviderInstanceConfig>;
@@ -217,6 +222,10 @@ export interface ShellTransport {
   ): Promise<UnlistenFn>;
   subscribeNotificationClicked(
     onClick: (event: NotificationClickedEvent) => void,
+  ): Promise<UnlistenFn>;
+  takePendingWorkspaceLaunch(): Promise<WorkspaceLaunchRequestedEvent | null>;
+  subscribeWorkspaceLaunchRequested(
+    onEvent: (event: WorkspaceLaunchRequestedEvent) => void,
   ): Promise<UnlistenFn>;
   subscribeWindowMaximized(
     onChange: (maximized: boolean) => void,

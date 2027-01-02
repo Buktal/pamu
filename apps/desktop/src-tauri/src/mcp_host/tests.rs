@@ -1735,6 +1735,68 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "."]
 }
 
 #[test]
+fn client_config_prefers_portable_pamu_when_path_ready_and_falls_back_to_absolute_otherwise() {
+    use super::client_config::{
+        preview_client_config_at, select_stdio_command, write_client_config_at,
+    };
+    use pamu_agent_runtime::host_contracts::LocalMcpClientTarget;
+
+    let abs_exe = Path::new("/opt/pamu/bin/pamu");
+    assert_eq!(select_stdio_command(true, abs_exe), "pamu");
+    assert_eq!(select_stdio_command(false, abs_exe), "/opt/pamu/bin/pamu");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let json_path = dir.path().join("mcp.json");
+    let toml_path = dir.path().join("config.toml");
+
+    // Portable mode (`portable_mcp_ready == true`) outputs `"pamu"` + `["mcp"]`.
+    let portable_cmd = select_stdio_command(true, abs_exe);
+    let json_preview = preview_client_config_at(
+        LocalMcpClientTarget::ClaudeCode,
+        &json_path,
+        &portable_cmd,
+        &["mcp"],
+    );
+    assert!(json_preview.snippet.contains("\"command\": \"pamu\""));
+    assert!(json_preview.snippet.contains("\"mcp\""));
+    write_client_config_at(
+        LocalMcpClientTarget::ClaudeCode,
+        &json_path,
+        &portable_cmd,
+        &["mcp"],
+    )
+    .expect("write portable JSON");
+    assert!(
+        std::fs::read_to_string(&json_path)
+            .unwrap()
+            .contains("\"command\": \"pamu\"")
+    );
+
+    let toml_preview = preview_client_config_at(
+        LocalMcpClientTarget::Codex,
+        &toml_path,
+        &portable_cmd,
+        &["mcp"],
+    );
+    assert!(toml_preview.snippet.contains("command = \"pamu\""));
+    assert!(toml_preview.snippet.contains("args = [\"mcp\"]"));
+
+    // Fallback mode (`portable_mcp_ready == false`, e.g. not installed or shadowed) uses absolute path.
+    let fallback_cmd = select_stdio_command(false, abs_exe);
+    let fallback_preview = preview_client_config_at(
+        LocalMcpClientTarget::ClaudeCode,
+        &json_path,
+        &fallback_cmd,
+        &["mcp"],
+    );
+    assert!(
+        fallback_preview
+            .snippet
+            .contains("\"command\": \"/opt/pamu/bin/pamu\"")
+    );
+}
+
+#[test]
 fn client_config_writer_creates_missing_files_and_rejects_malformed_or_oversized_files() {
     use super::client_config::{
         ClientConfigError, MAX_LOCAL_MCP_CLIENT_CONFIG_BYTES, build_backup_path,

@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 229 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 233 Tauri commands and 16 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 229 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 233 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -23,6 +23,7 @@ pub fn ipc_builder() -> Builder<Wry> {
         .commands(collect_commands![
             // Lifecycle
             commands::lifecycle::shell_main_window_ready,
+            commands::lifecycle::shell_take_pending_workspace_launch,
             commands::lifecycle::shell_report_ui_failure,
             commands::lifecycle::shell_request_exit,
             commands::lifecycle::shell_cancel_exit,
@@ -41,6 +42,9 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::data_recovery::shell_reset_local_data,
             commands::data_recovery::shell_reset_credentials_vault,
             // Shell & settings
+            commands::shell::cli_path_ops::shell_get_cli_path_status,
+            commands::shell::cli_path_ops::shell_install_cli_path,
+            commands::shell::cli_path_ops::shell_uninstall_cli_path,
             commands::shell::settings_ops::shell_get_settings,
             commands::shell::settings_ops::shell_update_settings,
             commands::shell::settings_ops::shell_get_terminal_shell_info,

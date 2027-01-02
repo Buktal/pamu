@@ -16,7 +16,7 @@ use crate::{
     commands::{HostCommandError, HostResult},
     host::{DesktopHost, OpenedHostServices},
     host_store::settings::resolve_is_english,
-    ipc::events::NotificationClickedPushEvent,
+    ipc::events::{NotificationClickedPushEvent, WorkspaceLaunchRequestedPushEvent},
     lifecycle::{
         auto_archive,
         autostart::{self, InitialWindowAction},
@@ -53,8 +53,12 @@ pub(crate) const NOTIFICATION_THREAD_ID_KEY: &str = "threadId";
 /// Notification `extra` payload key identifying the optional workspace UUID of the clicked thread.
 pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
 
-/// Initializes diagnostics and launch mode, then opens storage asynchronously on a blocking worker.
-pub fn initialize(app: &AppHandle, mode: DesktopLaunchMode) {
+/// Initializes diagnostics, launch mode, and any cold-start CLI workspace path, then opens storage.
+pub fn initialize(
+    app: &AppHandle,
+    mode: DesktopLaunchMode,
+    initial_workspace: Option<std::path::PathBuf>,
+) {
     let run_id = Uuid::new_v4();
     let logs = local_logs::start(app, run_id);
     crash::install(
@@ -64,6 +68,10 @@ pub fn initialize(app: &AppHandle, mode: DesktopLaunchMode) {
     );
     let host = app.state::<DesktopHost>();
     host.startup.configure_launch_mode(mode);
+    if let Some(workspace_path) = initial_workspace {
+        host.startup
+            .queue_cold_workspace_launch(workspace_path.to_string_lossy().into_owned());
+    }
     idle_exit::sync_macos_dock_policy(app, mode, false);
     host.set_local_logs(logs);
     #[cfg(unix)]
@@ -522,6 +530,26 @@ pub fn show_host_initialization_failure(mode: DesktopLaunchMode) -> ! {
 pub fn activate(app: &AppHandle) {
     let host = app.clone();
     let _ = app.run_on_main_thread(move || activate_on_main_thread(&host));
+}
+
+/// Focuses or lazily creates the primary window and delivers a validated CLI workspace launch
+/// (`pamu .` / `pamu <dir>`) to the frontend once its listener is attached.
+pub fn open_workspace_from_cli(app: &AppHandle, workspace_path: std::path::PathBuf) {
+    let path = workspace_path.to_string_lossy().into_owned();
+    let host = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let desktop = host.state::<DesktopHost>();
+        let main_window_present = host.get_window(MAIN_WINDOW).is_some();
+        if let Some(event) = desktop
+            .startup
+            .route_workspace_launch(path, main_window_present)
+        {
+            focus_main_window(&host);
+            let _ = WorkspaceLaunchRequestedPushEvent(event).emit_to(&host, MAIN_WINDOW);
+        } else {
+            activate_on_main_thread(&host);
+        }
+    });
 }
 
 /// Executes main-thread activation logic, surfacing deferred startup failures or lazily building UI.

@@ -102,11 +102,31 @@ pub fn resolve_client_config_path_with_roots(
     }
 }
 
-/// Resolves the canonical path to the currently running Pamu executable for `pamu mcp` configs.
-pub fn resolve_stdio_command_path() -> String {
-    std::env::current_exe()
-        .map(|exe| dunce::simplified(&exe).to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "pamu".to_string())
+/// Selects portable `"pamu"` when user-level `PATH` registration is active and unshadowed,
+/// otherwise falling back to the absolute stable executable path.
+pub fn select_stdio_command(portable_mcp_ready: bool, fallback_executable: &Path) -> String {
+    if portable_mcp_ready {
+        pamu_platform::cli_path::CLI_COMMAND_NAME.to_string()
+    } else {
+        dunce::simplified(fallback_executable)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// Resolves the stdio MCP command for `pamu mcp` configs: returns portable `"pamu"` when
+/// user-level `PATH` registration is installed and unshadowed, falling back to the stable
+/// absolute executable path (`$APPIMAGE` on Linux AppImage, simplified `current_exe()` elsewhere).
+pub fn resolve_stdio_command_path_for(product_name: &str, data_dir: &Path) -> String {
+    if let Ok(inspection) = pamu_platform::cli_path::inspect_cli_path(product_name, data_dir) {
+        return select_stdio_command(
+            inspection.portable_mcp_ready,
+            Path::new(&inspection.target_executable),
+        );
+    }
+    pamu_platform::cli_path::resolve_stable_executable_path()
+        .map(|exe| exe.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| pamu_platform::cli_path::CLI_COMMAND_NAME.to_string())
 }
 
 /// Builds the read-only monospace snippet showing Pamu's single entry for `client`.

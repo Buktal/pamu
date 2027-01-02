@@ -2,7 +2,7 @@
 //! unified safe-exit confirmation/settlement, and startup recovery reporting.
 
 use pamu_agent_runtime::{
-    host_contracts::{StartupRecoveryState, UiFailure},
+    host_contracts::{StartupRecoveryState, UiFailure, WorkspaceLaunchRequestedEvent},
     model::RuntimeExitSummary,
 };
 use tauri::State;
@@ -18,6 +18,15 @@ use crate::{
 #[tauri::command]
 pub fn shell_main_window_ready(main: MainWindow) -> HostResult<()> {
     startup::handle_main_window_ready(main.app_handle())
+}
+
+/// Marks the frontend CLI workspace-launch listener ready and atomically consumes any buffered launch.
+#[tauri::command]
+pub fn shell_take_pending_workspace_launch(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<Option<WorkspaceLaunchRequestedEvent>> {
+    Ok(host.startup.mark_workspace_launch_ready_and_take())
 }
 
 /// Records a UI failure without retaining exception data from scripts or React.
