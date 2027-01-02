@@ -282,9 +282,11 @@ impl Store {
              ORDER BY t.updated_at DESC, t.id DESC"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        Ok(stmt
+        let mut threads = stmt
             .query_map(params![raw_key, canonical_key], read_thread)?
-            .collect::<Result<_, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.attach_tags_to_threads(&mut threads)?;
+        Ok(threads)
     }
 
     /// Returns whether `workspace_id` owns at least one thread (active or archived) bound to `worktree_path`.
@@ -376,9 +378,11 @@ impl Store {
              WHERE t.archived_at IS NULL AND t.side_chat_parent_thread_id IS NULL
              ORDER BY t.pinned_at DESC, t.updated_at DESC, t.id DESC"
         ))?;
-        Ok(statement
+        let mut threads = statement
             .query_map([], read_thread)?
-            .collect::<Result<_, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.attach_tags_to_threads(&mut threads)?;
+        Ok(threads)
     }
 
     /// Lists all active read-only side-chat threads anchored to `parent_thread_id`, newest first.
@@ -388,9 +392,11 @@ impl Store {
              WHERE t.side_chat_parent_thread_id = ? AND t.archived_at IS NULL
              ORDER BY t.updated_at DESC, t.id DESC"
         ))?;
-        Ok(statement
+        let mut threads = statement
             .query_map([parent_thread_id], read_thread)?
-            .collect::<Result<_, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        self.attach_tags_to_threads(&mut threads)?;
+        Ok(threads)
     }
 
     /// Returns all persisted side-chat thread IDs owned by `parent_thread_id` for cascade cleanup.
@@ -423,11 +429,14 @@ impl Store {
     pub fn thread(&self, id: Uuid) -> Result<Thread, RuntimeError> {
         let sql = format!("{THREAD_SELECT} WHERE t.id = ?");
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        stmt.query_row([id], read_thread)
-            .optional()?
-            .ok_or(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ThreadNotFound,
-            ))
+        let mut thread =
+            stmt.query_row([id], read_thread)
+                .optional()?
+                .ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ThreadNotFound,
+                ))?;
+        thread.tags = self.load_tags_for_thread(id)?;
+        Ok(thread)
     }
 
     /// Reads the persisted monotonic sequence number for a thread.
@@ -498,6 +507,7 @@ pub(crate) fn read_archived_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         reasoning_effort: None,
         pinned_at: None,
         archived_at: row.get("archived_at")?,
+        tags: Vec::new(),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -577,6 +587,7 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         reasoning_effort: row.get("reasoning_effort")?,
         pinned_at: row.get("pinned_at")?,
         archived_at: row.get("archived_at")?,
+        tags: Vec::new(),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })

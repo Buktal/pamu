@@ -74,6 +74,8 @@ export interface WorkspaceSidebarGroupProps {
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
   showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   visibleUnpinnedLimit?: number;
   onShowMore?: (workspaceId: string) => void;
   locale: string;
@@ -86,6 +88,7 @@ export interface WorkspaceSidebarGroupProps {
     workspaceId: string,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
+  onToggleMultiSelectThread?: (thread: Thread, shiftKey: boolean) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
@@ -95,6 +98,7 @@ export interface WorkspaceSidebarGroupProps {
   onRelocate: (workspaceId: string) => void;
   onRequestRemove: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
+  onEditThreadTags?: (thread: Thread) => void;
   onForkThread?: (
     thread: Thread,
     target: ForkThreadTarget,
@@ -559,6 +563,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleMultiSelectThread,
   onQuickNewThread,
   onManageWorktrees,
   canMoveUp = false,
@@ -568,6 +573,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   onRelocate,
   onRequestRemove,
   onRenameThread,
+  onEditThreadTags,
   onForkThread,
   resolveForkAvailability,
   forkingThreadId = null,
@@ -576,6 +582,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   onArchiveThread,
   onExportThread,
   onRequestDeleteThread,
+  selectionMode = false,
+  selectedThreadIds,
 }: WorkspaceSidebarGroupProps) {
   const { t } = useTranslation();
   const [uncontrolledVisibleLimit, setUncontrolledVisibleLimit] = useState(
@@ -700,8 +708,11 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   thread={thread}
                   workspace={workspace}
                   isSelected={activeThreadId === thread.id}
+                  selectionMode={selectionMode}
                   isMultiSelected={Boolean(
-                    multiSelectedThreadIds?.has(thread.id),
+                    selectionMode
+                      ? selectedThreadIds?.has(thread.id)
+                      : multiSelectedThreadIds?.has(thread.id),
                   )}
                   isMultiSelectMode={isMultiSelectMode}
                   platform={platform}
@@ -716,7 +727,9 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
                   onSelect={handleSelectRow}
+                  onToggleMultiSelect={onToggleMultiSelectThread}
                   onRename={onRenameThread}
+                  onEditTags={onEditThreadTags}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}
                   onArchive={onArchiveThread}

@@ -16,6 +16,7 @@ import { appToast } from "@/state";
 export interface BatchDeleteTarget {
   title: string;
   threadIds: string[];
+  scope?: "archived" | "selected";
 }
 
 export type BatchDeleteScope = "archived" | "active";
@@ -60,7 +61,7 @@ export function BatchThreadDeleteDialogBody({
   const { t } = useTranslation();
   const resolvedSessionCount =
     sessionCount ?? preview?.threadCount ?? target.threadIds.length;
-  const isActiveScope = scope === "active";
+  const isActiveScope = scope === "active" || target.scope === "selected";
   const hasLiveWork =
     preview !== null &&
     (preview.activeTurnCount > 0 || preview.pendingInteractionCount > 0);
@@ -239,8 +240,7 @@ export function BatchThreadDeleteDialog({
     }
   };
 
-  const isActiveScope = scope === "active";
-
+  const isActiveScope = scope === "active" || target?.scope === "selected";
   return (
     <ConfirmDialog
       open={target !== null}

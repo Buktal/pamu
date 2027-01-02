@@ -25,6 +25,13 @@ import {
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
+import { SidebarBulkActionBar } from "./bulk/SidebarBulkActionBar";
+import {
+  SidebarFilterEmptyState,
+  SidebarFilterStrip,
+} from "./bulk/SidebarFilterStrip";
+import { ThreadTagEditorDialog } from "./bulk/ThreadTagEditorDialog";
+import { useSidebarFiltersAndSelection } from "./bulk/useSidebarFiltersAndSelection";
 import { SidebarBatchActionBar } from "./SidebarBatchActionBar";
 import { SidebarDialogs } from "./SidebarDialogs";
 import {
@@ -84,11 +91,14 @@ function SidebarPrimaryActions({
   );
 }
 
-// Renders the workspace section heading, command palette search trigger, and Pending / Unread toggle.
+// Renders the workspace section heading, multi-select toggle, command palette search trigger, and Pending / Unread toggle.
 export function SidebarThreadListHeader({
   searchDialogOpen,
   searchShortcut,
   isMac,
+  selectionMode = false,
+  hasSelectableThreads = false,
+  onToggleSelectionMode,
   attentionOnly,
   attentionCount,
   onOpenSearch,
@@ -97,6 +107,9 @@ export function SidebarThreadListHeader({
   searchDialogOpen: boolean;
   searchShortcut: string;
   isMac: boolean;
+  selectionMode?: boolean;
+  hasSelectableThreads?: boolean;
+  onToggleSelectionMode?: () => void;
   attentionOnly: boolean;
   attentionCount: number;
   onOpenSearch: () => void;
@@ -109,6 +122,21 @@ export function SidebarThreadListHeader({
         <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
           {t("sidebar.projectsGroup")}
         </span>
+        {onToggleSelectionMode && (hasSelectableThreads || selectionMode) && (
+          <Button
+            type="button"
+            variant={selectionMode ? "secondary" : "ghost"}
+            size="xs"
+            data-testid="sidebar-select-mode-toggle"
+            aria-pressed={selectionMode}
+            onClick={onToggleSelectionMode}
+            className="h-6 shrink-0 px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          >
+            {selectionMode
+              ? t("sidebar.selectModeDone")
+              : t("sidebar.selectModeToggle")}
+          </Button>
+        )}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -222,11 +250,13 @@ export function SidebarAttentionEmptyState({
 function SidebarScrollBody({
   hasGroups,
   hasDisplayedItems,
+  hasActiveFilter,
   attentionOnly,
   workspacesLoading,
   threadsLoading,
   workspacesError,
   threadsError,
+  onClearFilters,
   onRetryWorkspaces,
   onRetryThreads,
   onResetAttentionFilter,
@@ -234,11 +264,13 @@ function SidebarScrollBody({
 }: {
   hasGroups: boolean;
   hasDisplayedItems: boolean;
+  hasActiveFilter: boolean;
   attentionOnly: boolean;
   workspacesLoading: boolean;
   threadsLoading: boolean;
   workspacesError: boolean;
   threadsError: boolean;
+  onClearFilters: () => void;
   onRetryWorkspaces: () => void;
   onRetryThreads: () => void;
   onResetAttentionFilter: () => void;
@@ -256,6 +288,8 @@ function SidebarScrollBody({
           />
         ) : workspacesLoading || threadsLoading ? (
           <SidebarLoadingSkeleton />
+        ) : hasActiveFilter ? (
+          <SidebarFilterEmptyState onClearFilters={onClearFilters} />
         ) : attentionOnly ? (
           <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
         ) : (
@@ -271,8 +305,14 @@ function SidebarScrollBody({
               onRetry={onRetryThreads}
             />
           ) : null}
-          {attentionOnly && !hasDisplayedItems ? (
-            <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
+          {!hasDisplayedItems ? (
+            hasActiveFilter ? (
+              <SidebarFilterEmptyState onClearFilters={onClearFilters} />
+            ) : attentionOnly ? (
+              <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
+            ) : (
+              workspaceList
+            )
           ) : (
             workspaceList
           )}
@@ -281,7 +321,6 @@ function SidebarScrollBody({
     </ScrollFadeViewport>
   );
 }
-
 // Formats the platform-aware keyboard shortcut labels displayed across sidebar controls.
 function formatSidebarShortcuts(
   platform: HostPlatform,
@@ -318,6 +357,22 @@ export function Sidebar({
   const { sidebarToggleShortcut, newThreadShortcut, searchShortcut } =
     formatSidebarShortcuts(c.platform, c.shortcutOverrides);
 
+  const filters = useSidebarFiltersAndSelection({
+    workspaces: c.workspaces,
+    threads: c.threads,
+  });
+  const displayedGroups =
+    !c.attentionOnly && filters.hasActiveFilter
+      ? filters.grouped.groups
+      : c.displayedGroups;
+  const displayedUnmatchedThreads =
+    !c.attentionOnly && filters.hasActiveFilter
+      ? filters.grouped.unmatchedThreads
+      : c.displayedUnmatchedThreads;
+  const hasDisplayedItems =
+    displayedGroups.length > 0 || displayedUnmatchedThreads.length > 0;
+  const activePendingBatchDelete =
+    filters.pendingBatchDelete ?? c.pendingBatchDelete;
   return (
     <aside
       aria-label={t("sidebar.threadListHeading")}
@@ -359,23 +414,35 @@ export function Sidebar({
           searchDialogOpen={c.commandPaletteOpen}
           searchShortcut={searchShortcut}
           isMac={isMac}
+          selectionMode={filters.selectionMode}
+          hasSelectableThreads={filters.visibleThreadIds.length > 0}
+          onToggleSelectionMode={filters.toggleSelectionMode}
           attentionOnly={c.attentionOnly}
           attentionCount={c.attentionCount}
           onOpenSearch={() => c.setCommandPaletteOpen(true)}
           onToggleAttentionOnly={c.toggleAttentionOnly}
         />
 
+        {(c.workspaces.length > 0 || c.threads.length > 0) && (
+          <SidebarFilterStrip
+            statusFilter={filters.statusFilter}
+            selectedTagKeys={filters.selectedTagKeys}
+            tagCounts={filters.tagCounts}
+            onSelectStatus={filters.setStatusFilter}
+            onToggleTag={filters.toggleTagFilter}
+          />
+        )}
+
         <SidebarScrollBody
           hasGroups={c.hasGroups}
-          hasDisplayedItems={
-            c.displayedGroups.length > 0 ||
-            c.displayedUnmatchedThreads.length > 0
-          }
+          hasDisplayedItems={hasDisplayedItems}
+          hasActiveFilter={!c.attentionOnly && filters.hasActiveFilter}
           attentionOnly={c.attentionOnly}
           workspacesLoading={c.workspacesLoading}
           threadsLoading={c.threadsLoading}
           workspacesError={c.workspacesError}
           threadsError={c.threadsError}
+          onClearFilters={filters.clearFilters}
           onRetryWorkspaces={() => {
             void c.refetchWorkspaces();
           }}
@@ -385,11 +452,14 @@ export function Sidebar({
           onResetAttentionFilter={c.clearAttentionOnly}
           workspaceList={
             <SidebarWorkspaceList
-              groups={c.displayedGroups}
-              unmatchedThreads={c.displayedUnmatchedThreads}
+              groups={displayedGroups}
+              unmatchedThreads={displayedUnmatchedThreads}
               collapsedIds={c.collapsedIds}
               visibleUnpinnedLimits={c.visibleUnpinnedLimits}
+              showAllThreads={filters.hasActiveFilter}
               attentionOnly={c.attentionOnly}
+              selectionMode={filters.selectionMode}
+              selectedThreadIds={filters.selectedThreadIds}
               activeWorkspaceId={
                 c.activeView === "home" ? c.activeWorkspaceId : null
               }
@@ -406,10 +476,12 @@ export function Sidebar({
               onToggleCollapse={c.toggleWorkspaceCollapsed}
               onShowMoreThreads={c.handleShowMoreThreads}
               onSelectThread={c.handleSelectThread}
+              onToggleMultiSelectThread={filters.handleToggleMultiSelectThread}
               onQuickNewThread={c.handleQuickNewThread}
               onReorderWorkspaces={c.handleReorderWorkspaces}
               onRequestRemoveWorkspace={c.handleRequestRemoveWorkspace}
               onRenameThread={c.handleRenameThread}
+              onEditThreadTags={filters.handleOpenSingleTagEditor}
               onForkThread={c.handleForkThread}
               onTogglePinThread={c.handleTogglePinThread}
               onArchiveThread={c.handleArchiveThread}
@@ -420,23 +492,38 @@ export function Sidebar({
         />
       </div>
 
-      <SidebarBatchActionBar
-        selectedCount={c.batchSummary.count}
-        archivableCount={c.batchSummary.archivableThreads.length}
-        allPinned={c.batchSummary.allPinned}
-        unreadCount={c.batchSummary.unreadThreadIds.length}
-        busyAction={c.batchBusyAction}
-        isMac={isMac}
-        onArchive={() => {
-          void c.handleBatchArchive();
-        }}
-        onTogglePin={() => {
-          void c.handleBatchTogglePin();
-        }}
-        onMarkRead={c.handleBatchMarkRead}
-        onDelete={c.handleRequestBatchDelete}
-        onClear={c.clearSelection}
-      />
+      {filters.selectionMode ? (
+        <SidebarBulkActionBar
+          selectedCount={filters.selectedThreadIds.size}
+          visibleCount={filters.visibleThreadIds.length}
+          allVisibleSelected={filters.allVisibleSelected}
+          someVisibleSelected={filters.someVisibleSelected}
+          busy={filters.bulkBusy}
+          onToggleSelectAll={filters.handleToggleSelectAll}
+          onArchiveSelected={() => void filters.handleArchiveSelected()}
+          onTagSelected={filters.handleOpenBulkTagEditor}
+          onDeleteSelected={filters.handleRequestBulkDelete}
+          onCancel={filters.exitSelectionMode}
+        />
+      ) : (
+        <SidebarBatchActionBar
+          selectedCount={c.batchSummary.count}
+          archivableCount={c.batchSummary.archivableThreads.length}
+          allPinned={c.batchSummary.allPinned}
+          unreadCount={c.batchSummary.unreadThreadIds.length}
+          busyAction={c.batchBusyAction}
+          isMac={isMac}
+          onArchive={() => {
+            void c.handleBatchArchive();
+          }}
+          onTogglePin={() => {
+            void c.handleBatchTogglePin();
+          }}
+          onMarkRead={c.handleBatchMarkRead}
+          onDelete={c.handleRequestBatchDelete}
+          onClear={c.clearSelection}
+        />
+      )}
 
       <ShellSidebarFooter
         theme={c.theme}
@@ -446,15 +533,30 @@ export function Sidebar({
         leadingSlot={<SidebarFooterHelpMenu />}
       />
 
+      <ThreadTagEditorDialog
+        threads={filters.tagEditorThreads}
+        availableTags={filters.tagCounts}
+        onSubmit={filters.handleSubmitTagUpdate}
+        onClose={filters.closeTagEditor}
+      />
+
       <SidebarDialogs
         pendingDeleteThread={c.pendingDeleteThread}
-        pendingBatchDelete={c.pendingBatchDelete}
+        pendingBatchDelete={activePendingBatchDelete}
         pendingRemoveWorkspace={c.pendingRemoveWorkspace}
         onConfirmDeleteThread={c.handleConfirmDeleteThread}
-        onConfirmBatchDeleteThreads={c.handleConfirmBatchDelete}
+        onConfirmBatchDeleteThreads={
+          filters.pendingBatchDelete
+            ? filters.handleConfirmBatchDelete
+            : c.handleConfirmBatchDelete
+        }
         onConfirmRemoveWorkspace={c.handleConfirmRemoveWorkspace}
         onCloseDeleteThread={() => c.setPendingDeleteThread(null)}
-        onCloseBatchDelete={c.closeBatchDelete}
+        onCloseBatchDelete={
+          filters.pendingBatchDelete
+            ? filters.closeBatchDelete
+            : c.closeBatchDelete
+        }
         onCloseRemoveWorkspace={c.closeRemoveWorkspace}
       />
     </aside>

@@ -258,7 +258,7 @@ fn collect_search_dirs(
         .filter(|dir| {
             !dir.as_os_str().is_empty()
                 && (!require_absolute || dir.is_absolute())
-                && (!cfg!(windows) || !is_windows_apps_dir(dir))
+                && !is_windows_apps_dir(dir)
         })
         .collect()
 }

@@ -245,6 +245,7 @@ fn build_imported_thread_model(
         reasoning_effort: None,
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: now_ms,
         updated_at: now_ms,
     }

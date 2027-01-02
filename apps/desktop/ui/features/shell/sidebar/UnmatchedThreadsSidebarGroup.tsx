@@ -26,6 +26,9 @@ export interface UnmatchedThreadsSidebarGroupProps {
   threads: Thread[];
   activeThreadId: string | null;
   isCollapsed: boolean;
+  showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
@@ -33,7 +36,9 @@ export interface UnmatchedThreadsSidebarGroupProps {
   exportingThreadId?: string | null;
   onToggleCollapse: (groupId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string | null) => void;
+  onToggleMultiSelectThread?: (thread: Thread, shiftKey: boolean) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
+  onEditThreadTags?: (thread: Thread) => void;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
   onExportThread?: (thread: Thread, format: ThreadExportFormat) => void;
@@ -46,6 +51,9 @@ export const UnmatchedThreadsSidebarGroup = memo(
     threads,
     activeThreadId,
     isCollapsed,
+    showAllThreads = false,
+    selectionMode = false,
+    selectedThreadIds,
     locale,
     platform = "windows",
     logFilePath = null,
@@ -53,7 +61,9 @@ export const UnmatchedThreadsSidebarGroup = memo(
     exportingThreadId = null,
     onToggleCollapse,
     onSelectThread,
+    onToggleMultiSelectThread,
     onRenameThread,
+    onEditThreadTags,
     onTogglePinThread,
     onArchiveThread,
     onExportThread,
@@ -66,7 +76,7 @@ export const UnmatchedThreadsSidebarGroup = memo(
     const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
       threads,
       visibleUnpinnedLimit,
-      false,
+      showAllThreads,
     );
     const handleSelectRow = useCallback(
       (thread: Thread) => onSelectThread(thread.id, thread.workspaceId),
@@ -122,6 +132,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 key={thread.id}
                 thread={thread}
                 isSelected={activeThreadId === thread.id}
+                selectionMode={selectionMode}
+                isMultiSelected={selectedThreadIds?.has(thread.id) ?? false}
                 platform={platform}
                 logFilePath={logFilePath}
                 hostActionsAvailable={hostActionsAvailable}
@@ -130,7 +142,9 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 isExporting={exportingThreadId === thread.id}
                 locale={locale}
                 onSelect={handleSelectRow}
+                onToggleMultiSelect={onToggleMultiSelectThread}
                 onRename={onRenameThread}
+                onEditTags={onEditThreadTags}
                 onTogglePin={onTogglePinThread}
                 onArchive={onArchiveThread}
                 onExport={onExportThread}

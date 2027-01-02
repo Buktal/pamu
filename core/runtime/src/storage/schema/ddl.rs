@@ -1,12 +1,36 @@
-//! Single-source SQLite baseline DDL (18 `STRICT` tables, 36 explicit indexes, 1 FTS5 trigger).
-//! Single-baseline schema contract: missing baseline tables fail closed without recreation.
+//! Single-source SQLite baseline DDL (19 `STRICT` tables, 37 explicit indexes, 1 FTS5 trigger)
+//! and safe v1-to-v2 forward migration adding `thread_tags`.
+//! Missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
 
 use crate::error::StorageError;
 
-/// All 18 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
+/// All 19 baseline tables guaranteed on every admitted `user_version = 2` database or snapshot.
 pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
+    "workspaces",
+    "workspace_extension_overrides",
+    "threads",
+    "thread_tags",
+    "thread_session_cursors",
+    "turns",
+    "turn_items",
+    "turn_checkpoints",
+    "thread_plans",
+    "thread_drafts",
+    "thread_queued_followups",
+    "thread_pull_requests",
+    "thread_context_handoffs",
+    "thread_search_docs",
+    "thread_search_fts",
+    "scheduled_tasks",
+    "scheduled_task_runs",
+    "usage_records",
+    "usage_daily_rollups",
+];
+
+/// Baseline tables required on an existing `user_version = 1` database prior to v1->v2 migration.
+const REQUIRED_V1_BASELINE_TABLES: &[&str] = &[
     "workspaces",
     "workspace_extension_overrides",
     "threads",
@@ -26,6 +50,21 @@ pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "usage_records",
     "usage_daily_rollups",
 ];
+
+/// Thread custom tags join table with foreign-key cascade and case-insensitive per-thread dedupe.
+const THREAD_TAGS_SQL: &str = r"
+CREATE TABLE IF NOT EXISTS thread_tags (
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE
+        CHECK (typeof(thread_id) = 'blob' AND length(thread_id) = 16),
+    tag TEXT NOT NULL CHECK (length(trim(tag)) > 0 AND length(tag) <= 32),
+    tag_key TEXT NOT NULL CHECK (length(trim(tag_key)) > 0 AND length(tag_key) <= 32),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, tag_key)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_thread_tags_tag_key
+    ON thread_tags(tag_key, thread_id);
+";
 
 /// Workspace domain tables and extension override policy table (tables 1-2).
 const WORKSPACE_DOMAIN_SQL: &str = r"
@@ -568,15 +607,27 @@ CREATE INDEX idx_usage_daily_rollups_workspace_date
     ON usage_daily_rollups(workspace_id, local_date DESC);
 ";
 
-/// Creates the full 18-table baseline schema inside a fresh-database transaction.
+/// Creates the full 19-table baseline schema inside a fresh-database transaction.
 pub(super) fn initialize_schema(
     tx: &Transaction<'_>,
     schema_version: i64,
 ) -> Result<(), rusqlite::Error> {
     tx.execute_batch(WORKSPACE_DOMAIN_SQL)?;
     tx.execute_batch(THREAD_DOMAIN_SQL)?;
+    tx.execute_batch(THREAD_TAGS_SQL)?;
     tx.execute_batch(AUTOMATION_AND_USAGE_SQL)?;
     tx.pragma_update(None, "user_version", schema_version)?;
+    Ok(())
+}
+
+/// Safely migrates an existing `user_version = 1` database forward to `user_version = 2`
+/// by creating the `thread_tags` table and its lookup index without altering existing data.
+pub(super) fn migrate_v1_to_v2(
+    tx: &Transaction<'_>,
+    target_version: i64,
+) -> Result<(), rusqlite::Error> {
+    tx.execute_batch(THREAD_TAGS_SQL)?;
+    tx.pragma_update(None, "user_version", target_version)?;
     Ok(())
 }
 
@@ -597,10 +648,13 @@ fn table_has_column(
     Ok(false)
 }
 
-/// Verifies all 18 baseline tables exist, retired tables are absent, and required baseline
+/// Verifies every table in `required_tables` exists, retired tables are absent, and required baseline
 /// columns are present on a connection, transaction, or candidate snapshot.
-pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
-    for table in REQUIRED_BASELINE_TABLES {
+fn verify_tables_present(
+    connection: &Connection,
+    required_tables: &[&str],
+) -> Result<(), StorageError> {
+    for table in required_tables {
         let exists: i64 = connection.query_row(
             "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
             [table],
@@ -639,4 +693,15 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
         }
     }
     Ok(())
+}
+
+/// Verifies all 18 v1 baseline tables exist before running the v1->v2 forward migration.
+pub(super) fn verify_v1_required_tables(connection: &Connection) -> Result<(), StorageError> {
+    verify_tables_present(connection, REQUIRED_V1_BASELINE_TABLES)
+}
+
+/// Verifies all 19 baseline tables exist, retired tables are absent, and required baseline
+/// columns are present on a connection, transaction, or candidate snapshot.
+pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
+    verify_tables_present(connection, REQUIRED_BASELINE_TABLES)
 }

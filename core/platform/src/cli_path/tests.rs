@@ -437,7 +437,7 @@ mod unix_symlink_tests {
             &pamu_bin,
             &home,
             &data_dir,
-            &[local_bin.clone()],
+            std::slice::from_ref(&local_bin),
             Some("/bin/zsh"),
         )
         .unwrap();
@@ -453,7 +453,7 @@ mod unix_symlink_tests {
             &pamu_bin,
             &home,
             &data_dir,
-            &[local_bin.clone()],
+            std::slice::from_ref(&local_bin),
             Some("/bin/zsh"),
         )
         .unwrap();
@@ -481,7 +481,7 @@ mod unix_symlink_tests {
             &pamu_bin,
             &home,
             &data_dir,
-            &[local_bin.clone()],
+            std::slice::from_ref(&local_bin),
             Some("/bin/zsh"),
         )
         .unwrap();
@@ -493,7 +493,7 @@ mod unix_symlink_tests {
             &pamu_bin,
             &home,
             &data_dir,
-            &[local_bin.clone()],
+            std::slice::from_ref(&local_bin),
             Some("/bin/zsh"),
         )
         .unwrap_err();
@@ -502,7 +502,7 @@ mod unix_symlink_tests {
             &pamu_bin,
             &home,
             &data_dir,
-            &[local_bin.clone()],
+            std::slice::from_ref(&local_bin),
             Some("/bin/zsh"),
         )
         .unwrap();

@@ -769,6 +769,8 @@ export function useSidebarController() {
 
   return {
     ...stores,
+    workspaces,
+    threads,
     effectiveActiveThreadId,
     exportingThreadId,
     availableInstanceIds,

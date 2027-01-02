@@ -223,23 +223,22 @@ pub(crate) fn inspect_sync_target_conflict(
             reason: SkillConflictReason::UnmanagedExisting,
         });
     }
-    if target.uses_real_copy && meta.is_dir() {
-        let recorded = find_recorded_target(record, target);
-        if let Some(rec_target) = recorded {
-            let current_hash = try_hash_skill_directory(&target.target_path);
-            let matches_recorded =
-                current_hash.as_deref() == Some(rec_target.content_hash.as_str());
-            let matches_ssot =
-                current_ssot_hash.is_some() && current_hash.as_deref() == current_ssot_hash;
-            if matches_recorded || matches_ssot {
-                return None;
-            }
-            return Some(SkillConflictEntry {
-                provider_id: Some(target.provider_id.to_string()),
-                display_path: target.display_path.clone(),
-                reason: SkillConflictReason::LocallyModified,
-            });
+    if meta.is_dir()
+        && let Some(rec_target) = find_recorded_target(record, target)
+        && (target.uses_real_copy || rec_target.method == SkillSyncMethod::Copy)
+    {
+        let current_hash = try_hash_skill_directory(&target.target_path);
+        let matches_recorded = current_hash.as_deref() == Some(rec_target.content_hash.as_str());
+        let matches_ssot =
+            current_ssot_hash.is_some() && current_hash.as_deref() == current_ssot_hash;
+        if matches_recorded || matches_ssot {
+            return None;
         }
+        return Some(SkillConflictEntry {
+            provider_id: Some(target.provider_id.to_string()),
+            display_path: target.display_path.clone(),
+            reason: SkillConflictReason::LocallyModified,
+        });
     }
     Some(SkillConflictEntry {
         provider_id: Some(target.provider_id.to_string()),

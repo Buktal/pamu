@@ -7,6 +7,7 @@
 import type {
   ArchivedThreadsPage,
   ArchivedThreadsQuery,
+  BatchArchiveThreadsResult,
   BatchDeleteThreadsResult,
   BatchThreadDeletePreview,
   BranchPullRequestStatus,
@@ -138,6 +139,7 @@ import type {
   UninstallSkillResult,
   UpdateScheduledTaskInput,
   UpdateThreadFollowupInput,
+  UpdateThreadsTagsInput,
   UpsertThreadDraftInput,
   UsageDashboardQuery,
   UsageDashboardSnapshot,
@@ -325,6 +327,8 @@ export interface AgentTransport {
     params: { threadId: string } & ThreadExecutionSettingsPatch,
   ): Promise<Thread>;
   archiveThread(threadId: string): Promise<Thread>;
+  archiveThreads(threadIds: string[]): Promise<BatchArchiveThreadsResult>;
+  updateThreadsTags(input: UpdateThreadsTagsInput): Promise<Thread[]>;
   restoreThread(threadId: string): Promise<Thread>;
   listArchivedThreads(
     query: ArchivedThreadsQuery,
@@ -347,6 +351,7 @@ export interface AgentTransport {
     threadIds: string[],
   ): Promise<BatchThreadDeletePreview>;
   deleteArchivedThreads(threadIds: string[]): Promise<BatchDeleteThreadsResult>;
+  deleteThreads(threadIds: string[]): Promise<BatchDeleteThreadsResult>;
   previewThreadDelete(threadId: string): Promise<ThreadDeletePreview>;
   deleteThread(
     threadId: string,

@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 241 Tauri commands and 19 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 244 Tauri commands and 19 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 241 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 244 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -226,11 +226,14 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::threads::agent_rename_thread,
             commands::runtime::threads::agent_set_thread_pinned,
             commands::runtime::threads::agent_archive_thread,
+            commands::runtime::threads::agent_archive_threads,
+            commands::runtime::threads::agent_update_threads_tags,
             commands::runtime::threads::agent_restore_thread,
             commands::runtime::threads::agent_archived_threads,
             commands::runtime::threads::agent_archived_thread_ids,
             commands::runtime::threads::agent_preview_batch_thread_delete,
             commands::runtime::threads::agent_delete_archived_threads,
+            commands::runtime::threads::agent_delete_threads,
             commands::runtime::threads::agent_preview_thread_delete,
             commands::runtime::threads::agent_delete_thread,
             commands::runtime::threads::agent_export_thread,

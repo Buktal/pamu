@@ -309,6 +309,8 @@ pub enum RuntimeCoreError {
     EmptyThreadTitle,
     #[error("Thread title cannot exceed 120 characters")]
     ThreadTitleTooLong,
+    #[error("Thread tag must be 1 to 32 non-whitespace characters")]
+    InvalidThreadTag,
     #[error("Archived threads cannot be pinned")]
     ArchivedThreadCannotPin,
     #[error("Cannot archive a thread with an active turn or pending interaction")]
@@ -366,6 +368,7 @@ impl RuntimeCoreError {
             Self::TextGenerationCancelled => CommandFailureCode::TextGenerationCancelled,
             Self::EmptyThreadTitle => CommandFailureCode::EmptyThreadTitle,
             Self::ThreadTitleTooLong => CommandFailureCode::ThreadTitleTooLong,
+            Self::InvalidThreadTag => CommandFailureCode::HostCommandFailed,
             Self::ArchivedThreadCannotPin => CommandFailureCode::ArchivedThreadCannotPin,
             Self::ActiveTurnCannotArchive => CommandFailureCode::ActiveTurnCannotArchive,
             Self::ArchivedThreadReadOnly => CommandFailureCode::ArchivedThreadReadOnly,
@@ -420,6 +423,7 @@ impl RuntimeCoreError {
             Self::TextGenerationCancelled => "AI text generation was cancelled",
             Self::EmptyThreadTitle => "Thread title cannot be empty",
             Self::ThreadTitleTooLong => "Thread title cannot exceed 120 characters",
+            Self::InvalidThreadTag => "Thread tag must be 1 to 32 non-whitespace characters",
             Self::ArchivedThreadCannotPin => "Archived threads cannot be pinned",
             Self::ActiveTurnCannotArchive => {
                 "Cannot archive a thread with an active turn or pending interaction"

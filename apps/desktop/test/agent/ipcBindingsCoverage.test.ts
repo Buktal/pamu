@@ -31,6 +31,7 @@ import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import { type HostEventName, listenEvent } from "@/agent/bridge";
 import {
   archiveThread,
+  archiveThreads,
   bulkCleanupManagedWorktrees,
   cancelGitPush,
   cancelGitRemoteSync,
@@ -50,6 +51,7 @@ import {
   deleteGitBranch,
   deleteThread,
   deleteThreadDraft,
+  deleteThreads,
   discardGitFiles,
   enqueueThreadFollowup,
   fetchGitRemote,
@@ -114,6 +116,7 @@ import {
   switchGitBranch,
   unstageGitFiles,
   updateThreadFollowup,
+  updateThreadsTags,
   upsertThreadDraft,
   validateWorkspaceReferences,
   waitWorktreeSetup,
@@ -642,8 +645,15 @@ describe("generated IPC bindings dispatch coverage", () => {
       permissionMode: "auto_edit",
     });
     await archiveThread("th-1");
+    await archiveThreads(["th-1", "th-2"]);
+    await updateThreadsTags({
+      threadIds: ["th-1"],
+      addTags: ["bugfix"],
+      removeTags: [],
+    });
     await restoreThread("th-1");
     await deleteArchivedThreads(["th-1"]);
+    await deleteThreads(["th-1", "th-2"]);
     await deleteThread("th-1");
     await getThreadDraft("th-1");
     await upsertThreadDraft({
@@ -708,8 +718,11 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_create_thread",
       "agent_set_thread_execution_settings",
       "agent_archive_thread",
+      "agent_archive_threads",
+      "agent_update_threads_tags",
       "agent_restore_thread",
       "agent_delete_archived_threads",
+      "agent_delete_threads",
       "agent_delete_thread",
       "agent_get_thread_draft",
       "agent_upsert_thread_draft",

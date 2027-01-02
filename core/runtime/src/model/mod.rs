@@ -6,12 +6,13 @@ mod exit;
 mod followup;
 mod steer;
 mod subagent;
+mod tags;
 mod trace;
 
 pub use archive::{
     ArchivedThreadSort, ArchivedThreadsPage, ArchivedThreadsQuery, ArchivedWorkspaceCount,
-    BatchDeleteThreadsResult, BatchThreadDeletePreview, DEFAULT_ARCHIVED_THREADS_PAGE_SIZE,
-    MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
+    BatchArchiveThreadsResult, BatchDeleteThreadsResult, BatchThreadDeletePreview,
+    DEFAULT_ARCHIVED_THREADS_PAGE_SIZE, MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
 };
 pub use exit::{
     ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,
@@ -30,6 +31,7 @@ pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,
     MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES, SubagentTraceEntry,
 };
+pub use tags::{MAX_TAGS_PER_THREAD, MAX_THREAD_TAG_CHARS, UpdateThreadsTagsInput};
 pub use trace::{
     MAX_THREAD_TRACE_TURNS, MAX_THREAD_TRACE_WATERFALL_SEGMENTS, ThreadTraceSnapshot,
     TurnTraceUsage,
@@ -270,6 +272,9 @@ pub struct Thread {
     pub reasoning_effort: Option<String>,
     pub pinned_at: Option<i64>,
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
