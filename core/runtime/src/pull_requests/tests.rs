@@ -1792,8 +1792,8 @@ github.com
     /// Verifies fork `upstream/main` tracking does not falsely report pushed to `origin`,
     /// `origin:main -> upstream:main` computes `commits_since_base` from `refs/remotes/upstream/main`,
     /// and `target_remote` override switches `default_branch` / `commits_since_base`.
-    #[test]
-    fn fork_upstream_tracking_and_target_remote_override_compute_accurate_context() {
+    #[tokio::test]
+    async fn fork_upstream_tracking_and_target_remote_override_compute_accurate_context() {
         let root = tempfile::tempdir().unwrap();
         let origin_bare = root.path().join("origin.git");
         let upstream_bare = root.path().join("upstream.git");
@@ -1847,10 +1847,17 @@ github.com
         run_git(&work, &["add", "fork.txt"]);
         run_git(&work, &["commit", "-m", "fork unique commit"]);
 
-        let git_cli = crate::git::cli::GitCli::new(crate::git::cli::GitBinaryPolicy::Auto);
-        let ctx_upstream =
-            crate::git::remote::collect_local_pr_git_context(&git_cli, &work, Some("upstream"))
-                .unwrap();
+        let git_cli = std::sync::Arc::new(crate::git::cli::GitCli::new(
+            crate::git::cli::GitBinaryPolicy::Auto,
+        ));
+        let ctx_upstream = crate::git::remote::collect_local_pr_git_context_async(
+            std::sync::Arc::clone(&git_cli),
+            work.clone(),
+            Some("upstream".to_string()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert!(
             !ctx_upstream.branch_pushed,
             "upstream/main tracking must not falsely report pushed to origin"
@@ -1866,9 +1873,14 @@ github.com
             ctx_upstream.commits_since_base
         );
 
-        let ctx_origin =
-            crate::git::remote::collect_local_pr_git_context(&git_cli, &work, Some("origin"))
-                .unwrap();
+        let ctx_origin = crate::git::remote::collect_local_pr_git_context_async(
+            git_cli,
+            work,
+            Some("origin".to_string()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(ctx_origin.pr_target_remote.as_deref(), Some("origin"));
         assert_eq!(ctx_origin.default_branch.as_deref(), Some("develop"));
     }

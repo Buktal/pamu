@@ -73,7 +73,7 @@ impl ExtensionsCoordinator {
         let user_configs = self.external_mcp_resolver.list_configs();
         let overrides = self.load_session_mcp_overrides(record.workspace_id).await;
 
-        let canonical_exec = dunce::canonicalize(record.execution_root())
+        let canonical_exec = pamu_platform::paths::canonicalize_normalized(record.execution_root())
             .unwrap_or_else(|_| record.execution_root().to_path_buf());
         let execution_root_key =
             crate::workspace::normalize_identity_key(&canonical_exec.to_string_lossy());

@@ -309,7 +309,6 @@ impl TerminalManager {
             registry.sessions.insert(terminal_id, Arc::clone(&session));
             (session, evicted_exited)
         };
-        drop(_removal_guard);
         for evicted in evicted_exited {
             evicted.close().await;
         }

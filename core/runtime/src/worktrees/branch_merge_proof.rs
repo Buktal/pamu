@@ -586,7 +586,7 @@ pub(super) fn is_target_checked_out_in_other_worktree(
         return false;
     };
     let main_key = crate::workspace::normalize_identity_key(
-        &dunce::canonicalize(checkout_root)
+        &pamu_platform::paths::canonicalize_normalized(checkout_root)
             .unwrap_or_else(|_| checkout_root.to_path_buf())
             .to_string_lossy(),
     );
@@ -595,7 +595,7 @@ pub(super) fn is_target_checked_out_in_other_worktree(
             return false;
         }
         let entry_key = crate::workspace::normalize_identity_key(
-            &dunce::canonicalize(&entry.path)
+            &pamu_platform::paths::canonicalize_normalized(&entry.path)
                 .unwrap_or_else(|_| entry.path.clone())
                 .to_string_lossy(),
         );

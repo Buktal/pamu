@@ -279,7 +279,7 @@ impl ManagedWorktreeService {
         (MergeBackGateGuard, Vec<WorktreeRemovalBlocker>),
         Box<MergeBackManagedWorktreeResult>,
     > {
-        let canonical_ws = dunce::canonicalize(&target.workspace_path)
+        let canonical_ws = pamu_platform::paths::canonicalize_normalized(&target.workspace_path)
             .unwrap_or_else(|_| target.workspace_path.clone());
         let main_exec_key = normalize_identity_key(&canonical_ws.to_string_lossy());
 

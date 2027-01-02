@@ -264,7 +264,8 @@ impl SharedPoolOAuthHttpClient {
                 .map_err(|_| oauth_io_err(io::ErrorKind::TimedOut, "OAuth HTTP request timed out"))?
                 .map_err(|err| Box::new(err) as OAuthHttpClientError)?;
 
-            if allow_redirects && response.status().is_redirection() {
+            if allow_redirects && matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            {
                 if hop == MAX_OAUTH_REDIRECTS {
                     return Err(oauth_io_err(
                         io::ErrorKind::Other,
