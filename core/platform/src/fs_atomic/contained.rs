@@ -395,17 +395,38 @@ mod contained_unix {
     }
 }
 
+/// Returns the Win32 `share_mode` used when pinning ancestor directories on Windows.
+/// Native NTFS keeps `FILE_SHARE_DELETE` withheld so concurrent renames/junction swaps fail;
+/// validated WSL2 9P paths enable `FILE_SHARE_DELETE` so atomic sibling renames succeed over 9P.
 #[cfg(windows)]
-fn open_pinned_windows_dir(path: &Path) -> Result<File, ContainedAtomicWriteError> {
+pub fn windows_ancestor_pin_share_mode(path: &Path) -> u32 {
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+    if crate::paths::is_wsl_unc_path(path) {
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+    } else {
+        FILE_SHARE_READ | FILE_SHARE_WRITE
+    }
+}
+
+#[cfg(windows)]
+fn open_pinned_windows_dir(
+    path: &Path,
+    canonical_root: &Path,
+) -> Result<File, ContainedAtomicWriteError> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const FILE_SHARE_READ: u32 = 0x0000_0001;
-    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    let share_mode = if crate::paths::is_wsl_unc_path(canonical_root) {
+        windows_ancestor_pin_share_mode(path)
+    } else {
+        windows_ancestor_pin_share_mode(canonical_root)
+    };
     let file = fs::OpenOptions::new()
         .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .share_mode(share_mode)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|err| {
@@ -422,8 +443,19 @@ fn open_pinned_windows_dir(path: &Path) -> Result<File, ContainedAtomicWriteErro
             ContainedAtomicWriteError::Io(err)
         }
     })?;
-    let is_surrogate = (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-        && crate::paths::query_windows_handle_is_name_surrogate(&file).unwrap_or(true);
+    let is_surrogate = if meta.file_type().is_symlink() {
+        true
+    } else if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        match crate::paths::query_windows_handle_is_name_surrogate(&file) {
+            Ok(flag) => flag,
+            Err(err) if crate::paths::should_fallback_wsl_reparse_attr_query(path, &err) => {
+                fs::read_link(path).is_ok()
+            }
+            Err(_) => true,
+        }
+    } else {
+        false
+    };
     if !meta.is_dir() || is_surrogate {
         return Err(ContainedAtomicWriteError::InvalidPath);
     }
@@ -435,16 +467,17 @@ fn pin_windows_ancestors(
     canonical_root: &Path,
     parents: &[&OsStr],
 ) -> Result<(Vec<File>, std::path::PathBuf), ContainedAtomicWriteError> {
-    // Keep non-DELETE-sharing handles open on `canonical_root` and every ancestor directory so
-    // NTFS cannot rename or swap any component into a junction while accessing the leaf.
+    // Keep non-DELETE-sharing handles open on `canonical_root` and every ancestor directory on
+    // native NTFS so concurrent renames or junction swaps cannot escape; validated WSL2 9P paths
+    // include `FILE_SHARE_DELETE` so atomic sibling renames remain permitted over 9P.
     let mut pinned_dirs = Vec::with_capacity(parents.len() + 1);
-    pinned_dirs.push(open_pinned_windows_dir(canonical_root)?);
+    pinned_dirs.push(open_pinned_windows_dir(canonical_root, canonical_root)?);
     let mut parent_path = canonical_root.to_path_buf();
     for part in parents {
         parent_path.push(part);
-        pinned_dirs.push(open_pinned_windows_dir(&parent_path)?);
+        pinned_dirs.push(open_pinned_windows_dir(&parent_path, canonical_root)?);
     }
-    let canonical_parent = dunce::canonicalize(&parent_path).map_err(|err| {
+    let canonical_parent = crate::paths::canonicalize_normalized(&parent_path).map_err(|err| {
         if err.kind() == ErrorKind::NotFound {
             ContainedAtomicWriteError::NotFound
         } else {

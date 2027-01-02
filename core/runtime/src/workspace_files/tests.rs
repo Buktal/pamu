@@ -12,13 +12,14 @@ use crate::RuntimeError;
 
 use super::*;
 
-/// Verifies search excludes `.git`, `node_modules`, and `target`, and supports single zero-hit forced rescan.
+/// Verifies search excludes `.git` and `.gitignore`-ignored directories, and supports single zero-hit forced rescan.
 #[test]
 fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::create_dir_all(root.join(".git/objects")).unwrap();
     fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(root.join(".gitignore"), "node_modules/\ntarget/\n").unwrap();
     fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
     fs::write(root.join("node_modules/pkg/index.js"), "").unwrap();
     fs::create_dir_all(root.join("target/debug")).unwrap();
@@ -38,7 +39,7 @@ fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
     assert!(paths.contains(&"src"));
     assert!(paths.contains(&"src/main.rs"));
     assert!(paths.contains(&"README.md"));
-    assert!(!paths.iter().any(|p| p.contains(".git")));
+    assert!(!paths.iter().any(|p| p.split('/').any(|seg| seg == ".git")));
     assert!(!paths.iter().any(|p| p.contains("node_modules")));
     assert!(!paths.iter().any(|p| p.contains("target")));
     assert!(!initial.rescanned);
@@ -1630,7 +1631,7 @@ fn mutations_reject_git_paths_traversal_and_symlink_escapes() {
         assert!(!outside.join("moved.txt").exists());
 
         assert!(matches!(
-            rename_workspace_entry(&root, "escape-file.txt", "inside.txt"),
+            rename_workspace_entry(&root, "escape-dir/secret.txt", "inside.txt"),
             Err(RuntimeError::WorkspaceFile(
                 crate::error::WorkspaceFileError::InvalidPath
             ))
@@ -1638,12 +1639,228 @@ fn mutations_reject_git_paths_traversal_and_symlink_escapes() {
         assert!(outside.join("secret.txt").is_file());
 
         assert!(matches!(
-            trash_workspace_entry(&root, "escape-file.txt"),
+            trash_workspace_entry(&root, "escape-dir/secret.txt"),
             Err(RuntimeError::WorkspaceFile(
                 crate::error::WorkspaceFileError::InvalidPath
             ))
         ));
         assert!(outside.join("secret.txt").is_file());
+
+        assert!(matches!(
+            delete_workspace_entry_permanently(&root, "escape-dir/secret.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(outside.join("secret.txt").is_file());
+    }
+}
+
+/// Verifies renaming, trashing, and permanently deleting symlink/junction leaves validates only
+/// parent containment without following the leaf, preserving external targets untouched and
+/// supporting dangling symlinks cleanly.
+#[test]
+fn symlink_and_junction_leaves_can_be_renamed_trashed_and_deleted_without_touching_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside = dunce::canonicalize(outside_dir.path()).unwrap();
+    let external_file = outside.join("secret.txt");
+    fs::write(&external_file, "keep-me-intact").unwrap();
+
+    // Directory link (Unix symlink or Windows NTFS junction) works without elevated privileges.
+    let dir_link = root.join("linked-outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &dir_link).unwrap();
+    #[cfg(windows)]
+    pamu_platform::process::create_windows_junction(&dir_link, &outside).unwrap();
+
+    // Parent traversal THROUGH the directory link must remain blocked.
+    assert!(matches!(
+        rename_workspace_entry(&root, "linked-outside/secret.txt", "stolen.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        trash_workspace_entry(&root, "linked-outside/secret.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        delete_workspace_entry_permanently(&root, "linked-outside/secret.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+
+    // Renaming the directory link leaf itself succeeds without modifying the external directory.
+    let renamed_dir_link =
+        rename_workspace_entry(&root, "linked-outside", "renamed-outside").unwrap();
+    assert_eq!(renamed_dir_link.relative_path, "renamed-outside");
+    assert!(fs::symlink_metadata(root.join("linked-outside")).is_err());
+    assert!(fs::symlink_metadata(root.join("renamed-outside")).is_ok());
+    assert_eq!(
+        fs::read_to_string(&external_file).unwrap(),
+        "keep-me-intact"
+    );
+
+    // Permanently deleting the directory link leaf removes ONLY the link, never its target contents.
+    let deleted_dir_link = delete_workspace_entry_permanently(&root, "renamed-outside").unwrap();
+    assert_eq!(deleted_dir_link.relative_path, "renamed-outside");
+    assert!(fs::symlink_metadata(root.join("renamed-outside")).is_err());
+    assert!(outside.is_dir());
+    assert_eq!(
+        fs::read_to_string(&external_file).unwrap(),
+        "keep-me-intact"
+    );
+
+    // Re-create link and verify trashing the link leaf also leaves external target untouched.
+    let trash_link = root.join("trash-linked-outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &trash_link).unwrap();
+    #[cfg(windows)]
+    pamu_platform::process::create_windows_junction(&trash_link, &outside).unwrap();
+    let trashed_link = trash_workspace_entry(&root, "trash-linked-outside").unwrap();
+    assert_eq!(trashed_link.relative_path, "trash-linked-outside");
+    assert!(fs::symlink_metadata(&trash_link).is_err());
+    assert!(outside.is_dir());
+    assert_eq!(
+        fs::read_to_string(&external_file).unwrap(),
+        "keep-me-intact"
+    );
+
+    // File symlink (pointing outside) and dangling symlink (when host permits creating file symlinks).
+    let ext_file_link = root.join("ext-file-link.txt");
+    let dangling_link = root.join("dangling-link.txt");
+    let file_links_created = {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&external_file, &ext_file_link).is_ok()
+                && std::os::unix::fs::symlink(outside.join("does-not-exist.txt"), &dangling_link)
+                    .is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(&external_file, &ext_file_link).is_ok()
+                && std::os::windows::fs::symlink_file(
+                    outside.join("does-not-exist.txt"),
+                    &dangling_link,
+                )
+                .is_ok()
+        }
+    };
+    if file_links_created {
+        let renamed = rename_workspace_entry(&root, "ext-file-link.txt", "moved-link.txt").unwrap();
+        assert_eq!(renamed.relative_path, "moved-link.txt");
+        assert_eq!(
+            fs::read_to_string(&external_file).unwrap(),
+            "keep-me-intact"
+        );
+
+        let trashed = trash_workspace_entry(&root, "moved-link.txt").unwrap();
+        assert_eq!(trashed.relative_path, "moved-link.txt");
+        assert!(fs::symlink_metadata(root.join("moved-link.txt")).is_err());
+        assert_eq!(
+            fs::read_to_string(&external_file).unwrap(),
+            "keep-me-intact"
+        );
+
+        let renamed_dangling =
+            rename_workspace_entry(&root, "dangling-link.txt", "dangling-renamed.txt").unwrap();
+        assert_eq!(renamed_dangling.relative_path, "dangling-renamed.txt");
+        let deleted_dangling =
+            delete_workspace_entry_permanently(&root, "dangling-renamed.txt").unwrap();
+        assert_eq!(deleted_dangling.relative_path, "dangling-renamed.txt");
+        assert!(fs::symlink_metadata(root.join("dangling-renamed.txt")).is_err());
+    }
+}
+
+/// Verifies `TrashUnavailable` classification for OS trash backend errors and verifies permanent
+/// deletion removes contained regular files and directories while rejecting `.git` and traversal.
+#[test]
+fn trash_unavailable_classification_and_permanent_delete_behavior() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("nested/deep")).unwrap();
+    fs::write(root.join("nested/deep/item.txt"), "bye").unwrap();
+    fs::write(root.join("single.txt"), "solo").unwrap();
+
+    // Missing path returns EntryNotFound.
+    assert!(matches!(
+        delete_workspace_entry_permanently(&root, "missing.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::EntryNotFound
+        ))
+    ));
+    // Traversal and `.git` stay rejected.
+    assert!(matches!(
+        delete_workspace_entry_permanently(&root, "../escape.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        delete_workspace_entry_permanently(&root, ".git/config"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+
+    // Permanent delete removes regular files and directories cleanly.
+    let del_file = delete_workspace_entry_permanently(&root, "single.txt").unwrap();
+    assert_eq!(del_file.relative_path, "single.txt");
+    assert_eq!(del_file.kind, WorkspaceReferenceKind::File);
+    assert!(!root.join("single.txt").exists());
+
+    let del_dir = delete_workspace_entry_permanently(&root, "nested").unwrap();
+    assert_eq!(del_dir.relative_path, "nested");
+    assert_eq!(del_dir.kind, WorkspaceReferenceKind::Directory);
+    assert!(!root.join("nested").exists());
+
+    // Platform trash-unavailable error mapping distinguishes `TrashUnavailable` from generic I/O errors.
+    let dummy = root.join("probe.txt");
+    fs::write(&dummy, "x").unwrap();
+    let unknown_err = mutate::map_trash_error(
+        &dummy,
+        trash::Error::Unknown {
+            description: "no trash available".into(),
+        },
+    );
+    assert_eq!(
+        unknown_err.code(),
+        crate::CommandFailureCode::TrashUnavailable
+    );
+
+    #[cfg(windows)]
+    {
+        for code in [
+            0x8027_0035_u32 as i32,
+            0x8027_0036_u32 as i32,
+            0x8027_0037_u32 as i32,
+            0x8027_0038_u32 as i32,
+        ] {
+            let err = mutate::map_trash_error(
+                &dummy,
+                trash::Error::Os {
+                    code,
+                    description: "recycle bin unavailable".into(),
+                },
+            );
+            assert_eq!(err.code(), crate::CommandFailureCode::TrashUnavailable);
+        }
+        let access_err = mutate::map_trash_error(
+            &dummy,
+            trash::Error::Os {
+                code: 0x8027_0008_u32 as i32,
+                description: "access denied".into(),
+            },
+        );
+        assert_eq!(
+            access_err.code(),
+            crate::CommandFailureCode::WorkspaceEntryUnwritable
+        );
     }
 }
 
@@ -1891,4 +2108,181 @@ fn walker_prevents_subdir_symlink_cycles_and_traverses_external_nested_dirs() {
         match_paths,
         vec!["a/nested/file.txt", "ext_link/deep/sub/ext.txt"]
     );
+}
+
+/// Verifies Git repositories respect `.gitignore` and `.git/info/exclude` (including from parent
+/// monorepo roots) without hard-skipping unignored `build/` or `dist/` directories, while plain
+/// non-Git folders retain default build/dependency directory fallbacks.
+#[test]
+fn git_repo_search_grep_and_listing_honor_gitignore_without_hard_skipping_build_dirs() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(repo.join(".git/info")).unwrap();
+    fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    fs::write(repo.join(".git/info/exclude"), "excluded_dir/\n").unwrap();
+
+    fs::create_dir_all(repo.join("build")).unwrap();
+    fs::write(repo.join("build/release.sh"), "echo BUILD_NEEDLE\n").unwrap();
+    fs::create_dir_all(repo.join("dist")).unwrap();
+    fs::write(
+        repo.join("dist/manifest.json"),
+        "{\"tag\":\"BUILD_NEEDLE\"}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.join("target/debug")).unwrap();
+    fs::write(repo.join("target/debug/out.txt"), "BUILD_NEEDLE ignored\n").unwrap();
+    fs::create_dir_all(repo.join("excluded_dir")).unwrap();
+    fs::write(
+        repo.join("excluded_dir/skip.txt"),
+        "BUILD_NEEDLE excluded\n",
+    )
+    .unwrap();
+
+    let canonical_repo = dunce::canonicalize(&repo).unwrap();
+    let scanned = search::scan_workspace_entries(&canonical_repo);
+    let paths: Vec<&str> = scanned
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    assert!(
+        paths.contains(&"build/release.sh"),
+        "unignored build/ in Git repo must be indexed: {paths:?}"
+    );
+    assert!(
+        paths.contains(&"dist/manifest.json"),
+        "unignored dist/ in Git repo must be indexed: {paths:?}"
+    );
+    assert!(!paths.iter().any(|p| p.starts_with("target")));
+    assert!(!paths.iter().any(|p| p.starts_with("excluded_dir")));
+    assert!(!paths.iter().any(|p| p.split('/').any(|seg| seg == ".git")));
+
+    let grepped = grep_workspace_files(
+        &repo,
+        &WorkspaceGrepRequest {
+            query: "BUILD_NEEDLE".into(),
+            case_sensitive: true,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    let grep_paths: Vec<&str> = grepped
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(grep_paths, vec!["build/release.sh", "dist/manifest.json"]);
+
+    let listing = directory::list_workspace_directory(&repo, None).unwrap();
+    let is_ignored = |name: &str| {
+        listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+            .ignored
+    };
+    assert!(!is_ignored("build"));
+    assert!(!is_ignored("dist"));
+    assert!(is_ignored("target"));
+    assert!(is_ignored("excluded_dir"));
+
+    // Monorepo subdirectory workspace inherits parent repo `.gitignore` while keeping unignored `build/`.
+    let sub_ws = repo.join("packages/app");
+    fs::create_dir_all(sub_ws.join("build")).unwrap();
+    fs::write(sub_ws.join("build/gen.rs"), "// SUB_NEEDLE\n").unwrap();
+    fs::create_dir_all(sub_ws.join("target")).unwrap();
+    fs::write(sub_ws.join("target/art.rs"), "// SUB_NEEDLE ignored\n").unwrap();
+
+    let sub_grep = grep_workspace_files(
+        &sub_ws,
+        &WorkspaceGrepRequest {
+            query: "SUB_NEEDLE".into(),
+            case_sensitive: true,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    let sub_paths: Vec<&str> = sub_grep
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(sub_paths, vec!["build/gen.rs"]);
+
+    // Plain non-Git directory still falls back to ignoring heavy build/dependency directories.
+    let plain = temp.path().join("plain-folder");
+    fs::create_dir_all(plain.join("node_modules/pkg")).unwrap();
+    fs::write(plain.join("node_modules/pkg/index.js"), "PLAIN_NEEDLE\n").unwrap();
+    fs::create_dir_all(plain.join("src")).unwrap();
+    fs::write(plain.join("src/main.rs"), "PLAIN_NEEDLE\n").unwrap();
+    let plain_scanned = search::scan_workspace_entries(&dunce::canonicalize(&plain).unwrap());
+    let plain_paths: Vec<&str> = plain_scanned
+        .entries
+        .iter()
+        .map(|e| e.relative_path.as_str())
+        .collect();
+    assert!(plain_paths.contains(&"src/main.rs"));
+    assert!(!plain_paths.iter().any(|p| p.contains("node_modules")));
+}
+
+/// Verifies per-directory watcher registration errors skip only the failing directory without
+/// dropping already-watched or healthy sibling directories.
+#[test]
+fn watcher_reconcile_skips_single_failing_directory_without_clearing_healthy_watches() {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    let existing_good = PathBuf::from("/ws/existing");
+    let new_good = PathBuf::from("/ws/healthy");
+    let failing_dir = PathBuf::from("/ws/restricted");
+    let stale_dir = PathBuf::from("/ws/stale");
+
+    let current = HashMap::from([
+        (existing_good.clone(), "existing".to_string()),
+        (stale_dir.clone(), "stale".to_string()),
+    ]);
+    let desired = HashMap::from([
+        (existing_good.clone(), "existing".to_string()),
+        (new_good.clone(), "healthy".to_string()),
+        (failing_dir.clone(), "restricted".to_string()),
+    ]);
+
+    let mut unwatched = Vec::new();
+    let mut watch_attempts = Vec::new();
+    let installed =
+        watcher::reconcile_watch_entries(&current, desired, |action, path| match action {
+            watcher::WatchAction::Unwatch => {
+                unwatched.push(path.to_path_buf());
+                Ok(())
+            }
+            watcher::WatchAction::Watch => {
+                watch_attempts.push(path.to_path_buf());
+                if path == failing_dir {
+                    Err(notify_debouncer_full::notify::Error::generic(
+                        "permission denied",
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+        });
+
+    assert_eq!(unwatched, vec![stale_dir]);
+    assert!(watch_attempts.contains(&new_good));
+    assert!(watch_attempts.contains(&failing_dir));
+    assert!(!watch_attempts.contains(&existing_good));
+    assert_eq!(installed.len(), 2);
+    assert_eq!(
+        installed.get(&existing_good).map(String::as_str),
+        Some("existing")
+    );
+    assert_eq!(
+        installed.get(&new_good).map(String::as_str),
+        Some("healthy")
+    );
+    assert!(!installed.contains_key(&failing_dir));
 }

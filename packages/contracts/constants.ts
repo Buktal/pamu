@@ -336,6 +336,7 @@ export const COMMAND_FAILURE_CODES = [
   "workspace_file_conflict",
   "workspace_write_too_large",
   "workspace_entry_unwritable",
+  "trash_unavailable",
   "git_unavailable",
   "git_not_repository",
   "git_invalid_path",

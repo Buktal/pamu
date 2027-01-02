@@ -9,7 +9,10 @@ use std::{
 };
 
 use pamu_platform::{
-    paths::{canonicalize_future_path, is_symlink_or_name_surrogate, is_within_canonical_root},
+    paths::{
+        canonicalize_future_path, canonicalize_normalized, is_symlink_or_name_surrogate,
+        is_within_canonical_root, normalize_extended_path,
+    },
     process::strip_outer_quotes,
 };
 
@@ -303,10 +306,10 @@ fn verify_linked_git_worktree_inner(
     candidate: &Path,
     allow_missing_subdir: bool,
 ) -> Option<VerifiedLinkedWorktree> {
-    let canonical_main = dunce::canonicalize(workspace_main_path)
+    let canonical_main = canonicalize_normalized(workspace_main_path)
         .ok()
         .filter(|path| path.is_dir())?;
-    let canonical_candidate = dunce::canonicalize(candidate)
+    let canonical_candidate = canonicalize_normalized(candidate)
         .ok()
         .filter(|path| path.is_dir())?;
 
@@ -353,7 +356,7 @@ fn verify_linked_git_worktree_inner(
         let expected_subdir = wt_toplevel.join(workspace_subpath);
         let candidate_key = normalize_identity_key(&canonical_candidate.to_string_lossy());
         let toplevel_key = normalize_identity_key(&wt_toplevel.to_string_lossy());
-        match dunce::canonicalize(&expected_subdir)
+        match canonicalize_normalized(&expected_subdir)
             .ok()
             .filter(|path| path.is_dir() && is_within_canonical_root(&wt_toplevel, path))
         {
@@ -383,7 +386,8 @@ fn find_git_toplevel_and_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
     for ancestor in start.ancestors() {
         let dot_git = ancestor.join(".git");
         if dot_git.is_dir() || dot_git.is_file() {
-            let toplevel = dunce::canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
+            let toplevel =
+                canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
             return Some((toplevel, git_dir));
         }
     }
@@ -405,10 +409,10 @@ fn resolve_git_common_dir(git_dir: &Path) -> Option<PathBuf> {
         } else {
             git_dir.join(target)
         };
-        let canonical = dunce::canonicalize(&resolved).ok()?;
+        let canonical = canonicalize_normalized(&resolved).ok()?;
         return canonical.is_dir().then_some(canonical);
     }
-    let canonical = dunce::canonicalize(git_dir).ok()?;
+    let canonical = canonicalize_normalized(git_dir).ok()?;
     canonical.is_dir().then_some(canonical)
 }
 
@@ -436,10 +440,10 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
     } else {
         wt_git_dir.join(backlink_path)
     };
-    let Ok(canonical_backlink) = dunce::canonicalize(&resolved) else {
+    let Ok(canonical_backlink) = canonicalize_normalized(&resolved) else {
         return false;
     };
-    let Ok(canonical_expected) = dunce::canonicalize(expected_dot_git) else {
+    let Ok(canonical_expected) = canonicalize_normalized(expected_dot_git) else {
         return false;
     };
     normalize_identity_key(&canonical_backlink.to_string_lossy())
@@ -449,7 +453,7 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
 /// Resolves authorized root identities while retaining unreachable stored paths for discovery.
 pub(crate) fn resolve_nearest_real_path(path: &Path) -> PathBuf {
     canonicalize_future_path(path)
-        .map(|resolved| dunce::simplified(&resolved).to_path_buf())
+        .map(|resolved| normalize_extended_path(&resolved))
         .unwrap_or_else(|_| path.to_path_buf())
 }
 

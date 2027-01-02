@@ -80,6 +80,13 @@ export const workspacePaneLocale = defineLocaleBundle({
         "「{{name}}」及其子文件包含 {{count}} 个未保存的标签页，移入回收站后将关闭并丢失未保存更改。",
       trashDialogConfirm: "移入回收站",
       trashedNotice: "已将「{{name}}」移入回收站",
+      permanentDeleteDialogTitle: "无法移入回收站，要永久删除吗？",
+      permanentDeleteDialogDescription:
+        "当前位置不支持系统回收站。继续操作将永久删除「{{name}}」，删除后无法恢复。",
+      permanentDeleteDialogDirtyWarning:
+        "「{{name}}」及其子文件包含 {{count}} 个未保存的标签页，永久删除后将关闭并丢失未保存更改。",
+      permanentDeleteDialogConfirm: "永久删除",
+      deletedPermanentlyNotice: "已永久删除「{{name}}」",
       treeAriaLabel: "{{name}} 文件树",
       expandFolder: "展开文件夹 {{name}}",
       collapseFolder: "折叠文件夹 {{name}}",
@@ -242,6 +249,13 @@ export const workspacePaneLocale = defineLocaleBundle({
         '"{{name}}" has {{count}} unsaved open tab(s). Moving it to trash will close them and discard unsaved edits.',
       trashDialogConfirm: "Move to Trash",
       trashedNotice: 'Moved "{{name}}" to Trash',
+      permanentDeleteDialogTitle: "Trash unavailable — delete permanently?",
+      permanentDeleteDialogDescription:
+        'System trash is not available for this location. Continuing will permanently delete "{{name}}" and cannot be undone.',
+      permanentDeleteDialogDirtyWarning:
+        '"{{name}}" has {{count}} unsaved open tab(s). Permanently deleting it will close them and discard unsaved edits.',
+      permanentDeleteDialogConfirm: "Delete permanently",
+      deletedPermanentlyNotice: 'Permanently deleted "{{name}}"',
       treeAriaLabel: "{{name}} file tree",
       expandFolder: "Expand folder {{name}}",
       collapseFolder: "Collapse folder {{name}}",
