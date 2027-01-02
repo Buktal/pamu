@@ -326,8 +326,17 @@ async fn api_key_mode_isolates_probe_and_catalog_from_official_login() {
         .list_catalog(dir.path().to_path_buf(), valid_launch)
         .await
         .expect("API key catalog refresh must succeed");
-    assert_eq!(catalog.models.len(), 1);
-    assert_eq!(catalog.models[0].id, "gpt-proxy-model");
+    let gpt_5_4 = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "gpt-5.4")
+        .expect("native Codex model metadata must be preserved in API key mode");
+    assert!(gpt_5_4.supports_vision);
+    assert_eq!(gpt_5_4.effort_levels, vec!["low", "medium", "high"]);
+    assert!(
+        catalog.models.iter().any(|m| m.id == "gpt-proxy-model"),
+        "additive /v1/models entry must be merged into Codex catalog"
+    );
     server.join().unwrap();
 
     // 2. Unauthorized mock server -> Unauthenticated & AuthFailed (never official ChatGPT login).

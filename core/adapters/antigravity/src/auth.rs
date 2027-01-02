@@ -27,7 +27,7 @@ const MAX_LOGIN_LINE_BYTES: usize = 64 * 1024;
 const LOGIN_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 use crate::{
-    discovery::locate_agy,
+    discovery::locate_agy_for_launch,
     env::build_antigravity_env,
     profile::{
         ANTIGRAVITY_OAUTH_CREDENTIAL_FILES, RunTempGuard, clear_oauth_credentials,
@@ -315,7 +315,7 @@ impl AntigravityAuthController {
         }
 
         let instance_id = launch.effective_instance_id().to_string();
-        let executable = locate_agy(&launch.spec)?;
+        let executable = locate_agy_for_launch(&launch)?;
         if let Some(data_dir) = launch.runtime.data_dir.as_deref() {
             sweep_stale_run_temp_dirs(data_dir);
         }
@@ -325,7 +325,8 @@ impl AntigravityAuthController {
             &format!("login-{instance_id}"),
         )?;
 
-        let (env_remove, env_set) = build_antigravity_env(&launch, &profile_dir, temp_guard.path());
+        let (env_remove, env_set) =
+            build_antigravity_env(&launch, &profile_dir, Some(temp_guard.path()));
         let mut command = process::cli_command(&executable)?;
         command
             .arg("acp")

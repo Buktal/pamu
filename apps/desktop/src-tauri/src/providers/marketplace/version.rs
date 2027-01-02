@@ -1,8 +1,10 @@
 //! Conservative semver version comparison, 6-concurrency bounded local `--version` probing
-//! (with Antigravity fingerprint cache reuse), 10-second remote built-in version checks,
-//! and 10-minute session caching for the Agent Marketplace.
+//! (with Antigravity fingerprint cache reuse, `MISE_OFFLINE=1`, and 15-second default timeout),
+//! 10-second remote built-in version checks, 10-minute healthy caching, and short 10-second
+//! caching for broken probes so CLI repairs become visible promptly.
 
 use std::{
+    ffi::OsStr,
     num::NonZeroUsize,
     path::Path,
     sync::{Arc, Mutex},
@@ -114,13 +116,35 @@ pub fn evaluate_version_state(
     }
 }
 
-/// Runs a bounded read-only `--version` probe (5-second timeout) for `executable`.
+/// Short cache TTL (ms) for `InstalledButBroken` probe outcomes (10 s) so CLI repairs are not
+/// masked by the 10-minute healthy cache window.
+pub const MARKETPLACE_BROKEN_PROBE_CACHE_TTL_MS: u64 = 10_000;
+
+/// Runs a bounded read-only `--version` probe (15 s default, env-overridable via
+/// `PAMU_PROBE_VERSION_TIMEOUT_SECS`) with `MISE_OFFLINE=1` and graceful `.cmd` fallback.
 /// For Antigravity, checks the `canonical_path + size + mtime` fingerprint cache first to guarantee
 /// zero repeated PyInstaller extraction.
 pub async fn probe_local_cli_version(
     executable: &Path,
     builtin: Option<BuiltinProvider>,
     data_dir: Option<&Path>,
+    instance_path_env: Option<&OsStr>,
+) -> LocalVersionProbe {
+    let deadline = process::bounded_timeout_from_env(
+        "PAMU_PROBE_VERSION_TIMEOUT_SECS",
+        Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    );
+    probe_local_cli_version_within(executable, builtin, data_dir, instance_path_env, deadline).await
+}
+
+/// Runs a bounded read-only `--version` probe with an explicit timeout deadline.
+pub async fn probe_local_cli_version_within(
+    executable: &Path,
+    builtin: Option<BuiltinProvider>,
+    data_dir: Option<&Path>,
+    instance_path_env: Option<&OsStr>,
+    deadline: Duration,
 ) -> LocalVersionProbe {
     if builtin == Some(BuiltinProvider::Antigravity) {
         return match pamu_adapters::antigravity::probe_antigravity_executable_version(
@@ -140,17 +164,15 @@ pub async fn probe_local_cli_version(
     .await
     .unwrap_or_else(|_| executable.to_path_buf());
 
-    let command = match process::cli_command(&launch_target) {
+    let mut command = match process::cli_probe_command_with_path(&launch_target, instance_path_env)
+    {
         Ok(cmd) => cmd,
         Err(err) => return LocalVersionProbe::InstalledButBroken(err),
     };
-    let combined = match process::read_version_combined_within(
-        command,
-        "CLI",
-        Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS),
-    )
-    .await
-    {
+    if let Some(path_env) = instance_path_env {
+        command.env("PATH", path_env);
+    }
+    let combined = match process::read_version_combined_within(command, "CLI", deadline).await {
         Ok(output) => output,
         Err(err) => return LocalVersionProbe::InstalledButBroken(err.message),
     };
@@ -208,33 +230,40 @@ pub struct CachedAgentProbe {
     pub latest_version: Option<String>,
 }
 
-/// Thread-safe 10-minute LRU session cache plus 6-permit global probe concurrency semaphore.
+/// Thread-safe LRU session cache (10 min healthy / 10 s broken) plus 6-permit global concurrency semaphore.
 #[derive(Clone)]
 pub struct MarketplaceProbeCoordinator {
     ttl_ms: u64,
+    broken_ttl_ms: u64,
     semaphore: Arc<Semaphore>,
     cache: Arc<Mutex<LruCache<String, CachedAgentProbe>>>,
 }
 
 impl Default for MarketplaceProbeCoordinator {
     fn default() -> Self {
-        Self::new(MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY)
+        Self::with_broken_ttl(
+            MARKETPLACE_CACHE_TTL_MS,
+            MARKETPLACE_BROKEN_PROBE_CACHE_TTL_MS,
+            MARKETPLACE_PROBE_MAX_CONCURRENCY,
+        )
     }
 }
 
 impl MarketplaceProbeCoordinator {
-    /// Creates a probe coordinator with explicit TTL and concurrency ceiling (injectable for tests).
-    pub fn new(ttl_ms: u64, max_concurrency: usize) -> Self {
+    /// Creates a probe coordinator with explicit healthy and broken probe TTLs.
+    pub fn with_broken_ttl(ttl_ms: u64, broken_ttl_ms: u64, max_concurrency: usize) -> Self {
         let cap = NonZeroUsize::new(MAX_MARKETPLACE_PROBE_CACHE_ENTRIES)
             .expect("marketplace probe cache capacity must be non-zero");
         Self {
             ttl_ms,
+            broken_ttl_ms: broken_ttl_ms.min(ttl_ms),
             semaphore: Arc::new(Semaphore::new(max_concurrency.max(1))),
             cache: Arc::new(Mutex::new(LruCache::new(cap))),
         }
     }
 
-    /// Returns a fresh cached probe when present within TTL, matching `binary_path`, and not forced.
+    /// Returns a fresh cached probe when present within TTL (short TTL for broken probes),
+    /// matching `binary_path`, and not forced.
     pub fn get_fresh(
         &self,
         agent_id: &str,
@@ -247,8 +276,12 @@ impl MarketplaceProbeCoordinator {
         }
         let mut guard = self.cache.lock().expect("lock poisoned");
         let is_fresh = guard.peek(agent_id).is_some_and(|entry| {
+            let effective_ttl = match entry.local_probe {
+                LocalVersionProbe::InstalledButBroken(_) => self.broken_ttl_ms,
+                _ => self.ttl_ms,
+            };
             entry.binary_path.as_deref() == binary_path
-                && now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms
+                && now_ms.saturating_sub(entry.probed_at_ms) < effective_ttl
         });
         if !is_fresh {
             return None;

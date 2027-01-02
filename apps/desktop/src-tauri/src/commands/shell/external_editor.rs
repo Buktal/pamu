@@ -291,66 +291,32 @@ pub(in crate::commands) fn build_external_editor_command(
     Ok(cmd)
 }
 
-/// Validates and canonicalizes a `~/...` user-global rule or `SKILL.md` file strictly within
-/// the allowlisted roots exported by `pamu_agent_runtime::extensions`, rejecting symlinks and escapes.
-pub(in crate::commands) fn resolve_allowlisted_user_extension_path(
-    home_dir: &Path,
+/// Validates and canonicalizes a user-global rule or `SKILL.md` path across configured
+/// `ProviderConfigRoots`, permitting safe local non-network symlinks and custom config roots
+/// while blocking traversal, non-allowlisted filenames, and network/UNC targets.
+pub(in crate::commands) fn resolve_allowlisted_user_extension_path_with_roots(
+    roots: &[pamu_agent_runtime::extensions::ProviderConfigRoots],
     display_path: &str,
 ) -> Result<PathBuf, &'static str> {
     let trimmed = display_path.trim();
-    let Some(rel) = trimmed.strip_prefix("~/") else {
-        return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
-    };
-    if rel.is_empty()
-        || rel.contains('\0')
-        || rel.contains('\\')
-        || rel
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    if trimmed.is_empty() || trimmed.contains('\0') {
         return Err("无效的用户全局扩展文件路径");
     }
-
-    let expected_file_name = Path::new(rel)
-        .file_name()
-        .ok_or("无效的用户全局扩展文件路径")?;
-    let allowed_root =
-        if pamu_agent_runtime::extensions::USER_GLOBAL_RULE_RELATIVE_PATHS.contains(&rel) {
-            let mut parent = home_dir.to_path_buf();
-            if let Some(dir) = Path::new(rel).parent() {
-                parent.push(dir);
-            }
-            parent
-        } else if let Some(root_prefix) =
-            pamu_agent_runtime::extensions::USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS
-                .iter()
-                .find(|prefix| {
-                    rel.strip_prefix(**prefix)
-                        .is_some_and(|rest| rest.starts_with('/'))
-                })
+    for root_set in roots {
+        if let Some(resolved) =
+            pamu_agent_runtime::extensions::resolve_verified_user_rule_path_with_roots(
+                root_set, trimmed,
+            )
         {
-            if expected_file_name != std::ffi::OsStr::new("SKILL.md") {
-                return Err("仅允许打开技能目录下的 SKILL.md 文件");
-            }
-            home_dir.join(root_prefix)
-        } else {
-            return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
-        };
-
-    let candidate = home_dir.join(rel);
-    let candidate_meta =
-        std::fs::symlink_metadata(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
-    if candidate_meta.file_type().is_symlink() || !candidate_meta.file_type().is_file() {
-        return Err("已阻止符号链接或无效的用户全局扩展文件路径");
+            return Ok(resolved);
+        }
+        if let Some(resolved) =
+            pamu_agent_runtime::extensions::resolve_verified_skill_path_with_roots(
+                None, root_set, trimmed, None,
+            )
+        {
+            return Ok(resolved);
+        }
     }
-    let canonical_root =
-        dunce::canonicalize(&allowed_root).map_err(|_| "用户全局扩展目录不存在或不可访问")?;
-    let canonical_target =
-        dunce::canonicalize(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
-    if !canonical_target.starts_with(&canonical_root)
-        || canonical_target.file_name() != Some(expected_file_name)
-    {
-        return Err("已阻止越界或无效的用户全局扩展文件路径");
-    }
-    Ok(canonical_target)
+    Err("仅允许打开已白名单授权的用户全局规则或技能文件")
 }

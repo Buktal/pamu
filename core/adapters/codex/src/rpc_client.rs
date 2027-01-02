@@ -15,30 +15,27 @@ use pamu_adapter_support::{
     session::{CorrelationAction, NdjsonChannel},
     stdio::JsonProcess,
 };
-use pamu_platform::{paths as platform_paths, process};
+use pamu_platform::process::{self, KnownCli};
 use pamu_provider_api::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
 use crate::home;
 
-/// Resolves the Codex CLI executable from launch spec override, PATH, or standard install directories.
+/// Resolves the Codex CLI executable via the platform discovery table (without instance `PATH`).
 pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
     let configured = home::configured_binary_path(spec);
-    let mut fallbacks = Vec::new();
-    if let Some(dir) = platform_paths::local_app_data_dir() {
-        fallbacks.push(
-            dir.join("Programs")
-                .join("OpenAI")
-                .join("Codex")
-                .join("bin"),
-        );
-    }
-    if let Some(dir) = platform_paths::local_bin_dir() {
-        fallbacks.push(dir);
-    }
-    process::resolve_executable_with_fallbacks("codex", configured.as_deref(), &fallbacks, |path| {
-        process::npm_entry(path, &["@openai/codex/bin/codex.js"])
-    })
-    .map_err(CliProbeError::from)
+    process::resolve_known_cli(KnownCli::Codex, configured.as_deref(), None)
+        .map_err(CliProbeError::from)
+}
+
+/// Resolves the Codex CLI executable via the platform discovery table, honoring instance `PATH`.
+pub(crate) fn locate_for_launch(launch: &ResolvedProviderLaunch) -> Result<PathBuf, CliProbeError> {
+    let configured = home::configured_binary_path(&launch.spec);
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    process::resolve_known_cli(KnownCli::Codex, configured.as_deref(), instance_path)
+        .map_err(CliProbeError::from)
 }
 
 /// Thin JSON-RPC request/response framing wrapper over a spawned `codex app-server` process,
@@ -200,7 +197,7 @@ impl CodexRpcClient {
         let executable = match executable_override {
             Some(path) => path,
             None => {
-                owned_path = locate(&launch.spec).map_err(CodexRpcError::Locate)?;
+                owned_path = locate_for_launch(launch).map_err(CodexRpcError::Locate)?;
                 &owned_path
             }
         };
@@ -219,7 +216,12 @@ impl CodexRpcClient {
             }
         };
 
-        let mut command = process::cli_command(executable).map_err(CodexRpcError::Spawn)?;
+        let instance_path = launch
+            .runtime
+            .env_value_non_empty("PATH")
+            .map(std::ffi::OsStr::new);
+        let mut command = process::cli_command_with_path(executable, instance_path)
+            .map_err(CodexRpcError::Spawn)?;
         command.args(&resolved_home.extra_args);
         command.arg("app-server");
         if let Some(dir) = workspace.filter(|p| p.is_dir()) {
