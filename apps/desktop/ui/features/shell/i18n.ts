@@ -294,6 +294,8 @@ export const shellLocale = defineLocaleBundle({
         "同时关闭 {{count}} 项待处理的审批或问答请求。",
       cancel: "取消",
       confirm: "永久删除",
+      confirmRecordOnly: "仅删除对话记录",
+      previewFallbackNotice: "仍可仅删除对话记录，不会自动删除未知的磁盘目录。",
       deleting: "正在删除…",
       worktreeRemoveLabel: "同时移除关联的工作副本",
       worktreePreservesBranch: "不会删除 Git 本地分支，可随时重新检出。",
@@ -337,6 +339,9 @@ export const shellLocale = defineLocaleBundle({
       summaryTurnsCount_one: "{{count}} 条回复",
       summaryTurnsCount_other: "{{count}} 条回复",
       confirm: "永久删除（{{count}}）",
+      confirmRecordOnly: "仅删除记录（{{count}}）",
+      previewFallbackNotice:
+        "仍可仅删除所选对话记录，不会自动删除未知的磁盘目录。",
     },
     workspaceRemove: {
       title: "移除工作区「{{name}}」？",
@@ -648,6 +653,9 @@ export const shellLocale = defineLocaleBundle({
         "{{count}} pending approval or question requests will also be closed.",
       cancel: "Cancel",
       confirm: "Delete permanently",
+      confirmRecordOnly: "Delete record only",
+      previewFallbackNotice:
+        "You can still delete the chat record only; unknown folders on disk will not be removed automatically.",
       deleting: "Deleting…",
       worktreeRemoveLabel: "Also remove the dedicated worktree copy",
       worktreePreservesBranch:
@@ -694,6 +702,9 @@ export const shellLocale = defineLocaleBundle({
       summaryTurnsCount_one: "{{count}} reply",
       summaryTurnsCount_other: "{{count}} replies",
       confirm: "Delete permanently ({{count}})",
+      confirmRecordOnly: "Delete records only ({{count}})",
+      previewFallbackNotice:
+        "You can still delete the selected chat records only; unknown folders on disk will not be removed automatically.",
     },
     workspaceRemove: {
       title: 'Remove workspace "{{name}}"?',

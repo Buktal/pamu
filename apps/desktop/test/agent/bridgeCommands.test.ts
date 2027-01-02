@@ -966,7 +966,10 @@ describe("In-memory desktop bridge command wrappers", () => {
     const fake = installFakeTauriBridge({
       handlers: {
         agent_steer_turn: () => ({ steerId: "st-1", turnId: "turn-9" }),
-        agent_regenerate_turn: () => ({ id: "turn-10" }),
+        agent_regenerate_turn: () => ({
+          turn: { id: "turn-10" },
+          skippedAttachmentCount: 1,
+        }),
         agent_git_generate_commit_message: () => ({
           message: "feat: add steer and regen",
         }),
@@ -997,7 +1000,8 @@ describe("In-memory desktop bridge command wrappers", () => {
         reasoningEffort: "medium",
       },
     });
-    expect(regenRes.id).toBe("turn-10");
+    expect(regenRes.turn.id).toBe("turn-10");
+    expect(regenRes.skippedAttachmentCount).toBe(1);
 
     const commitRes = await generateCommitMessage({
       requestId: "req-commit-1",

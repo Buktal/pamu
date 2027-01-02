@@ -532,7 +532,7 @@ export function useThreadRecoveryAndRetryHandlers(params: {
   ]);
 
   const handleRetryTurn = useCallback(
-    async (failedTurnId: string, failedPrompt: string) => {
+    async (failedTurnId: string, _failedPrompt: string) => {
       await submitRetryTurn({
         canRetry:
           canRetryLatestFailedTurn &&
@@ -540,7 +540,6 @@ export function useThreadRecoveryAndRetryHandlers(params: {
         guard: submitGuard,
         threadId,
         failedTurnId,
-        failedPrompt,
         execution,
         pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
         onSubmittingChange: setIsSubmitting,

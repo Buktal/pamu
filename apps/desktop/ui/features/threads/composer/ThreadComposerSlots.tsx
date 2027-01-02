@@ -99,6 +99,110 @@ export function ComposerDraftNotices({
   );
 }
 
+// Renders queue-followup and steer/send-now controls alongside the stop CTA during active streaming.
+function ActiveTurnQueueActions({
+  activity,
+  exitSettling,
+  followupQueue,
+  canSteerActiveTurn,
+  isMac,
+}: {
+  activity: ThreadActivityState;
+  exitSettling: boolean;
+  followupQueue: ThreadFollowupQueueControls;
+  canSteerActiveTurn: boolean;
+  isMac: boolean;
+}) {
+  const { t } = useTranslation();
+  const queuedCount = followupQueue.items.length;
+  return (
+    <>
+      {queuedCount < MAX_QUEUED_FOLLOWUPS_PER_THREAD && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                data-testid="queue-followup-button"
+                aria-label={t("thread.queueFollowupLabel")}
+                disabled={exitSettling}
+                onClick={followupQueue.onEnqueue}
+                className="size-7 shrink-0 rounded-full"
+              />
+            }
+          >
+            <ListPlus className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <ShortcutTooltipContent
+              label={t("thread.queueFollowupLabel")}
+              shortcut="Enter"
+              isMac={isMac}
+            />
+          </AppTooltipContent>
+        </Tooltip>
+      )}
+      {canSteerActiveTurn && followupQueue.onSteerFromComposer ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                data-testid="steer-turn-button"
+                aria-label={t("thread.steerTurnAria")}
+                disabled={exitSettling}
+                onClick={followupQueue.onSteerFromComposer}
+                className="size-7 shrink-0 rounded-full"
+              />
+            }
+          >
+            <CornerUpRight className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <ShortcutTooltipContent
+              label={t("thread.steerTurnTooltip")}
+              shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
+              isMac={isMac}
+            />
+          </AppTooltipContent>
+        </Tooltip>
+      ) : (
+        followupQueue.onSendNowFromComposer && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  data-testid="send-now-followup-button"
+                  aria-label={t("thread.sendNowFollowupAria")}
+                  disabled={exitSettling || !activity.canInterrupt}
+                  onClick={followupQueue.onSendNowFromComposer}
+                  className="size-7 shrink-0 rounded-full"
+                />
+              }
+            >
+              <ArrowUpFromLine className="size-3.5" />
+            </TooltipTrigger>
+            <AppTooltipContent side="top">
+              <ShortcutTooltipContent
+                label={t("thread.sendNowFollowupAria")}
+                shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
+                isMac={isMac}
+              />
+            </AppTooltipContent>
+          </Tooltip>
+        )
+      )}
+    </>
+  );
+}
+
 // Renders the right-hand primary action cluster (save queued edit, queue follow-up + stop, or send).
 export function ComposerSubmitControls({
   activity,
@@ -106,6 +210,7 @@ export function ComposerSubmitControls({
   exitSettling,
   followupQueue,
   canSteerActiveTurn = false,
+  compactionRunning = false,
   hasQueueableContent,
   onInterrupt,
   onSend,
@@ -115,6 +220,7 @@ export function ComposerSubmitControls({
   exitSettling: boolean;
   followupQueue?: ThreadFollowupQueueControls;
   canSteerActiveTurn?: boolean;
+  compactionRunning?: boolean;
   hasQueueableContent: boolean;
   onInterrupt: () => void;
   onSend: () => void;
@@ -190,93 +296,50 @@ export function ComposerSubmitControls({
     return (
       <div className="flex items-center gap-1.5">
         {followupQueue && hasQueueableContent && (
-          <>
-            {queuedCount < MAX_QUEUED_FOLLOWUPS_PER_THREAD && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      data-testid="queue-followup-button"
-                      aria-label={t("thread.queueFollowupLabel")}
-                      disabled={exitSettling}
-                      onClick={followupQueue.onEnqueue}
-                      className="size-7 shrink-0 rounded-full"
-                    />
-                  }
-                >
-                  <ListPlus className="size-3.5" />
-                </TooltipTrigger>
-                <AppTooltipContent side="top">
-                  <ShortcutTooltipContent
-                    label={t("thread.queueFollowupLabel")}
-                    shortcut="Enter"
-                    isMac={isMac}
-                  />
-                </AppTooltipContent>
-              </Tooltip>
-            )}
-            {canSteerActiveTurn && followupQueue.onSteerFromComposer ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      data-testid="steer-turn-button"
-                      aria-label={t("thread.steerTurnAria")}
-                      disabled={exitSettling}
-                      onClick={followupQueue.onSteerFromComposer}
-                      className="size-7 shrink-0 rounded-full"
-                    />
-                  }
-                >
-                  <CornerUpRight className="size-3.5" />
-                </TooltipTrigger>
-                <AppTooltipContent side="top">
-                  <ShortcutTooltipContent
-                    label={t("thread.steerTurnTooltip")}
-                    shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
-                    isMac={isMac}
-                  />
-                </AppTooltipContent>
-              </Tooltip>
-            ) : (
-              followupQueue.onSendNowFromComposer && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        data-testid="send-now-followup-button"
-                        aria-label={t("thread.sendNowFollowupAria")}
-                        disabled={exitSettling || !activity.canInterrupt}
-                        onClick={followupQueue.onSendNowFromComposer}
-                        className="size-7 shrink-0 rounded-full"
-                      />
-                    }
-                  >
-                    <ArrowUpFromLine className="size-3.5" />
-                  </TooltipTrigger>
-                  <AppTooltipContent side="top">
-                    <ShortcutTooltipContent
-                      label={t("thread.sendNowFollowupAria")}
-                      shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
-                      isMac={isMac}
-                    />
-                  </AppTooltipContent>
-                </Tooltip>
-              )
-            )}
-          </>
+          <ActiveTurnQueueActions
+            activity={activity}
+            exitSettling={exitSettling}
+            followupQueue={followupQueue}
+            canSteerActiveTurn={canSteerActiveTurn}
+            isMac={isMac}
+          />
         )}
         {stopButton(true)}
       </div>
+    );
+  }
+
+  if (compactionRunning && followupQueue) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              size="icon-md"
+              data-testid="queue-followup-button"
+              aria-label={t("thread.queueFollowupLabel")}
+              disabled={
+                exitSettling ||
+                isSubmitting ||
+                !hasQueueableContent ||
+                queuedCount >= MAX_QUEUED_FOLLOWUPS_PER_THREAD
+              }
+              onClick={followupQueue.onEnqueue}
+              className="shrink-0 rounded-full"
+            />
+          }
+        >
+          {isSubmitting ? <AppSpinner /> : <ListPlus className="size-4" />}
+        </TooltipTrigger>
+        <AppTooltipContent side="top">
+          <ShortcutTooltipContent
+            label={t("thread.queueFollowupLabel")}
+            shortcut="Enter"
+            isMac={isMac}
+          />
+        </AppTooltipContent>
+      </Tooltip>
     );
   }
 
