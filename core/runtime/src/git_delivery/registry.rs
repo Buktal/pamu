@@ -86,8 +86,16 @@ impl ActiveGitDeliveryRegistry {
         self: &Arc<Self>,
         entry: ActiveGitDeliveryEntry,
     ) -> ActiveGitDeliveryGuard {
+        self.register_with_token(entry, CancellationToken::new())
+    }
+
+    /// Registers an in-flight delivery operation bound to a shared cooperative `CancellationToken`.
+    pub(crate) fn register_with_token(
+        self: &Arc<Self>,
+        entry: ActiveGitDeliveryEntry,
+        cancel_token: CancellationToken,
+    ) -> ActiveGitDeliveryGuard {
         let slot_id = self.next_slot_id.fetch_add(1, Ordering::Relaxed);
-        let cancel_token = CancellationToken::new();
         let mut entries = self.entries.lock().expect("lock poisoned");
         entries.insert(
             slot_id,

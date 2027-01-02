@@ -674,6 +674,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             source_thread_id: thread.id,
             up_to_turn_id: Some(first_turn_id),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: Some("Forked Branch".into()),

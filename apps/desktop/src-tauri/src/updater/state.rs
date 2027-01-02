@@ -63,6 +63,7 @@ pub(crate) struct UpdaterData {
     pub state: DesktopUpdateState,
     pub discovered: Option<Arc<tauri_plugin_updater::Update>>,
     pub discovered_proxy: Option<(OutboundProxyConfig, Option<OutboundProxyCredentials>)>,
+    pub last_check_epoch_ms: Option<i64>,
     verified: Option<(String, Arc<Vec<u8>>)>,
 }
 
@@ -101,8 +102,14 @@ impl UpdaterData {
             },
             discovered: None,
             discovered_proxy: None,
+            last_check_epoch_ms: None,
             verified: None,
         }
+    }
+
+    /// Records the wall-clock epoch milliseconds of the most recent update check attempt.
+    pub(crate) fn record_check_epoch_ms(&mut self, epoch_ms: i64) {
+        self.last_check_epoch_ms = Some(epoch_ms);
     }
 
     pub(crate) fn apply_check_start(&mut self, checked_at: String) {

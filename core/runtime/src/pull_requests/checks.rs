@@ -1,10 +1,11 @@
-//! CI check deduplication, aggregate rollup classification, and attention-first sorting.
-//! Normalizes check rollup semantics across GitHub `CheckRun` and `StatusContext` entries.
+//! CI check deduplication, aggregate rollup classification, attention-first sorting,
+//! and bounded UTF-8 tail truncation shared across hosting-platform providers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use super::types::{
-    PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus, PullRequestChecksState,
+    PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogResult,
+    PullRequestCheckLogUnavailableReason, PullRequestCheckStatus, PullRequestChecksState,
 };
 
 /// Un-deduplicated check entry parsed from a hosting provider rollup alongside rerun ordering hints.
@@ -153,12 +154,80 @@ fn is_candidate_newer(candidate: &RawPullRequestCheck, kept: &RawPullRequestChec
 }
 
 /// Compares two RFC 3339 / ISO-8601 UTC/offset timestamps via `jiff::Timestamp`, falling back lexicographically.
-pub(super) fn compare_iso_timestamps(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_iso_timestamps(left: &str, right: &str) -> std::cmp::Ordering {
     match (
         left.trim().parse::<jiff::Timestamp>(),
         right.trim().parse::<jiff::Timestamp>(),
     ) {
         (Ok(l_ts), Ok(r_ts)) => l_ts.cmp(&r_ts),
         _ => left.cmp(right),
+    }
+}
+
+/// Truncates raw CI log text to its bounded tail (`<= max_lines` and `<= max_bytes`, UTF-8 safe)
+/// using a bounded ring buffer so large newline-dense logs never allocate all line slices.
+pub fn truncate_log_tail(raw: &str, max_bytes: usize, max_lines: usize) -> (String, bool, u32) {
+    let mut ring: VecDeque<&str> = VecDeque::with_capacity(max_lines.min(1024));
+    let mut total_count: usize = 0;
+    for line in raw.lines() {
+        total_count = total_count.saturating_add(1);
+        if max_lines == 0 {
+            continue;
+        }
+        if ring.len() == max_lines {
+            ring.pop_front();
+        }
+        ring.push_back(line);
+    }
+    let total_lines = u32::try_from(total_count).unwrap_or(u32::MAX);
+    if ring.is_empty() {
+        return (String::new(), total_count > 0, total_lines);
+    }
+
+    let mut truncated = total_count > ring.len();
+    let mut joined = String::new();
+    for (idx, line) in ring.iter().enumerate() {
+        if idx > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(line);
+    }
+    if joined.len() > max_bytes {
+        truncated = true;
+        let mut start = joined.len() - max_bytes;
+        while start < joined.len() && !joined.is_char_boundary(start) {
+            start += 1;
+        }
+        // Prefer starting on a clean line boundary when one exists near the cut point.
+        if let Some(newline_rel) = joined[start..].find('\n')
+            && newline_rel < 256
+            && start + newline_rel + 1 < joined.len()
+        {
+            start += newline_rel + 1;
+        }
+        joined = joined[start..].to_string();
+    }
+
+    (joined, truncated, total_lines)
+}
+
+/// Builds a graceful unavailable `PullRequestCheckLogResult` without failing the UI popover.
+pub fn unavailable_check_log(
+    run_id: Option<u64>,
+    job_id: Option<u64>,
+    reason: PullRequestCheckLogUnavailableReason,
+    message: impl Into<String>,
+    fetched_at: i64,
+) -> PullRequestCheckLogResult {
+    PullRequestCheckLogResult {
+        available: false,
+        unavailable_reason: Some(reason),
+        message: Some(message.into()),
+        run_id,
+        job_id,
+        excerpt: None,
+        truncated: false,
+        total_lines: Some(0),
+        fetched_at,
     }
 }

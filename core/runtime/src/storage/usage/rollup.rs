@@ -187,6 +187,7 @@ fn aggregate_rollup_buckets(
     for row in candidates {
         let resolved = pricing.resolve_record_cost(
             &row.provider_id,
+            row.instance_id.as_deref(),
             row.model_id.as_deref(),
             &row.tokens,
             row.reported_cost_nanodollars,

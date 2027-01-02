@@ -300,6 +300,7 @@ fn parse_model_entry(
         display_name,
         description,
         supports_vision,
+        supports_tools: None,
         effort_levels,
         default_effort,
         context_window,

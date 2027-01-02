@@ -1,5 +1,9 @@
 /** Projects the complete native exit summary into localized, ordered task rows. */
-import type { RuntimeExitSummary, TurnStatus } from "@pamu/contracts";
+import type {
+  GitDeliveryKind,
+  RuntimeExitSummary,
+  TurnStatus,
+} from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import {
   Activity,
@@ -40,6 +44,22 @@ function turnStatusKey(status: TurnStatus): TranslationKey {
   if (status === "starting") return "thread.statusStarting";
   if (status === "stopping") return "thread.statusStopping";
   return "exit.turnStatusRunning";
+}
+
+// Selects the localized status label for an in-flight remote Git delivery operation.
+function gitDeliveryKindStatusKey(kind: GitDeliveryKind): TranslationKey {
+  switch (kind) {
+    case "fetch":
+      return "exit.gitDeliveryKindFetch";
+    case "pull":
+      return "exit.gitDeliveryKindPull";
+    case "create_pull_request":
+      return "exit.gitDeliveryKindCreatePr";
+    case "checkout_pull_request":
+      return "exit.gitDeliveryKindCheckoutPr";
+    case "push":
+      return "exit.gitDeliveryKindPush";
+  }
 }
 
 // Projects thread execution, interactions and context compaction into task rows.
@@ -175,13 +195,11 @@ function workspaceSections(
                 item.remoteName ??
                 t("exit.gitDeliveryFallback")),
           detail: item.workspaceName ?? item.workspaceId,
-          status: t(
-            item.kind === "create_pull_request"
-              ? "exit.gitDeliveryKindCreatePr"
-              : "exit.gitDeliveryKindPush",
-          ),
+          status: t(gitDeliveryKindStatusKey(item.kind)),
           tone: "warning",
-          highlightStatus: item.kind === "create_pull_request",
+          highlightStatus:
+            item.kind === "create_pull_request" ||
+            item.kind === "checkout_pull_request",
           mono: true,
           testId: `exit-git-delivery-${item.operationId}`,
         }),

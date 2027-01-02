@@ -1,11 +1,20 @@
 /**
  * Execution-root read-only file preview pane for top-level side-pane tabs.
- * Supports code, Markdown, SVG, image, and document previews without a nested tab bar.
+ * Supports code, Markdown, SVG, image, and document previews plus unified inline line comments
+ * and three-state review bar actions without a nested tab bar.
  */
+import type { LineAnnotation } from "@pierre/diffs";
 import { FileCode2 } from "lucide-react";
+import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import {
+  type CodeViewDiffAnnotation,
+  DiffReviewBar,
+  renderDiffCommentAnnotation,
+  useDiffLineComments,
+} from "@/components/code-view";
 import { EmptyState } from "@/components/EmptyState";
 import { openWorkspaceHtmlInBrowser } from "@/components/markdown";
 import { isHtmlWorkspacePath } from "@/lib/browser-preview";
@@ -39,9 +48,10 @@ function EmptyFilePreview() {
   );
 }
 
-// Renders the active file tab's breadcrumb header, read-only or quick-edit body, and discard prompt.
+// Renders the active file tab's breadcrumb header, read-only or quick-edit body, inline comments, and review bar.
 function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
   const { t } = useTranslation();
+  const paneRef = useRef<HTMLElement | null>(null);
   const { tab, display } = model.active;
   const { rootKey, actions, classified } = model;
   const activePath = tab.relativePath;
@@ -58,11 +68,77 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         })
     : undefined;
 
+  const loading =
+    tab.status.kind === "loading" || tab.status.kind === "evicted";
+  const error = tab.status.kind === "error" ? tab.status.error : null;
+  const showingCodePreview =
+    !loading &&
+    !error &&
+    tab.edit === null &&
+    classified !== null &&
+    (classified.kind === "code" ||
+      (classified.kind === "markdown" && tab.viewMode !== "rendered") ||
+      (classified.kind === "svg" &&
+        (tab.viewMode !== "rendered" || !classified.safeDataUrl)));
+  const fileContent =
+    showingCodePreview && classified && "content" in classified
+      ? classified.content
+      : null;
+  const lineCommentsEnabled = Boolean(
+    showingCodePreview && fileContent !== null && rootKey,
+  );
+
+  const fileComments = useDiffLineComments({
+    rootKey,
+    filePath: activePath,
+    fileContent,
+    enabled: lineCommentsEnabled,
+    paneRef,
+    submitting: model.submittingDiffReview,
+    onSubmitReview: model.onSubmitDiffReview,
+    onQuoteSelection: model.onQuoteLineSelection,
+    onAddCommentToDraft: model.onAddSingleCommentToDraft,
+    onSendCommentNow: model.onSendSingleCommentNow,
+  });
+
+  const renderFileAnnotation = useCallback(
+    (annotation: LineAnnotation<CodeViewDiffAnnotation>) =>
+      renderDiffCommentAnnotation(annotation, {
+        onSave: fileComments.handleSaveComment,
+        onCancel: fileComments.handleCancelComposer,
+        onEdit: fileComments.handleEditComment,
+        onDelete: fileComments.handleDeleteComment,
+        onQuoteSelection: fileComments.handleQuoteSelection,
+        onAddToDraft: fileComments.handleAddCommentToDraft,
+        onSendNow: fileComments.handleSendCommentNow,
+        canSendNow: model.canSendDiffReviewNow,
+      }),
+    [
+      fileComments.handleAddCommentToDraft,
+      fileComments.handleCancelComposer,
+      fileComments.handleDeleteComment,
+      fileComments.handleEditComment,
+      fileComments.handleQuoteSelection,
+      fileComments.handleSaveComment,
+      fileComments.handleSendCommentNow,
+      model.canSendDiffReviewNow,
+    ],
+  );
+
+  const commentSelectedLineRange = fileComments.selectedLineRange
+    ? {
+        start: fileComments.selectedLineRange.start,
+        end: fileComments.selectedLineRange.end,
+      }
+    : null;
+
   return (
     <section
+      ref={paneRef}
+      tabIndex={-1}
       data-testid="workspace-file-preview"
       aria-label={t("files.previewAriaLabel", { path: activePath })}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       <WorkspaceFilePreviewHeader
         fileName={display.fileName}
@@ -98,8 +174,8 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
       />
       <WorkspaceFilePreviewBody
         fileName={display.fileName}
-        loading={tab.status.kind === "loading" || tab.status.kind === "evicted"}
-        error={tab.status.kind === "error" ? tab.status.error : null}
+        loading={loading}
+        error={error}
         classified={classified}
         viewMode={tab.viewMode}
         wrapLines={tab.wrapLines}
@@ -109,6 +185,11 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         onDismissReviewComment={() =>
           actions.clearTabReviewComment(rootKey, activePath)
         }
+        fileAnnotations={fileComments.fileAnnotations}
+        renderFileAnnotation={renderFileAnnotation}
+        commentSelectedLineRange={commentSelectedLineRange}
+        enableLineComments={lineCommentsEnabled}
+        onFileLineCommentTrigger={fileComments.handleLineCommentTrigger}
         imageDimensions={model.imageDimensions}
         onImageDimensionsChange={model.setImageDimensions}
         onChangeDraft={(content) =>
@@ -124,6 +205,20 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         onOpenExternal={open}
         onRetry={() => void actions.refreshExecutionRoot(rootKey, [activePath])}
       />
+      {(model.onSubmitDiffReview || model.onAddDiffReviewToDraft) && (
+        <DiffReviewBar
+          totalCount={fileComments.totalCommentCount}
+          fileCount={fileComments.fileCount}
+          outdatedCount={fileComments.outdatedCount}
+          submitting={model.submittingDiffReview}
+          canSendNow={
+            Boolean(model.onSubmitDiffReview) && model.canSendDiffReviewNow
+          }
+          onClear={fileComments.handleClearAll}
+          onAddToDraft={model.onAddDiffReviewToDraft}
+          onSubmit={model.onSubmitDiffReview ?? (() => {})}
+        />
+      )}
       <ConfirmDialog
         open={model.discardConfirmOpen}
         onOpenChange={model.setDiscardConfirmOpen}

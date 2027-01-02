@@ -41,6 +41,7 @@ import {
   type CombinedGitChangeEntry,
   resolveGitBranchLabel,
 } from "@/features/workspace/git-workflow/gitWorkflowModel";
+import { resolvePullRequestForgeKind } from "@/features/workspace/pull-requests";
 import { splitChangePath } from "./gitModel";
 
 export interface ComposerGitChangesPopoverBodyProps {
@@ -286,6 +287,7 @@ function ComposerGitFilesSummary({
   }
 
   if (openPr) {
+    const isGitLab = resolvePullRequestForgeKind(openPr) === "gitlab";
     return (
       <div
         data-testid="composer-git-pr-summary"
@@ -294,8 +296,11 @@ function ComposerGitFilesSummary({
         <span className="flex min-w-0 items-center gap-2">
           <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">
-            {t("git.composerPillPrBadge", { number: openPr.number })} ·{" "}
-            {openPr.title}
+            {t(
+              isGitLab ? "git.composerPillMrBadge" : "git.composerPillPrBadge",
+              { number: openPr.number },
+            )}{" "}
+            · {openPr.title}
           </span>
         </span>
         <ComposerPrStatusIndicators pullRequest={openPr} />
@@ -418,7 +423,12 @@ function ComposerGitPopoverActionRows(
         icon={<GitPullRequest />}
         label={
           openPr
-            ? t("git.viewPullRequestAction", { number: openPr.number })
+            ? t(
+                resolvePullRequestForgeKind(openPr) === "gitlab"
+                  ? "git.viewMergeRequestAction"
+                  : "git.viewPullRequestAction",
+                { number: openPr.number },
+              )
             : t("git.createPullRequestAction")
         }
         trailing={

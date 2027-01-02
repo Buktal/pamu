@@ -52,6 +52,7 @@ export const LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX = [
   "local-mcp",
   "client-preview",
 ] as const;
+export const CLI_PATH_STATUS_QUERY_KEY = ["shell", "cli-path-status"] as const;
 const USAGE_QUERY_KEY = ["usage"] as const;
 const USAGE_RUNTIME_STATUS_QUERY_KEY = ["usage", "runtime-status"] as const;
 

@@ -44,6 +44,7 @@ export interface GitDiffViewerHeaderProps {
   mutating: boolean;
   readOnly?: boolean;
   commitShortOid?: string | null;
+  baseRef?: string | null;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -65,6 +66,7 @@ export function GitDiffViewerHeader({
   mutating,
   readOnly = false,
   commitShortOid = null,
+  baseRef = null,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -115,6 +117,15 @@ export function GitDiffViewerHeader({
             className="shrink-0 rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
           >
             {commitShortOid}
+          </span>
+        )}
+
+        {!commitShortOid && baseRef && (
+          <span
+            data-testid="git-diff-base-ref"
+            className="hidden max-w-36 shrink-0 truncate rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-subtle-foreground @[340px]/diff-viewer:inline"
+          >
+            {baseRef}
           </span>
         )}
 

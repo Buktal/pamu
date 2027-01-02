@@ -336,14 +336,35 @@ fn merge_scalar_preferences(
     if keys.contains("closeToTray") {
         next.close_to_tray = src.close_to_tray;
     }
+    if keys.contains("launchAtLogin") {
+        next.launch_at_login = src.launch_at_login;
+    }
+    if keys.contains("startMinimizedToTray") {
+        next.start_minimized_to_tray = src.start_minimized_to_tray;
+    }
     if keys.contains("uiZoomPercent") {
         next.ui_zoom_percent = src.ui_zoom_percent;
     }
     if keys.contains("uiFontSize") {
         next.ui_font_size = src.ui_font_size;
     }
+    if keys.contains("uiFontFamily") {
+        next.ui_font_family = src.ui_font_family.clone();
+    }
     if keys.contains("codeFontSize") {
         next.code_font_size = src.code_font_size;
+    }
+    if keys.contains("codeFontFamily") {
+        next.code_font_family = src.code_font_family.clone();
+    }
+    if keys.contains("codeWordWrap") {
+        next.code_word_wrap = src.code_word_wrap;
+    }
+    if keys.contains("terminalFontSize") {
+        next.terminal_font_size = src.terminal_font_size;
+    }
+    if keys.contains("terminalFontFamily") {
+        next.terminal_font_family = src.terminal_font_family.clone();
     }
     if keys.contains("preferredExternalEditor") {
         next.preferred_external_editor = src.preferred_external_editor.clone();
@@ -482,9 +503,16 @@ fn compute_diff_counts(current: &DesktopSettings, next: &DesktopSettings) -> Set
         current.auto_archive_after_days != next.auto_archive_after_days,
         current.worktrees_directory != next.worktrees_directory,
         current.close_to_tray != next.close_to_tray,
+        current.launch_at_login != next.launch_at_login,
+        current.start_minimized_to_tray != next.start_minimized_to_tray,
         current.ui_zoom_percent != next.ui_zoom_percent,
         current.ui_font_size != next.ui_font_size,
+        current.ui_font_family != next.ui_font_family,
         current.code_font_size != next.code_font_size,
+        current.code_font_family != next.code_font_family,
+        current.code_word_wrap != next.code_word_wrap,
+        current.terminal_font_size != next.terminal_font_size,
+        current.terminal_font_family != next.terminal_font_family,
         current.preferred_external_editor != next.preferred_external_editor,
         current.composer_send_key != next.composer_send_key,
         current.outbound_proxy != next.outbound_proxy,

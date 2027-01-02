@@ -24,6 +24,7 @@ import { useThreadExport } from "@/features/threads/export";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
+  type ForkThreadOptions,
 } from "@/features/threads/fork";
 import { useWorkspaceGitStore } from "@/features/workspace/git";
 import {
@@ -41,6 +42,7 @@ import {
   toggleThreadPinned,
 } from "@/features/workspace/workspaceCommands";
 import { writeClipboardText } from "@/lib/clipboard";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
 import {
   appToast,
   resolveThreadLiveStatus,
@@ -122,13 +124,18 @@ function useTitleBarThreadLifecycleActions() {
   );
 
   const handleFork = useCallback(
-    async (target: Thread, forkTarget: ForkThreadTarget): Promise<void> => {
+    async (
+      target: Thread,
+      forkTarget: ForkThreadTarget,
+      options?: ForkThreadOptions,
+    ): Promise<void> => {
       if (forkingThreadId !== null) return;
       setForkingThreadId(target.id);
       try {
         await executeForkThread({
           sourceThreadId: target.id,
           target: forkTarget,
+          carryUncommittedChanges: options?.carryUncommittedChanges,
         });
       } finally {
         setForkingThreadId((current) =>
@@ -184,6 +191,8 @@ export function useTitleBarThreadMenu(params: {
   const { exportingThreadId, runExport } = useThreadExport();
   const lifecycle = useTitleBarThreadLifecycleActions();
   const gitBranchMenu = useTitleBarGitBranchMenu();
+  const gitStatus = useWorkspaceGitStore((state) => state.status);
+  const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
 
   const liveStatus = useThreadActivityStore((state) =>
     thread ? resolveThreadLiveStatus(state, thread.id) : "idle",
@@ -199,6 +208,14 @@ export function useTitleBarThreadMenu(params: {
 
   const executionPath = resolveThreadExecutionPath(thread);
   const workspaceId = workspace?.id ?? thread.workspaceId ?? null;
+  const threadRootKey = workspaceId
+    ? buildExecutionRootKey(workspaceId, thread.worktreePath)
+    : null;
+  const canCarryUncommittedChanges =
+    isGitRepo &&
+    threadRootKey !== null &&
+    gitRootKey === threadRootKey &&
+    Boolean(gitStatus?.summary.available && gitStatus.summary.dirty);
   const resolvedNativeSession =
     traceNativeSession ??
     snapshot?.thread.nativeSessionId ??
@@ -217,6 +234,7 @@ export function useTitleBarThreadMenu(params: {
     liveStatus,
     platform: hostInfo.platform,
     isGitRepo,
+    canCarryUncommittedChanges,
     forkAvailability,
     isForking: lifecycle.forkingThreadId === thread.id,
     isExporting: exportingThreadId === thread.id,

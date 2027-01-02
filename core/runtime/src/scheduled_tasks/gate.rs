@@ -42,10 +42,12 @@ fn write_temp_cmd_script(script: &str) -> std::io::Result<tempfile::TempPath> {
     Ok(file.into_temp_path())
 }
 
-/// Builds a platform shell command executing `script` inside `cwd` with non-interactive defaults.
+/// Builds a platform shell command executing `script` inside `cwd` with non-interactive defaults
+/// and optional injected environment variables.
 async fn prepare_shell_command(
     script: &str,
     cwd: &Path,
+    extra_env: &[(String, String)],
     force_script_file_on_windows: bool,
 ) -> std::io::Result<PreparedShellCommand> {
     #[cfg(windows)]
@@ -70,6 +72,9 @@ async fn prepare_shell_command(
         (c, None)
     };
     cmd.current_dir(cwd);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
     Ok(PreparedShellCommand {
         command: cmd,
         temp_script,
@@ -91,10 +96,15 @@ fn format_gate_output(stdout: &[u8], stderr: &[u8], max_bytes: usize) -> Option<
     Some(truncated)
 }
 
-/// Runs `script` inside `cwd` under `ManagedChild`, cancelling immediately when `shutdown` fires.
+/// Runs `script` inside `cwd` with `extra_env` under `ManagedChild`, cancelling immediately when `shutdown` fires.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared low-level shell runner parameterized by env, label, timeout, bounds, and Windows script mode"
+)]
 async fn run_shell_script(
     script: &str,
     cwd: &Path,
+    extra_env: &[(String, String)],
     label: &str,
     timeout: Duration,
     max_output_bytes: usize,
@@ -110,20 +120,21 @@ async fn run_shell_script(
             failure_message: None,
         };
     }
-    let prepared = match prepare_shell_command(script, cwd, force_script_file_on_windows).await {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            return GateOutcome {
-                passed: false,
-                interrupted: false,
-                exit_code: None,
-                output: None,
-                failure_message: Some(redact_absolute_paths(&redact_secrets(&format!(
-                    "Failed to prepare {label} script: {err}"
-                )))),
-            };
-        }
-    };
+    let prepared =
+        match prepare_shell_command(script, cwd, extra_env, force_script_file_on_windows).await {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                return GateOutcome {
+                    passed: false,
+                    interrupted: false,
+                    exit_code: None,
+                    output: None,
+                    failure_message: Some(redact_absolute_paths(&redact_secrets(&format!(
+                        "Failed to prepare {label} script: {err}"
+                    )))),
+                };
+            }
+        };
     // Keep the temp script file alive until after `ManagedChild` has exited or been killed on cancel.
     let _temp_script = prepared.temp_script;
     let outcome = tokio::select! {
@@ -176,6 +187,7 @@ pub async fn run_gate_command(
     run_shell_script(
         script,
         cwd,
+        &[],
         "scheduled task pre-check",
         timeout,
         max_output_bytes,
@@ -185,10 +197,11 @@ pub async fn run_gate_command(
     .await
 }
 
-/// Runs an ephemeral managed worktree setup hook inside `cwd` with Windows temp-script execution.
+/// Runs an ephemeral managed worktree setup hook inside `cwd` with injected `extra_env` and Windows temp-script execution.
 pub(super) async fn run_worktree_setup_command(
     script: &str,
     cwd: &Path,
+    extra_env: &[(String, String)],
     timeout: Duration,
     max_output_bytes: usize,
     shutdown: &CancellationToken,
@@ -196,6 +209,7 @@ pub(super) async fn run_worktree_setup_command(
     run_shell_script(
         script,
         cwd,
+        extra_env,
         "scheduled task worktree setup",
         timeout,
         max_output_bytes,

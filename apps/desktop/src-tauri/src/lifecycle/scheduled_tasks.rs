@@ -1,13 +1,9 @@
 //! Event-driven host background loop driving `ScheduledTaskService`.
 //! Uses `sleep_until` on the earliest pending slot plus `Notify` wakeup, top-of-loop shutdown
-//! cancellation, bounded exponential backoff on storage persistence errors, and a 30-second
-//! wall-clock/timezone monitor to enforce the 15-second OS sleep/wake settle gate.
+//! cancellation, bounded exponential backoff on storage persistence errors, local timezone checks,
+//! and the shared host `HostWakeMonitor` to enforce the 15-second OS sleep/wake settle gate.
 
-use std::{
-    future::Future,
-    pin::Pin,
-    time::{Duration, Instant},
-};
+use std::{future::Future, pin::Pin, time::Duration};
 
 use pamu_agent_runtime::{
     SCHEDULED_TASK_WAKE_SETTLE_MS, ScheduledTaskService,
@@ -16,25 +12,27 @@ use pamu_agent_runtime::{
     scheduled_tasks::current_local_timezone_signature,
 };
 use tauri::{AppHandle, Manager};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use crate::host::DesktopHost;
-
-/// Lightweight interval checking for OS sleep/wake jumps and local timezone changes.
-const CLOCK_MONITOR_INTERVAL: Duration = Duration::from_secs(30);
-
-/// Wall-clock divergence threshold treated as an OS suspend/resume jump (30 seconds).
-const WAKE_JUMP_THRESHOLD_MS: i64 = 30_000;
+use crate::{
+    host::DesktopHost,
+    lifecycle::wake_monitor::{HostWakeMonitor, WAKE_MONITOR_INTERVAL, WakeSignal},
+};
 
 /// Initial backoff applied after a storage persistence error in the scheduler loop (1 second).
 const PERSISTENCE_ERROR_BACKOFF_BASE: Duration = Duration::from_secs(1);
 
 /// Maximum backoff cap applied after repeated storage persistence errors (30 seconds).
-const PERSISTENCE_ERROR_BACKOFF_MAX: Duration = CLOCK_MONITOR_INTERVAL;
+const PERSISTENCE_ERROR_BACKOFF_MAX: Duration = WAKE_MONITOR_INTERVAL;
 
-/// Returns `true` when wall time jumped forward significantly relative to monotonic elapsed time.
-pub(super) fn is_wake_jump(wall_elapsed_ms: i64, mono_elapsed_ms: i64) -> bool {
-    wall_elapsed_ms.saturating_sub(mono_elapsed_ms) > WAKE_JUMP_THRESHOLD_MS
+/// Timing and persistence-error backoff parameters for [`run_scheduled_task_loop`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ScheduledTaskLoopConfig {
+    pub settle_duration: Duration,
+    pub tz_check_interval: Duration,
+    pub error_backoff_base: Duration,
+    pub error_backoff_max: Duration,
 }
 
 /// Computes bounded exponential backoff (`base * 2^(failures - 1)`, clamped to `max`).
@@ -49,11 +47,15 @@ pub(super) fn compute_error_backoff(
 }
 
 /// Computes the next bounded Tokio sleep deadline from an optional pending epoch ms slot.
-fn compute_sleep_duration(next_due_at_ms: Option<i64>, now_ms: i64) -> Duration {
+fn compute_sleep_duration(
+    next_due_at_ms: Option<i64>,
+    now_ms: i64,
+    max_interval: Duration,
+) -> Duration {
     match next_due_at_ms {
         Some(due_ms) if due_ms <= now_ms => Duration::from_millis(0),
-        Some(due_ms) => Duration::from_millis((due_ms - now_ms) as u64).min(CLOCK_MONITOR_INTERVAL),
-        None => CLOCK_MONITOR_INTERVAL,
+        Some(due_ms) => Duration::from_millis((due_ms - now_ms) as u64).min(max_interval),
+        None => max_interval,
     }
 }
 
@@ -65,34 +67,26 @@ async fn sleep_or_cancel(duration: Duration, shutdown: &CancellationToken) -> bo
     }
 }
 
-/// Applies the 15-second OS sleep/wake settle gate when wall time jumps ahead of monotonic time.
-/// Returns `None` if `shutdown` fired during stabilization.
-async fn settle_after_wake_jump(
-    mut wall_elapsed_ms: i64,
-    mut mono_elapsed_ms: i64,
-    last_wall_ms: &mut i64,
-    last_mono: &mut Instant,
+/// Settles one or more back-to-back OS wake jumps via `settle_duration`, returning credited grace ms.
+async fn settle_wake_jumps(
+    wake_monitor: &HostWakeMonitor,
     shutdown: &CancellationToken,
+    settle_duration: Duration,
+    last_settled_seq: &mut u64,
+    initial_signal: Option<WakeSignal>,
 ) -> Option<i64> {
+    let mut pending = initial_signal.or_else(|| wake_monitor.check_now());
     let mut settle_credit_ms: i64 = 0;
-    while is_wake_jump(wall_elapsed_ms, mono_elapsed_ms) {
-        let settle_start_wall = now_epoch_millis();
-        let settle_start_mono = Instant::now();
-        if sleep_or_cancel(
-            Duration::from_millis(SCHEDULED_TASK_WAKE_SETTLE_MS),
-            shutdown,
-        )
-        .await
-        {
+    while let Some(signal) = pending {
+        if signal.seq <= *last_settled_seq {
+            break;
+        }
+        *last_settled_seq = signal.seq;
+        if sleep_or_cancel(settle_duration, shutdown).await {
             return None;
         }
-        settle_credit_ms = settle_credit_ms.saturating_add(SCHEDULED_TASK_WAKE_SETTLE_MS as i64);
-        *last_wall_ms = now_epoch_millis();
-        *last_mono = Instant::now();
-        wall_elapsed_ms = last_wall_ms.saturating_sub(settle_start_wall);
-        mono_elapsed_ms = last_mono
-            .saturating_duration_since(settle_start_mono)
-            .as_millis() as i64;
+        settle_credit_ms = settle_credit_ms.saturating_add(settle_duration.as_millis() as i64);
+        pending = wake_monitor.check_now();
     }
     Some(settle_credit_ms)
 }
@@ -173,28 +167,66 @@ async fn record_persistence_error_and_backoff(
     sleep_or_cancel(backoff, shutdown).await
 }
 
-/// Runs the event-driven host scheduler loop with immediate shutdown checks and error backoff.
+/// Recomputes local-timezone schedules whenever `current_tz` differs from `last_tz`.
+async fn sync_local_timezone_if_changed<T: PartialEq>(
+    driver: &dyn ScheduledTaskLoopDriver,
+    last_tz: &mut T,
+    current_tz: T,
+    now_ms: i64,
+) {
+    if current_tz != *last_tz {
+        *last_tz = current_tz;
+        if let Err(summary) = driver.recompute_local_timezone_schedules(now_ms).await {
+            diagnostics::failure(stage::STORAGE, summary);
+        }
+    }
+}
+
+/// Waits for shutdown, driver wakeup, a host wake signal, or `sleep_dur`, returning `None` on exit.
+async fn await_next_scheduler_wakeup(
+    driver: &dyn ScheduledTaskLoopDriver,
+    wake_monitor: &HostWakeMonitor,
+    wake_rx: &mut broadcast::Receiver<WakeSignal>,
+    shutdown: &CancellationToken,
+    sleep_dur: Duration,
+) -> Option<Option<WakeSignal>> {
+    tokio::select! {
+        _ = shutdown.cancelled() => None,
+        _ = driver.notified() => Some(None),
+        wake = wake_rx.recv() => match wake {
+            Ok(signal) => Some(Some(signal)),
+            Err(broadcast::error::RecvError::Lagged(_)) => Some(wake_monitor.check_now()),
+            Err(broadcast::error::RecvError::Closed) => None,
+        },
+        _ = tokio::time::sleep(sleep_dur) => Some(None),
+    }
+}
+
+/// Runs the cancellable host scheduler loop driven by `wake_monitor` with immediate shutdown
+/// checks and bounded exponential backoff on storage persistence errors.
 pub(super) async fn run_scheduled_task_loop(
     driver: &dyn ScheduledTaskLoopDriver,
+    wake_monitor: HostWakeMonitor,
     shutdown: CancellationToken,
-    error_backoff_base: Duration,
-    error_backoff_max: Duration,
+    config: ScheduledTaskLoopConfig,
+    now_fn: impl Fn() -> i64,
 ) {
     if shutdown.is_cancelled() {
         return;
     }
-    let mut last_wall_ms = now_epoch_millis();
-    let mut last_mono = Instant::now();
+    let mut wake_rx = wake_monitor.subscribe();
     let mut last_tz = current_local_timezone_signature();
+    let mut last_settled_seq: u64 = 0;
+    let mut incoming_wake: Option<WakeSignal> = None;
     let mut consecutive_errors: u32 = 0;
 
     // Catch up any already-due tasks right after host startup (within misfire grace).
-    if let Err(summary) = driver.tick_with_grace_credit(last_wall_ms, 0).await
+    if let Err(summary) = driver.tick_with_grace_credit(now_fn(), 0).await
         && record_persistence_error_and_backoff(
             summary,
             &mut consecutive_errors,
-            error_backoff_base,
-            error_backoff_max,
+            config.error_backoff_base,
+            config.error_backoff_max,
             &shutdown,
         )
         .await
@@ -206,45 +238,35 @@ pub(super) async fn run_scheduled_task_loop(
         if shutdown.is_cancelled() {
             break;
         }
-        let now_ms = now_epoch_millis();
-        let now_mono = Instant::now();
-        let wall_elapsed_ms = now_ms.saturating_sub(last_wall_ms);
-        let mono_elapsed_ms = now_mono.saturating_duration_since(last_mono).as_millis() as i64;
-        last_wall_ms = now_ms;
-        last_mono = now_mono;
-
-        let Some(settle_credit_ms) = settle_after_wake_jump(
-            wall_elapsed_ms,
-            mono_elapsed_ms,
-            &mut last_wall_ms,
-            &mut last_mono,
+        let Some(settle_credit_ms) = settle_wake_jumps(
+            &wake_monitor,
             &shutdown,
+            config.settle_duration,
+            &mut last_settled_seq,
+            incoming_wake.take(),
         )
         .await
         else {
             return;
         };
 
-        let current_tz = current_local_timezone_signature();
-        if current_tz != last_tz {
-            last_tz = current_tz;
-            if let Err(summary) = driver
-                .recompute_local_timezone_schedules(now_epoch_millis())
-                .await
-            {
-                diagnostics::failure(stage::STORAGE, summary);
-            }
-        }
+        sync_local_timezone_if_changed(
+            driver,
+            &mut last_tz,
+            current_local_timezone_signature(),
+            now_fn(),
+        )
+        .await;
 
-        let eval_now = now_epoch_millis();
+        let eval_now = now_fn();
         let next_due = match driver.earliest_due_at().await {
             Ok(due) => due,
             Err(summary) => {
                 if record_persistence_error_and_backoff(
                     summary,
                     &mut consecutive_errors,
-                    error_backoff_base,
-                    error_backoff_max,
+                    config.error_backoff_base,
+                    config.error_backoff_max,
                     &shutdown,
                 )
                 .await
@@ -265,8 +287,8 @@ pub(super) async fn run_scheduled_task_loop(
                     if record_persistence_error_and_backoff(
                         summary,
                         &mut consecutive_errors,
-                        error_backoff_base,
-                        error_backoff_max,
+                        config.error_backoff_base,
+                        config.error_backoff_max,
                         &shutdown,
                     )
                     .await
@@ -279,25 +301,36 @@ pub(super) async fn run_scheduled_task_loop(
         }
 
         consecutive_errors = 0;
-        let sleep_dur = compute_sleep_duration(next_due, eval_now);
-        tokio::select! {
-            _ = shutdown.cancelled() => break,
-            _ = driver.notified() => {}
-            _ = tokio::time::sleep(sleep_dur) => {}
+        let sleep_dur = compute_sleep_duration(next_due, eval_now, config.tz_check_interval);
+        match await_next_scheduler_wakeup(driver, &wake_monitor, &mut wake_rx, &shutdown, sleep_dur)
+            .await
+        {
+            Some(next_wake) => incoming_wake = next_wake,
+            None => break,
         }
     }
 }
 
 /// Spawns the tracked event-driven scheduled task runner tied to `DesktopHost`'s exit barrier.
-pub(super) fn spawn_scheduled_task_runner(app: &AppHandle, scheduled_tasks: ScheduledTaskService) {
+pub(super) fn spawn_scheduled_task_runner(
+    app: &AppHandle,
+    scheduled_tasks: ScheduledTaskService,
+    wake_monitor: HostWakeMonitor,
+) {
     let host = app.state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
     host.exit.track_background_task(async move {
         run_scheduled_task_loop(
             &scheduled_tasks,
+            wake_monitor,
             shutdown,
-            PERSISTENCE_ERROR_BACKOFF_BASE,
-            PERSISTENCE_ERROR_BACKOFF_MAX,
+            ScheduledTaskLoopConfig {
+                settle_duration: Duration::from_millis(SCHEDULED_TASK_WAKE_SETTLE_MS),
+                tz_check_interval: WAKE_MONITOR_INTERVAL,
+                error_backoff_base: PERSISTENCE_ERROR_BACKOFF_BASE,
+                error_backoff_max: PERSISTENCE_ERROR_BACKOFF_MAX,
+            },
+            now_epoch_millis,
         )
         .await;
     });

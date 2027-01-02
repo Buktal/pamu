@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     checkpoints::TurnCheckpointSummary,
+    host_contracts::format_thread_deep_link,
     mcp::{
         config::MCP_INSPECT_MAX_BYTES,
         delegate_dispatch::{resolve_registered_workspace, trim_non_empty},
@@ -142,6 +143,11 @@ async fn dispatch_worktree_checkpoint_status(
         }
         thread_payload = Some(json!({
             "thread_id": snapshot.thread.id.to_string(),
+            "deep_link": snapshot
+                .thread
+                .side_chat_parent_thread_id
+                .is_none()
+                .then(|| format_thread_deep_link(snapshot.thread.id)),
             "workspace_id": snapshot.thread.workspace_id.map(|id| id.to_string()),
             "execution_root": snapshot.thread.execution_root().to_string_lossy(),
             "worktree_path": snapshot.thread.worktree_path.as_ref().map(|p| p.to_string_lossy().into_owned()),

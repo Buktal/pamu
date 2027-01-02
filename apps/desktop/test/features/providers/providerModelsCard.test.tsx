@@ -12,16 +12,22 @@ import type {
 import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
+import { createInstanceFormDraft } from "@/features/providers/config/providerFieldSchema";
 import {
   AUTO_FOLD_MODEL_THRESHOLD,
   buildDeletedModelPatch,
   buildEditedModelPatch,
   buildQuickAddModelPatch,
   CustomModelInlineEditor,
+  compileCustomModelPricingDraft,
   copyCapabilitiesFromRow,
+  createCustomModelPricingDraft,
   filterAndFoldModelRows,
+  formatNanodollarsToUsdPerMillion,
   mergeProviderModelRows,
   ProviderModelsCardView,
+  parseUsdPerMillionToNanodollars,
   resolveCustomModelDefaultEffort,
   toggleCustomModelEffort,
   toggleModelPreferenceId,
@@ -80,6 +86,7 @@ function makeInstance(
     lastReasoningEffort: null,
     hiddenModels: overrides?.hiddenModels ?? [],
     favoriteModels: overrides?.favoriteModels ?? [],
+    costMultiplierBps: overrides?.costMultiplierBps ?? null,
   };
 }
 
@@ -124,6 +131,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
       supportsVision: true,
       effortLevels: ["low", "high"],
       defaultEffort: "high",
+      pricing: { mode: "catalog" },
     };
     const customOnly: CustomModelConfig = {
       id: "my-proxy-model",
@@ -131,6 +139,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
       supportsVision: false,
       effortLevels: ["medium"],
       defaultEffort: "medium",
+      pricing: { mode: "free" },
     };
     const instance = makeInstance({
       customModels: [customOverride, customOnly],
@@ -224,6 +233,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
             supportsVision: false,
             effortLevels: [],
             defaultEffort: null,
+            pricing: { mode: "catalog" },
           },
         ],
       }),
@@ -249,6 +259,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
           supportsVision: false,
           effortLevels: [],
           defaultEffort: null,
+          pricing: { mode: "catalog" },
         },
         existing,
       ),
@@ -262,6 +273,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
           supportsVision: false,
           effortLevels: [],
           defaultEffort: null,
+          pricing: { mode: "catalog" },
         },
         existing,
       ),
@@ -275,6 +287,7 @@ describe("ProviderModelsCard helpers — merge, fold, validation, and patch buil
       supportsVision: false,
       effortLevels: [],
       defaultEffort: null,
+      pricing: { mode: "catalog" },
     };
     const withHigh = toggleCustomModelEffort(base, "high");
     expect(withHigh.effortLevels).toEqual(["high"]);
@@ -338,6 +351,7 @@ describe("ProviderModelsCardView, CustomModelInlineEditor, and ProviderListCard 
       supportsVision: true,
       effortLevels: ["high"],
       defaultEffort: "high",
+      pricing: { mode: "catalog" },
     };
     const instance = makeInstance({
       customModels: [customEntry],
@@ -404,9 +418,40 @@ describe("ProviderModelsCardView, CustomModelInlineEditor, and ProviderListCard 
     expect(editorHtml).toContain("custom-model-effort-high");
     expect(editorHtml).toContain("custom-model-vision-switch");
     expect(editorHtml).toContain("custom-model-copy-capabilities-select");
+    expect(editorHtml).toContain("custom-model-pricing-controls");
+    expect(editorHtml).toContain("custom-model-pricing-mode-catalog");
+    expect(editorHtml).toContain("custom-model-pricing-mode-free");
+    expect(editorHtml).toContain("custom-model-pricing-mode-custom");
     expect(editorHtml).toMatch(
       /data-variant="outline"[^>]*data-testid="custom-model-save-button"/,
     );
+
+    const customPricedEditorHtml = renderWithI18n(
+      <CustomModelInlineEditor
+        entry={{
+          ...customEntry,
+          pricing: {
+            mode: "custom",
+            inputNanodollarsPerMillion: 3_000_000_000,
+            outputNanodollarsPerMillion: 15_000_000_000,
+            cacheReadNanodollarsPerMillion: 300_000_000,
+            cacheWriteNanodollarsPerMillion: 3_750_000_000,
+          },
+        }}
+        allRows={allRows}
+        saving={false}
+        onSave={async () => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(customPricedEditorHtml).toContain("custom-model-price-input");
+    expect(customPricedEditorHtml).toContain('value="3"');
+    expect(customPricedEditorHtml).toContain("custom-model-price-output");
+    expect(customPricedEditorHtml).toContain('value="15"');
+    expect(customPricedEditorHtml).toContain("custom-model-price-cache-read");
+    expect(customPricedEditorHtml).toContain('value="0.3"');
+    expect(customPricedEditorHtml).toContain("custom-model-price-cache-write");
+    expect(customPricedEditorHtml).toContain('value="3.75"');
 
     const quickAddHtml = renderWithI18n(
       <ProviderModelsQuickAdd
@@ -563,5 +608,133 @@ describe("applyInstanceModelPreferences", () => {
     expect(result.favoriteIds.has("m4")).toBe(true);
     expect(result.favoriteIds.has("m1")).toBe(true);
     expect(result.favoriteIds.has("m2")).toBe(false);
+  });
+});
+
+describe("Custom model 3-state pricing conversion and validation", () => {
+  test("converts USD-per-1M-tokens cleanly to/from integer nanodollars without float drift", () => {
+    expect(parseUsdPerMillionToNanodollars("3", { required: true })).toEqual({
+      ok: true,
+      value: 3_000_000_000,
+    });
+    expect(
+      parseUsdPerMillionToNanodollars("0.0005", { required: true }),
+    ).toEqual({
+      ok: true,
+      value: 500_000,
+    });
+    expect(parseUsdPerMillionToNanodollars("0", { required: true })).toEqual({
+      ok: true,
+      value: 0,
+    });
+    expect(
+      parseUsdPerMillionToNanodollars("1000000", { required: true }),
+    ).toEqual({
+      ok: true,
+      value: 1_000_000_000_000_000,
+    });
+    expect(parseUsdPerMillionToNanodollars("", { required: false })).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(parseUsdPerMillionToNanodollars("", { required: true })).toEqual({
+      ok: false,
+    });
+    expect(parseUsdPerMillionToNanodollars("-1", { required: true })).toEqual({
+      ok: false,
+    });
+    expect(
+      parseUsdPerMillionToNanodollars("1000000.000000001", { required: true }),
+    ).toEqual({
+      ok: false,
+    });
+    expect(parseUsdPerMillionToNanodollars("abc", { required: false })).toEqual(
+      {
+        ok: false,
+      },
+    );
+
+    expect(formatNanodollarsToUsdPerMillion(3_000_000_000)).toBe("3");
+    expect(formatNanodollarsToUsdPerMillion(300_000_000)).toBe("0.3");
+    expect(formatNanodollarsToUsdPerMillion(500_000)).toBe("0.0005");
+    expect(formatNanodollarsToUsdPerMillion(0)).toBe("0");
+    expect(formatNanodollarsToUsdPerMillion(null)).toBe("");
+  });
+
+  test("round-trips catalog, free, and custom pricing drafts and rejects invalid custom inputs", () => {
+    expect(
+      compileCustomModelPricingDraft(
+        createCustomModelPricingDraft({ mode: "catalog" }),
+      ),
+    ).toEqual({ ok: true, value: { mode: "catalog" } });
+    expect(
+      compileCustomModelPricingDraft(
+        createCustomModelPricingDraft({ mode: "free" }),
+      ),
+    ).toEqual({ ok: true, value: { mode: "free" } });
+
+    const customPricing = {
+      mode: "custom" as const,
+      inputNanodollarsPerMillion: 2_500_000_000,
+      outputNanodollarsPerMillion: 12_000_000_000,
+      cacheReadNanodollarsPerMillion: 250_000_000,
+      cacheWriteNanodollarsPerMillion: null,
+    };
+    const draft = createCustomModelPricingDraft(customPricing);
+    expect(draft).toEqual({
+      mode: "custom",
+      inputUsdPerMillion: "2.5",
+      outputUsdPerMillion: "12",
+      cacheReadUsdPerMillion: "0.25",
+      cacheWriteUsdPerMillion: "",
+    });
+    expect(compileCustomModelPricingDraft(draft)).toEqual({
+      ok: true,
+      value: customPricing,
+    });
+    expect(
+      compileCustomModelPricingDraft({ ...draft, inputUsdPerMillion: "" }),
+    ).toEqual({ ok: false });
+    expect(
+      compileCustomModelPricingDraft({
+        ...draft,
+        cacheReadUsdPerMillion: "-0.1",
+      }),
+    ).toEqual({ ok: false });
+  });
+
+  test("renders ProviderConfigForm billing multiplier input and inline validation error", async () => {
+    await i18n.changeLanguage("en-US");
+    const instance = makeInstance({ costMultiplierBps: 2_000 });
+    const active = makeInstanceState(instance);
+    const validDraft = createInstanceFormDraft(instance);
+    const validHtml = renderWithI18n(
+      <ProviderConfigForm
+        active={active}
+        draft={validDraft}
+        hostActionsAvailable={false}
+        saving={false}
+        onDraftChange={() => {}}
+        onBrowseExecutable={async () => null}
+        onBrowseDirectory={async () => null}
+      />,
+    );
+    expect(validHtml).toContain("provider-cost-multiplier-input");
+    expect(validHtml).toContain('value="0.2"');
+    expect(validHtml).not.toContain("provider-cost-multiplier-error");
+
+    const invalidHtml = renderWithI18n(
+      <ProviderConfigForm
+        active={active}
+        draft={{ ...validDraft, costMultiplier: "0.001" }}
+        hostActionsAvailable={false}
+        saving={false}
+        onDraftChange={() => {}}
+        onBrowseExecutable={async () => null}
+        onBrowseDirectory={async () => null}
+      />,
+    );
+    expect(invalidHtml).toContain("provider-cost-multiplier-error");
+    expect(invalidHtml).toContain("0.01 and 100.0");
   });
 });

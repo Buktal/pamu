@@ -149,6 +149,7 @@ fn custom_models_and_model_preferences_enforce_validation_bounds() {
         supports_vision: true,
         effort_levels: vec!["low".into(), "high".into()],
         default_effort: Some("high".into()),
+        pricing: CustomModelPricing::Catalog,
     }]);
     valid_inst.hidden_models = vec!["claude-haiku-3-5".into()];
     valid_inst.favorite_models = vec!["anthropic/claude-opus-4-6".into()];
@@ -247,4 +248,165 @@ fn custom_models_and_model_preferences_enforce_validation_bounds() {
         .favorite_models
         .push("fav-overflow".into());
     assert!(validate_provider_instance_config(&over_favorite_limit).is_err());
+}
+
+/// Verifies `cost_multiplier_bps` fixed-point bounds (`100..=1_000_000`), custom model 3-state
+/// pricing validation, and `Eq` preservation.
+#[test]
+fn cost_multiplier_bounds_and_custom_model_pricing_enforce_invariants() {
+    use crate::{
+        DEFAULT_COST_MULTIPLIER_BPS, MAX_COST_MULTIPLIER_BPS,
+        MAX_CUSTOM_MODEL_RATE_NANODOLLARS_PER_MILLION, MIN_COST_MULTIPLIER_BPS,
+    };
+
+    let mut inst = default_builtin_instances().remove("claude").unwrap();
+    assert_eq!(
+        inst.effective_cost_multiplier_bps(),
+        DEFAULT_COST_MULTIPLIER_BPS
+    );
+    assert!(!inst.points_to_loopback_endpoint());
+
+    // Exact lower/upper bounds succeed; out-of-range values fail.
+    for valid_bps in [
+        MIN_COST_MULTIPLIER_BPS,
+        2_000,
+        DEFAULT_COST_MULTIPLIER_BPS,
+        MAX_COST_MULTIPLIER_BPS,
+    ] {
+        inst.cost_multiplier_bps = Some(valid_bps);
+        assert!(validate_provider_instance_config(&inst).is_ok());
+        assert_eq!(inst.effective_cost_multiplier_bps(), valid_bps);
+    }
+    for invalid_bps in [
+        0,
+        MIN_COST_MULTIPLIER_BPS - 1,
+        MAX_COST_MULTIPLIER_BPS + 1,
+        u32::MAX,
+    ] {
+        inst.cost_multiplier_bps = Some(invalid_bps);
+        assert!(validate_provider_instance_config(&inst).is_err());
+    }
+    inst.cost_multiplier_bps = Some(2_000);
+
+    // 3-state orthogonal custom model pricing keeps Eq and validates non-negative bounded rates.
+    let valid_models = vec![
+        CustomModelConfig {
+            id: "catalog-model".into(),
+            pricing: CustomModelPricing::Catalog,
+            ..Default::default()
+        },
+        CustomModelConfig {
+            id: "free-local".into(),
+            pricing: CustomModelPricing::Free,
+            ..Default::default()
+        },
+        CustomModelConfig {
+            id: "custom-priced".into(),
+            pricing: CustomModelPricing::Custom {
+                input_nanodollars_per_million: 0,
+                output_nanodollars_per_million: MAX_CUSTOM_MODEL_RATE_NANODOLLARS_PER_MILLION,
+                cache_read_nanodollars_per_million: Some(500_000),
+                cache_write_nanodollars_per_million: None,
+            },
+            ..Default::default()
+        },
+    ];
+    inst.config.set_custom_models(valid_models);
+    assert!(validate_provider_instance_config(&inst).is_ok());
+    assert_eq!(inst, inst.clone());
+
+    // Negative or over-cap rates are rejected.
+    for bad_pricing in [
+        CustomModelPricing::Custom {
+            input_nanodollars_per_million: -1,
+            output_nanodollars_per_million: 1_000,
+            cache_read_nanodollars_per_million: None,
+            cache_write_nanodollars_per_million: None,
+        },
+        CustomModelPricing::Custom {
+            input_nanodollars_per_million: 1_000,
+            output_nanodollars_per_million: MAX_CUSTOM_MODEL_RATE_NANODOLLARS_PER_MILLION + 1,
+            cache_read_nanodollars_per_million: None,
+            cache_write_nanodollars_per_million: None,
+        },
+        CustomModelPricing::Custom {
+            input_nanodollars_per_million: 1_000,
+            output_nanodollars_per_million: 1_000,
+            cache_read_nanodollars_per_million: Some(-5),
+            cache_write_nanodollars_per_million: None,
+        },
+    ] {
+        let mut bad = inst.clone();
+        bad.config.set_custom_models(vec![CustomModelConfig {
+            id: "bad-rate".into(),
+            pricing: bad_pricing,
+            ..Default::default()
+        }]);
+        assert!(validate_provider_instance_config(&bad).is_err());
+    }
+}
+
+/// Verifies instance pricing policy model matching and local loopback endpoint detection.
+#[test]
+fn pricing_policy_matching_and_loopback_detection_enforce_invariants() {
+    let mut inst = default_builtin_instances().remove("claude").unwrap();
+    inst.config.set_custom_models(vec![CustomModelConfig {
+        id: "free-local".into(),
+        pricing: CustomModelPricing::Free,
+        ..Default::default()
+    }]);
+
+    // Policy resolves exact, prefix-stripped, and date-suffix-stripped IDs cleanly.
+    let policy = InstancePricingPolicy::from_instance_config(&inst);
+    assert_eq!(
+        policy.resolve_model_pricing("FREE-LOCAL"),
+        CustomModelPricing::Free
+    );
+    assert_eq!(
+        policy.resolve_model_pricing("ollama/free-local"),
+        CustomModelPricing::Free
+    );
+    assert_eq!(
+        policy.resolve_model_pricing("free-local-20250514"),
+        CustomModelPricing::Free
+    );
+    assert_eq!(
+        policy.resolve_model_pricing("unlisted-model"),
+        CustomModelPricing::Catalog
+    );
+
+    // Loopback URL classification handles localhost, 127.0.0.1, ::1 and rejects spoofing domains.
+    for local in [
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:8080/anthropic",
+        "http://[::1]:4096",
+        "127.0.0.1:11434",
+        "localhost:11434",
+    ] {
+        assert!(
+            is_loopback_endpoint_url(local),
+            "expected loopback: {local}"
+        );
+    }
+    for remote in [
+        "",
+        "https://api.anthropic.com",
+        "https://127.example.com/v1",
+        "https://localhost.evil.com/v1",
+        "https://10.0.0.5:8080",
+    ] {
+        assert!(
+            !is_loopback_endpoint_url(remote),
+            "expected non-loopback: {remote}"
+        );
+    }
+
+    inst.environment.push(ProviderEnvVarEntry {
+        name: "ANTHROPIC_BASE_URL".into(),
+        sensitive: false,
+        value: Some("http://127.0.0.1:11434/anthropic".into()),
+        secret_ref: None,
+    });
+    assert!(inst.points_to_loopback_endpoint());
+    assert!(InstancePricingPolicy::from_instance_config(&inst).is_loopback_endpoint);
 }

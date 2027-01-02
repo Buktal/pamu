@@ -20,6 +20,7 @@ import {
   useLifecycleStore,
   useSetupTerminalStore,
 } from "@/state";
+import { useDeepLinkStore } from "./lifecycle/deepLinkStore";
 
 const AboutDialog = lazy(() =>
   import("./titlebar/AboutDialog").then((m) => ({ default: m.AboutDialog })),
@@ -37,6 +38,11 @@ const DiagnosticBundleDialog = lazy(() =>
 const ExitConfirmDialog = lazy(() =>
   import("./lifecycle/ExitConfirmDialog").then((m) => ({
     default: m.ExitConfirmDialog,
+  })),
+);
+const DeepLinkConfirmDialog = lazy(() =>
+  import("./lifecycle/DeepLinkConfirmDialog").then((m) => ({
+    default: m.DeepLinkConfirmDialog,
   })),
 );
 const WorktreeSetupConfirmDialog = lazy(() =>
@@ -106,6 +112,9 @@ export function ShellDialogsHost({
   const exitPromptOpen = useLifecycleStore(
     (state) => state.exitPrompt !== null,
   );
+  const deepLinkConfirmOpen = useDeepLinkStore(
+    (state) => state.pending !== null,
+  );
   const worktreeSetupConfirmOpen = useWorktreeSetupConfirmStore(
     (state) => state.pending !== null,
   );
@@ -145,6 +154,7 @@ export function ShellDialogsHost({
       {updaterDialogOpen && <UpdateStatusDialog />}
       {diagnosticBundleOpen && <DiagnosticBundleDialog />}
       {exitPromptOpen && <ExitConfirmDialog />}
+      {deepLinkConfirmOpen && <DeepLinkConfirmDialog />}
       {worktreeSetupConfirmOpen && <WorktreeSetupConfirmDialog />}
       {commandPaletteOpen && <CommandPaletteDialog />}
       {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (

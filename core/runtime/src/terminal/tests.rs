@@ -858,6 +858,7 @@ mod shell {
             mode: OutboundProxyMode::Custom,
             custom_url: Some("http://127.0.0.1:8888".into()),
             no_proxy: Some("localhost,127.0.0.1".into()),
+            custom_ca_cert_path: None,
         })
         .unwrap();
 

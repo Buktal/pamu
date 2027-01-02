@@ -4,7 +4,10 @@
  */
 import type { ISearchOptions } from "@xterm/addon-search";
 import type { ITheme } from "@xterm/xterm";
-import { subscribeResolvedThemeMode } from "@/lib/theme";
+import {
+  DEFAULT_CODE_FONT_STACK,
+  subscribeResolvedThemeMode,
+} from "@/lib/theme";
 
 export interface CssTokenSource {
   getPropertyValue(name: string): string;
@@ -18,8 +21,7 @@ export interface TerminalTypographyMetrics {
 
 const DEFAULT_TERMINAL_FONT_SIZE = 13;
 const DEFAULT_TERMINAL_LINE_HEIGHT_PX = 20;
-const DEFAULT_TERMINAL_FONT_FAMILY =
-  '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+const DEFAULT_TERMINAL_FONT_FAMILY = DEFAULT_CODE_FONT_STACK;
 
 /** Complete mapping from xterm.js `ITheme` keys to App.css semantic terminal custom properties. */
 export const TERMINAL_THEME_TOKEN_MAP: Readonly<
@@ -122,12 +124,13 @@ function parsePxToken(
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-// Reads monospace font family, size, and relative line height ratio from App.css tokens.
+// Reads independent terminal font family, size, and relative line height ratio from App.css tokens.
 export function readTerminalTypography(
   styleSource: CssTokenSource | null = getDefaultStyleSource(),
 ): TerminalTypographyMetrics {
   const fontFamily =
-    readCssToken(styleSource, "--font-mono") ?? DEFAULT_TERMINAL_FONT_FAMILY;
+    readCssToken(styleSource, "--terminal-font-family") ??
+    DEFAULT_TERMINAL_FONT_FAMILY;
   const fontSize = parsePxToken(
     styleSource,
     "--terminal-font-size",

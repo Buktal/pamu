@@ -65,6 +65,41 @@ export function notifyProjectionMetadata(
   }
 }
 
+// Notifies external lifecycle observers when a turn checkpoint transitions to `pruned`.
+function notifyCheckpointPruned(
+  session: ProjectionStoreSession,
+  threadId: string,
+  turnId: string,
+): void {
+  for (const listener of session.checkpointPrunedListeners) {
+    listener(threadId, turnId);
+  }
+}
+
+// Scans a committed snapshot for any pruned turn checkpoints when observers are attached.
+function notifyPrunedCheckpointsInSnapshot(
+  session: ProjectionStoreSession,
+  threadId: string,
+  snapshot: ThreadSnapshot,
+): void {
+  if (session.checkpointPrunedListeners.size === 0) return;
+  for (const turn of snapshot.turns) {
+    if (turn.checkpoint?.status === "pruned") {
+      notifyCheckpointPruned(session, threadId, turn.id);
+    }
+  }
+}
+
+// Notifies external lifecycle observers when a live stream closes due to thread deletion.
+function notifyThreadDeleted(
+  session: ProjectionStoreSession,
+  threadId: string,
+): void {
+  for (const listener of session.threadDeletedListeners) {
+    listener(threadId);
+  }
+}
+
 // Writes an authoritative live snapshot update for `threadId`.
 function writeLiveProjectionSnapshot(
   ctx: ProjectionStreamContext,
@@ -211,6 +246,7 @@ export async function fetchAndCommitMonotonicSnapshot(
           : {}),
     }),
   );
+  notifyPrunedCheckpointsInSnapshot(ctx.session, threadId, authoritative);
   notifyProjectionMetadata(ctx.session, threadId);
   return authoritative;
 }
@@ -232,6 +268,12 @@ function drainRecoveryBuffer(
   let sawGap = false;
 
   for (const frame of queued) {
+    if (
+      frame.change.type === "turnCheckpointUpdated" &&
+      frame.change.checkpoint?.status === "pruned"
+    ) {
+      notifyCheckpointPruned(ctx.session, slot.threadId, frame.change.turnId);
+    }
     if (frame.seq <= running.seq) continue;
     if (sawGap || frame.seq > running.seq + 1) {
       sawGap = true;
@@ -359,6 +401,12 @@ function applyImmediateStreamEvent(
   message: StreamEventMessage,
 ): void {
   const { threadId } = slot;
+  if (
+    message.change.type === "turnCheckpointUpdated" &&
+    message.change.checkpoint?.status === "pruned"
+  ) {
+    notifyCheckpointPruned(ctx.session, threadId, message.change.turnId);
+  }
   const nowMs = Date.now();
   const buffered = slot.deltaBatcher.drainFor(expectedGen, threadId);
   const existing = ctx.getProjection(threadId);
@@ -437,6 +485,7 @@ function handleStreamClosed(
   }
   if (reason === "thread_deleted") {
     ctx.evictDeletedThread(threadId);
+    notifyThreadDeleted(ctx.session, threadId);
     notifyProjectionMetadata(ctx.session, threadId);
     return;
   }
@@ -545,6 +594,7 @@ export function handleIncomingStreamMessage(
             }),
       }),
     );
+    notifyPrunedCheckpointsInSnapshot(ctx.session, threadId, result.snapshot);
     const pendingAnchor = slot.pendingAnchor;
     if (pendingAnchor && pendingAnchor.generation === expectedGen) {
       const targetTurnId = pendingAnchor.turnId;

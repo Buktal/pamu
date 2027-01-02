@@ -3,6 +3,7 @@
 
 pub mod antigravity_auth;
 pub mod codex_auth_watcher;
+pub mod connection_test;
 mod instance_patches;
 pub mod instances;
 pub mod marketplace;

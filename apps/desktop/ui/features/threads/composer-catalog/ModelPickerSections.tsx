@@ -7,6 +7,7 @@ import type {
   ModelInfo,
   ProviderAccentColor,
   ProviderKind,
+  QuotaWindowSlot,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
@@ -37,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import { useCountdownNow } from "@/lib/clock";
 import {
   createImeCompositionGuard,
   handleImeSafeSearchEscape,
@@ -45,6 +47,8 @@ import {
 } from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
+import { HighQuotaSwitchHint, InstanceQuotaSummary } from "./ModelPickerQuota";
+import { findHighUsageQuotaWindow } from "./quotaSwitcherModel";
 
 export { ReasoningEffortSlider } from "./ReasoningEffortSlider";
 
@@ -82,6 +86,7 @@ export interface ProviderInstanceSwitchOption {
   dotClass?: string;
   defaultModelId?: string | null;
   defaultReasoningEffort?: string | null;
+  quotaWindows?: readonly QuotaWindowSlot[];
 }
 
 export interface ProviderInstanceSwitchControl {
@@ -241,15 +246,32 @@ export function ModelPickerHeader({
 export function ModelPickerInstanceList({
   switcher,
   compactSubmenu = false,
+  hideHighQuotaHint = false,
+  nowMs,
   onBack,
   onOpenProviderSettings,
 }: {
   switcher: ProviderInstanceSwitchControl;
   compactSubmenu?: boolean;
+  hideHighQuotaHint?: boolean;
+  nowMs?: number;
   onBack: () => void;
   onOpenProviderSettings?: () => void;
 }) {
   const { t } = useTranslation();
+  const hasCountdown =
+    nowMs === undefined &&
+    switcher.options.some((opt) =>
+      opt.quotaWindows?.some((slot) => slot.resetAtMs !== null),
+    );
+  const liveNowMs = useCountdownNow(hasCountdown);
+
+  const effectiveNowMs = nowMs ?? liveNowMs;
+  const activeOption = switcher.options.find(
+    (opt) => opt.instanceId === switcher.currentInstanceId,
+  );
+  const activeHighUsage = findHighUsageQuotaWindow(activeOption?.quotaWindows);
+
   return (
     <div
       data-testid="model-picker-instance-list"
@@ -281,6 +303,13 @@ export function ModelPickerInstanceList({
           )}
         </div>
       )}
+      {!hideHighQuotaHint && activeHighUsage && (
+        <HighQuotaSwitchHint
+          highUsage={activeHighUsage}
+          canSwitch={switcher.options.length > 1}
+          className={compactSubmenu ? undefined : "mt-1.5"}
+        />
+      )}
       <div
         role="listbox"
         aria-label={t("providerSwitch.switchProviderHeading")}
@@ -304,24 +333,30 @@ export function ModelPickerInstanceList({
               aria-selected={isCurrent}
               data-testid={`provider-switch-option-${option.instanceId}`}
               onClick={() => switcher.onSelectInstance(option)}
-              className="relative flex min-h-8 w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="relative flex min-h-8 w-full flex-col justify-center rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <AgentAvatar
-                color={option.accentColor}
-                providerKind={option.providerKind}
-                motionPaused
-                className="size-4 shrink-0"
-              />
-              <span className="min-w-0 truncate text-base font-normal text-foreground">
-                {option.displayName}
-              </span>
-              {showKindBadge && (
-                <span className="shrink-0 text-xs text-subtle-foreground">
-                  {kindLabel}
+              <div className="flex min-w-0 items-center gap-2">
+                <AgentAvatar
+                  color={option.accentColor}
+                  providerKind={option.providerKind}
+                  motionPaused
+                  className="size-4 shrink-0"
+                />
+                <span className="min-w-0 truncate text-base font-normal text-foreground">
+                  {option.displayName}
                 </span>
-              )}
+                {showKindBadge && (
+                  <span className="shrink-0 text-xs text-subtle-foreground">
+                    {kindLabel}
+                  </span>
+                )}
+              </div>
+              <InstanceQuotaSummary
+                windows={option.quotaWindows}
+                nowMs={effectiveNowMs}
+              />
               {isCurrent && (
-                <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
+                <Check className="absolute top-2 right-2 size-4 shrink-0 text-muted-foreground" />
               )}
             </Pressable>
           );
@@ -609,78 +644,5 @@ export function ModelOptionList({
         </div>
       )}
     </ScrollFadeViewport>
-  );
-}
-
-// Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
-export function isPointInSubmenuCorridor(
-  x: number,
-  y: number,
-  triggerRect: DOMRect,
-  submenuRect: DOMRect,
-  submenuSide: "left" | "right",
-): boolean {
-  const isPointInRect = (rect: DOMRect, pad = 4): boolean =>
-    x >= rect.left - pad &&
-    x <= rect.right + pad &&
-    y >= rect.top - pad &&
-    y <= rect.bottom + pad;
-  if (isPointInRect(triggerRect) || isPointInRect(submenuRect)) {
-    return true;
-  }
-  const corridorLeft = Math.min(triggerRect.right, submenuRect.left) - 4;
-  const corridorRight = Math.max(triggerRect.left, submenuRect.right) + 4;
-  const corridorTop = Math.min(triggerRect.top, submenuRect.top) - 6;
-  const corridorBottom = Math.max(triggerRect.bottom, submenuRect.bottom) + 6;
-  const inHorizontalBridge =
-    submenuSide === "right"
-      ? x >= triggerRect.left && x <= submenuRect.right
-      : x >= submenuRect.left && x <= triggerRect.right;
-  return (
-    inHorizontalBridge &&
-    x >= corridorLeft &&
-    x <= corridorRight &&
-    y >= corridorTop &&
-    y <= corridorBottom
-  );
-}
-
-// Renders the floating cascading provider-instance submenu anchored beside the picker popover.
-export function ModelPickerProviderSubmenu({
-  submenuRef,
-  submenuSide,
-  ariaLabel,
-  switcher,
-  onClose,
-  onOpenProviderSettings,
-}: {
-  submenuRef: RefObject<HTMLDivElement | null>;
-  submenuSide: "left" | "right";
-  ariaLabel: string;
-  switcher: ProviderInstanceSwitchControl;
-  onClose: () => void;
-  onOpenProviderSettings?: () => void;
-}) {
-  return (
-    <div
-      ref={submenuRef}
-      role="dialog"
-      aria-label={ariaLabel}
-      data-testid="model-picker-provider-submenu"
-      className={
-        submenuSide === "right"
-          ? "absolute top-0 left-full z-30 pl-1.5"
-          : "absolute top-0 right-full z-30 pr-1.5"
-      }
-    >
-      <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
-        <ModelPickerInstanceList
-          switcher={switcher}
-          compactSubmenu
-          onBack={onClose}
-          onOpenProviderSettings={onOpenProviderSettings}
-        />
-      </div>
-    </div>
   );
 }

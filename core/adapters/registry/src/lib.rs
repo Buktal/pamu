@@ -11,6 +11,7 @@ pub use pamu_adapter_codex::{
     AuthFileFingerprint as CodexAuthFileFingerprint,
     fingerprint_auth_file as fingerprint_codex_auth_file, resolve_codex_auth_file_path,
 };
+pub use pamu_adapter_support::auth::endpoint as api_endpoint;
 
 /// Forcefully terminates all currently tracked Pamu-owned adapter subprocess trees.
 pub fn reclaim_managed_processes() -> usize {

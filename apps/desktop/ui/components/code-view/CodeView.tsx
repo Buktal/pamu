@@ -8,6 +8,7 @@ import type {
   CodeViewItem,
   DiffLineAnnotation,
   FileDiffMetadata,
+  LineAnnotation,
   SelectedLineRange,
   SupportedLanguages,
 } from "@pierre/diffs";
@@ -30,6 +31,7 @@ import {
   buildFileCodeViewItem,
   CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH,
   type CodeViewDiffAnnotation,
+  type CodeViewFileAnnotation,
   type CodeViewReviewAnnotation,
   codeCommentPriorityBadgeClass,
   countDiffLines,
@@ -43,7 +45,7 @@ import {
 import { CODE_VIEW_UNSAFE_CSS } from "./codeViewStyles";
 import { useDiffWorkerPoolReady } from "./useDiffWorkerPoolReady";
 
-export type { CodeViewDiffAnnotation, CodeViewReviewAnnotation };
+export type { CodeViewDiffAnnotation, CodeViewFileAnnotation };
 
 export interface CodeViewFileProps {
   type: "file";
@@ -56,9 +58,15 @@ export interface CodeViewFileProps {
   highLineThreshold?: number;
   selectedLineRange?: { start: number; end: number } | null;
   reviewAnnotation?: (CodeViewReviewAnnotation & { lineNumber: number }) | null;
+  fileAnnotations?: readonly LineAnnotation<CodeViewDiffAnnotation>[];
+  renderFileAnnotation?: (
+    annotation: LineAnnotation<CodeViewDiffAnnotation>,
+  ) => ReactNode;
+  enableLineComments?: boolean;
+  onFileLineCommentTrigger?: (range: SelectedLineRange) => void;
   className?: string;
   viewerRef?: Ref<
-    CodeViewHandle<CodeViewReviewAnnotation | undefined, undefined>
+    CodeViewHandle<CodeViewFileAnnotation | undefined, undefined>
   >;
 }
 
@@ -224,15 +232,7 @@ function ReviewAnnotationCard({
   );
 }
 
-// Renders a review annotation metadata card beneath its anchored line in `@pierre/diffs`.
-function renderCodeViewReviewAnnotation(
-  ...args: CodeViewAnnotationArgs<CodeViewReviewAnnotation | undefined>
-) {
-  const meta = args[0].metadata;
-  return meta ? <ReviewAnnotationCard annotation={meta} /> : null;
-}
-
-// Renders the file-preview specialization of `<PierreCodeView>`.
+// Renders the file-preview specialization of `<PierreCodeView>` with optional review and inline comments.
 function FileCodeViewInner(
   props: CodeViewFileProps & { workerReady: boolean },
 ) {
@@ -242,33 +242,45 @@ function FileCodeViewInner(
   const highLineThreshold =
     props.highLineThreshold ?? HIGH_LINE_COUNT_THRESHOLD;
   const reviewAnnotation = props.reviewAnnotation ?? null;
+  const enableLineComments = props.enableLineComments ?? false;
+  const { onFileLineCommentTrigger, renderFileAnnotation } = props;
 
   const resolved = useMemo(() => {
     const totalLines = props.lineCount ?? countTextLines(props.content);
-    const lineAnnotations = reviewAnnotation
-      ? [
-          {
-            lineNumber: reviewAnnotation.lineNumber,
-            metadata: {
-              id: reviewAnnotation.id,
-              rangeLabel: reviewAnnotation.rangeLabel,
-              title: reviewAnnotation.title,
-              body: reviewAnnotation.body,
-              priority: reviewAnnotation.priority,
-              onDismiss: reviewAnnotation.onDismiss,
-            },
+    const lineAnnotations: LineAnnotation<
+      CodeViewFileAnnotation | undefined
+    >[] = [];
+    if (reviewAnnotation) {
+      lineAnnotations.push({
+        lineNumber: reviewAnnotation.lineNumber,
+        metadata: {
+          kind: "review",
+          review: {
+            id: reviewAnnotation.id,
+            rangeLabel: reviewAnnotation.rangeLabel,
+            title: reviewAnnotation.title,
+            body: reviewAnnotation.body,
+            priority: reviewAnnotation.priority,
+            onDismiss: reviewAnnotation.onDismiss,
           },
-        ]
-      : undefined;
-    const item = buildFileCodeViewItem<CodeViewReviewAnnotation | undefined>({
+        },
+      });
+    }
+    if (props.fileAnnotations && props.fileAnnotations.length > 0) {
+      for (const entry of props.fileAnnotations) {
+        lineAnnotations.push(entry);
+      }
+    }
+    const item = buildFileCodeViewItem<CodeViewFileAnnotation | undefined>({
       path: props.path,
       content: props.content,
       lang: props.lang,
-      lineAnnotations,
+      lineAnnotations: lineAnnotations.length > 0 ? lineAnnotations : undefined,
     });
     return { items: [item], totalLines };
   }, [
     props.content,
+    props.fileAnnotations,
     props.lang,
     props.lineCount,
     props.path,
@@ -279,16 +291,47 @@ function FileCodeViewInner(
     resolved.totalLines,
     highLineThreshold,
   );
-  const options = useMemo(
-    () =>
-      buildBaseCodeViewOptions({
+  const options = useMemo<
+    CodeViewReactOptions<CodeViewFileAnnotation | undefined, undefined>
+  >(
+    () => ({
+      ...buildBaseCodeViewOptions({
         themeMode,
         diffStyle: "unified",
         wrapLines,
         showFileHeader,
         tokenizeMaxLength,
       }),
-    [showFileHeader, themeMode, tokenizeMaxLength, wrapLines],
+      ...(enableLineComments
+        ? {
+            enableGutterUtility: true,
+            enableLineSelection: true,
+            lineHoverHighlight: "both" as const,
+            onGutterUtilityClick: (range, context) => {
+              if (context.type === "file" && onFileLineCommentTrigger) {
+                onFileLineCommentTrigger(range);
+              }
+            },
+            onLineSelectionEnd: (range, context) => {
+              if (
+                range &&
+                context.type === "file" &&
+                onFileLineCommentTrigger
+              ) {
+                onFileLineCommentTrigger(range);
+              }
+            },
+          }
+        : {}),
+    }),
+    [
+      enableLineComments,
+      onFileLineCommentTrigger,
+      showFileHeader,
+      themeMode,
+      tokenizeMaxLength,
+      wrapLines,
+    ],
   );
   const selectedLines = useMemo(
     () =>
@@ -302,6 +345,25 @@ function FileCodeViewInner(
           }
         : null,
     [props.selectedLineRange, resolved.items],
+  );
+
+  const renderAnnotation = useCallback(
+    (...args: CodeViewAnnotationArgs<CodeViewFileAnnotation | undefined>) => {
+      const [annotation, , item] = args;
+      if (item.type !== "file" || !annotation.metadata) return null;
+      if (annotation.metadata.kind === "review") {
+        return <ReviewAnnotationCard annotation={annotation.metadata.review} />;
+      }
+      if (!renderFileAnnotation) return null;
+      return renderFileAnnotation(
+        annotation as LineAnnotation<CodeViewDiffAnnotation>,
+      );
+    },
+    [renderFileAnnotation],
+  );
+
+  const hasAnnotations = Boolean(
+    reviewAnnotation || (renderFileAnnotation && props.fileAnnotations?.length),
   );
 
   if (!props.workerReady) {
@@ -327,14 +389,12 @@ function FileCodeViewInner(
         />
       )}
     >
-      <PierreCodeView<CodeViewReviewAnnotation | undefined, undefined>
+      <PierreCodeView<CodeViewFileAnnotation | undefined, undefined>
         ref={props.viewerRef}
         items={resolved.items}
         options={options}
         selectedLines={selectedLines}
-        renderAnnotation={
-          reviewAnnotation ? renderCodeViewReviewAnnotation : undefined
-        }
+        renderAnnotation={hasAnnotations ? renderAnnotation : undefined}
         className={cn(
           "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none",
           props.className,

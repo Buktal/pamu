@@ -521,7 +521,7 @@ async fn workspace_mcp_bounds_and_dynamic_provider_capability() {
         .await
         .unwrap();
     assert!(acp_before_probe.provider_supports_external_mcp);
-    runtime.probe_instance("acp").await.unwrap();
+    runtime.probe_instance("acp", false).await.unwrap();
     let acp_after_probe = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),

@@ -617,7 +617,7 @@ mod startup_tests {
 
 mod window_tests {
     use crate::host_store::settings::{
-        ThemePreference, WindowState, resolve_is_english_with_locale,
+        DesktopSettings, ThemePreference, WindowState, resolve_is_english_with_locale,
     };
 
     use super::super::window::{builder::*, placement::*};
@@ -755,20 +755,72 @@ mod window_tests {
         assert_eq!(placement.position, Some((360, 160)));
     }
 
-    /// Verifies each theme preference and font size generates a deterministic pre-paint initialization script.
+    /// Verifies pre-paint script injects independent UI/code/terminal font sizes and validated JSON-escaped font families.
     #[test]
     fn builds_first_frame_theme_script_for_each_mode() {
-        assert!(
-            first_frame_appearance_script(ThemePreference::Dark, 14, 13).contains("var m='dark'")
-        );
-        assert!(
-            first_frame_appearance_script(ThemePreference::Light, 16, 14)
-                .contains("--ui-font-size','16px'")
-        );
-        let system_script = first_frame_appearance_script(ThemePreference::System, 14, 15);
-        assert!(system_script.contains("--code-font-size','15px'"));
-        assert!(system_script.contains("--terminal-font-size','15px'"));
-        assert!(system_script.contains("--terminal-line-height','22px'"));
+        let dark_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::Dark,
+            ui_font_size: 14,
+            code_font_size: 13,
+            terminal_font_size: 13,
+            ..DesktopSettings::default()
+        });
+        assert!(dark_script.contains(r#""mode":"dark""#));
+
+        let light_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::Light,
+            ui_font_size: 16,
+            ui_font_family: Some("Inter, 微软雅黑".to_string()),
+            code_font_size: 14,
+            code_font_family: Some("Fira Code".to_string()),
+            terminal_font_size: 18,
+            terminal_font_family: Some("JetBrainsMono Nerd Font".to_string()),
+            ..DesktopSettings::default()
+        });
+        assert!(light_script.contains(r#""uiFontSize":"16px""#));
+        assert!(light_script.contains(r#""codeFontSize":"14px""#));
+        assert!(light_script.contains(r#""codeLineHeight":"21px""#));
+        assert!(light_script.contains(r#""terminalFontSize":"18px""#));
+        assert!(light_script.contains(r#""terminalLineHeight":"25px""#));
+        assert!(light_script.contains(r#"\"Inter\", \"微软雅黑\""#));
+        assert!(light_script.contains(r#"\"Fira Code\""#));
+        assert!(light_script.contains(r#"\"JetBrainsMono Nerd Font\""#));
+
+        // System mode with decoupled code vs terminal sizes and unset font families omits font-family overrides.
+        let system_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::System,
+            ui_font_size: 14,
+            code_font_size: 15,
+            terminal_font_size: 12,
+            ..DesktopSettings::default()
+        });
+        assert!(system_script.contains(r#""mode":"system""#));
+        assert!(system_script.contains(r#""codeFontSize":"15px""#));
+        assert!(system_script.contains(r#""codeLineHeight":"22px""#));
+        assert!(system_script.contains(r#""terminalFontSize":"12px""#));
+        assert!(system_script.contains(r#""terminalLineHeight":"19px""#));
+        assert!(system_script.contains(r#""uiFontFamily":null"#));
+        assert!(system_script.contains(r#""codeFontFamily":null"#));
+        assert!(system_script.contains(r#""terminalFontFamily":null"#));
+    }
+
+    /// Verifies malicious font-family inputs with quotes, semicolons, newlines, or script tags are stripped from pre-paint output.
+    #[test]
+    fn first_frame_appearance_script_rejects_malicious_font_family_injections() {
+        let hostile = DesktopSettings {
+            theme: ThemePreference::Dark,
+            ui_font_family: Some("Inter'; alert(1); //".to_string()),
+            code_font_family: Some("Mono\"; background:red}</script><script>alert(1)".to_string()),
+            terminal_font_family: Some("Nerd\nwindow.pwned=1".to_string()),
+            ..DesktopSettings::default()
+        };
+        let script = first_frame_appearance_script(&hostile);
+        assert!(!script.contains("alert(1)"));
+        assert!(!script.contains("</script>"));
+        assert!(!script.contains("window.pwned"));
+        assert!(script.contains(r#""uiFontFamily":null"#));
+        assert!(script.contains(r#""codeFontFamily":null"#));
+        assert!(script.contains(r#""terminalFontFamily":null"#));
     }
 
     /// Ignores zero-sized monitor entries and avoids signed clamp overflow on extreme dimensions.
@@ -2070,9 +2122,14 @@ mod background_and_cli_lifecycle_tests {
     use uuid::Uuid;
 
     use super::super::{
+        autostart::{
+            InitialWindowAction, resolve_initial_window_action, should_mount_startup_tray,
+        },
         cli::{
-            BACKGROUND_FLAG, LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction,
-            classify_single_instance_args, parse_launch_args,
+            AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DeepLinkArg, DesktopLaunchMode,
+            LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction, classify_single_instance_args,
+            classify_single_instance_args_for_scheme, is_cli_network_path, parse_launch_args,
+            parse_launch_args_for_scheme, resolve_cli_workspace_path,
         },
         idle_exit::{
             HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot,
@@ -2105,28 +2162,70 @@ mod background_and_cli_lifecycle_tests {
         }
     }
 
-    /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and honors `--background` and `--`.
+    /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and
+    /// strictly separates `Foreground`, `--autostart`, `--background`, positional paths, and post-`--` arguments.
     #[test]
     fn early_cli_dispatch_separates_mcp_subcommand_and_background_flag() {
+        let desktop = |mode, workspace: Option<&str>| LaunchCommand::Desktop {
+            mode,
+            workspace_arg: workspace.map(String::from),
+            deep_link: None,
+        };
         assert_eq!(
             parse_launch_args(["pamu"]),
-            LaunchCommand::Desktop { background: false }
+            desktop(DesktopLaunchMode::Foreground, None)
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "."]),
+            desktop(DesktopLaunchMode::Foreground, Some("."))
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "-psn_0_12345", "/tmp/project"]),
+            desktop(DesktopLaunchMode::Foreground, Some("/tmp/project"))
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", AUTOSTART_FLAG]),
+            desktop(DesktopLaunchMode::Autostart, None)
+        );
+        // Explicit positional directory overrides silent `--autostart` mode to foreground.
+        assert_eq!(
+            parse_launch_args(["pamu", AUTOSTART_FLAG, "."]),
+            desktop(DesktopLaunchMode::Foreground, Some("."))
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "-psn_0_12345", AUTOSTART_FLAG]),
+            desktop(DesktopLaunchMode::Autostart, None)
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "--", AUTOSTART_FLAG]),
+            desktop(DesktopLaunchMode::Foreground, Some(AUTOSTART_FLAG))
         );
         assert_eq!(
             parse_launch_args(["pamu", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: true }
+            desktop(DesktopLaunchMode::BackgroundMcp, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: true }
+            desktop(DesktopLaunchMode::BackgroundMcp, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: false }
+            desktop(DesktopLaunchMode::Foreground, Some(BACKGROUND_FLAG))
         );
         assert_eq!(
             parse_launch_args(["pamu", MCP_SUBCOMMAND]),
             LaunchCommand::McpBridge { args: Vec::new() }
+        );
+        assert_eq!(
+            parse_launch_args([
+                "pamu",
+                MCP_SUBCOMMAND,
+                "--http-proxy",
+                "http://127.0.0.1:41234/mcp"
+            ]),
+            LaunchCommand::McpBridge {
+                args: vec!["--http-proxy".into(), "http://127.0.0.1:41234/mcp".into()],
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", MCP_SUBCOMMAND, "--stdio", BACKGROUND_FLAG]),
@@ -2136,8 +2235,256 @@ mod background_and_cli_lifecycle_tests {
         );
     }
 
-    /// Verifies secondary single-instance invocations ignore `--background` and `mcp` silently
-    /// while plain foreground launches activate or lazily create the main window.
+    /// Verifies protocol argv parsing enforces single-URL scheme matching and blocks argv injection
+    /// (extra CLI flags, secondary paths, duplicate URLs, or cross-build schemes) while redacting queries.
+    #[test]
+    fn deep_link_argv_parsing_blocks_flag_injection_and_enforces_scheme_isolation() {
+        let tid = Uuid::new_v4();
+        let release_url = format!("pamu://thread/{tid}");
+        let dev_url = format!("pamu-dev://thread/{tid}");
+        let sensitive_url = "pamu://new-thread?workspace=/secret/repo&prompt=top-secret-token#frag";
+
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &release_url], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw(release_url.clone())),
+            }
+        );
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &dev_url], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw(dev_url.clone())),
+            }
+        );
+
+        // Cross-build scheme mismatch is rejected.
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &dev_url], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv {
+                    redacted: dev_url.clone(),
+                }),
+            }
+        );
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &release_url], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv {
+                    redacted: release_url.clone(),
+                }),
+            }
+        );
+
+        // Extra flags or secondary arguments alongside a deep link are blocked as argv injection,
+        // and redacted diagnostics never retain query strings or fragments.
+        for injected in [
+            vec!["pamu", sensitive_url, "--background"],
+            vec!["pamu", "--autostart", sensitive_url],
+            vec!["pamu", sensitive_url, "/tmp/other"],
+            vec!["pamu", sensitive_url, &release_url],
+            vec!["pamu", "--", sensitive_url],
+        ] {
+            let parsed = parse_launch_args_for_scheme(injected.clone(), "pamu");
+            match parsed {
+                LaunchCommand::Desktop {
+                    mode: DesktopLaunchMode::Foreground,
+                    workspace_arg: None,
+                    deep_link: Some(DeepLinkArg::RejectedArgv { redacted }),
+                } => {
+                    assert_eq!(redacted, "pamu://new-thread");
+                    assert!(!redacted.contains("top-secret-token"));
+                    assert!(!redacted.contains("/secret/repo"));
+                    assert!(!redacted.contains("frag"));
+                }
+                other => panic!("expected RejectedArgv for {injected:?}, got {other:?}"),
+            }
+
+            let forwarded: Vec<String> = injected.into_iter().map(String::from).collect();
+            assert_eq!(
+                classify_single_instance_args_for_scheme(&forwarded, "pamu"),
+                SingleInstanceAction::RejectDeepLink {
+                    redacted: "pamu://new-thread".into(),
+                }
+            );
+        }
+
+        // Single valid deep link forwarded through single-instance opens cleanly.
+        assert_eq!(
+            classify_single_instance_args_for_scheme(&["pamu".into(), release_url.clone()], "pamu"),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: release_url.clone(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args_for_scheme(std::slice::from_ref(&release_url), "pamu"),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: release_url,
+            }
+        );
+    }
+
+    /// Verifies non-ASCII malformed URI tokens never panic on UTF-8 byte boundaries during scheme matching.
+    #[test]
+    fn deep_link_argv_parsing_handles_non_ascii_uri_tokens_without_panicking() {
+        for scheme in ["pamu", "pamu-dev"] {
+            for malformed in ["pamu:中文", "ab://中文"] {
+                let parsed = parse_launch_args_for_scheme(["pamu", malformed], scheme);
+                assert!(
+                    matches!(
+                        parsed,
+                        LaunchCommand::Desktop {
+                            mode: DesktopLaunchMode::Foreground,
+                            workspace_arg: None,
+                            deep_link: Some(DeepLinkArg::RejectedArgv { .. }),
+                        }
+                    ),
+                    "expected RejectedArgv for {malformed:?} under scheme {scheme}, got {parsed:?}"
+                );
+                let forwarded = vec!["pamu".to_string(), malformed.to_string()];
+                assert!(matches!(
+                    classify_single_instance_args_for_scheme(&forwarded, scheme),
+                    SingleInstanceAction::RejectDeepLink { .. }
+                ));
+            }
+        }
+
+        // Valid prefix with non-ASCII path passes scheme check for `"pamu"`, and rejects cleanly for `"pamu-dev"`.
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", "pamu://中文"], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw("pamu://中文".into())),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args_for_scheme(
+                &["pamu".into(), "pamu://中文".into()],
+                "pamu"
+            ),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: "pamu://中文".into(),
+            }
+        );
+        assert!(matches!(
+            parse_launch_args_for_scheme(["pamu", "pamu://中文"], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv { .. }),
+            }
+        ));
+        assert!(matches!(
+            classify_single_instance_args_for_scheme(
+                &["pamu".into(), "pamu://中文".into()],
+                "pamu-dev"
+            ),
+            SingleInstanceAction::RejectDeepLink { .. }
+        ));
+    }
+
+    /// Verifies monotonic `peek`/`ack` deep-link queue survives StrictMode double-peeks, enforces
+    /// `MAX_PENDING_DEEP_LINKS` drop-oldest bounds, and bypasses silent autostart on cold start.
+    #[test]
+    fn startup_deep_link_queue_supports_monotonic_peek_ack_bounds_and_silent_bypass() {
+        use pamu_agent_runtime::{DeepLinkRoute, MAX_PENDING_DEEP_LINKS};
+
+        let startup = Startup::default();
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        let first_id = Uuid::new_v4();
+        let second_id = Uuid::new_v4();
+
+        let ev1 = startup.enqueue_deep_link(DeepLinkRoute::Thread {
+            thread_id: first_id,
+        });
+        assert_eq!(ev1.seq, 1);
+        assert!(startup.has_pending_activation());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                true,
+                startup.has_pending_activation(),
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+
+        let ev2 = startup.enqueue_deep_link(DeepLinkRoute::Thread {
+            thread_id: second_id,
+        });
+        assert_eq!(ev2.seq, 2);
+
+        // Repeated peeks never lose head (StrictMode double-effect safe).
+        assert_eq!(startup.peek_pending_deep_link(), Some(ev1.clone()));
+        assert_eq!(startup.peek_pending_deep_link(), Some(ev1.clone()));
+
+        // Monotonic ack(1) advances to ev2; duplicate ack(1) is idempotent and preserves ev2.
+        assert_eq!(startup.ack_pending_deep_link(1), Some(ev2.clone()));
+        assert_eq!(startup.ack_pending_deep_link(1), Some(ev2.clone()));
+        assert_eq!(startup.ack_pending_deep_link(2), None);
+        assert_eq!(startup.peek_pending_deep_link(), None);
+
+        // Overflow past MAX_PENDING_DEEP_LINKS drops oldest entries while preserving monotonic seq.
+        let mut last_seq = 0u64;
+        for idx in 0..(MAX_PENDING_DEEP_LINKS + 5) {
+            let ev = startup.enqueue_deep_link(DeepLinkRoute::WorkspaceOpen {
+                path: format!("/repo/item-{idx}"),
+            });
+            last_seq = ev.seq;
+        }
+        let oldest_retained = startup
+            .peek_pending_deep_link()
+            .expect("queue must retain newest MAX_PENDING_DEEP_LINKS items");
+        assert_eq!(
+            oldest_retained.seq,
+            last_seq - (MAX_PENDING_DEEP_LINKS as u64) + 1
+        );
+        assert_eq!(startup.ack_pending_deep_link(last_seq), None);
+    }
+
+    /// Verifies deep-link diagnostic JSONL formatting strips `?query` and `#fragment` completely.
+    #[test]
+    fn deep_link_diagnostic_log_entry_never_records_query_or_fragment() {
+        let run_id = Uuid::new_v4();
+        let redacted = pamu_agent_runtime::redact_deep_link_for_log(
+            "pamu://new-thread?workspace=C:\\Users\\secret\\repo&prompt=super-secret-prompt#anchor",
+        );
+        let kvs = [("stage", "activation"), ("deep_link", redacted.as_str())];
+        let args = format_args!("已接收安全深链请求");
+        let record = log::Record::builder()
+            .level(log::Level::Info)
+            .target(pamu_agent_runtime::diagnostics::LOG_TARGET)
+            .key_values(&kvs)
+            .args(args)
+            .build();
+        let entry = super::super::local_logs::format_log_record_json(
+            "0.6.0",
+            run_id,
+            1_700_000_000_000,
+            &record,
+            &args,
+        );
+        let serialized = serde_json::to_string(&entry).unwrap();
+        assert_eq!(entry["deep_link"], "pamu://new-thread");
+        assert!(!serialized.contains("super-secret-prompt"));
+        assert!(!serialized.contains("Users"));
+        assert!(!serialized.contains("anchor"));
+        assert!(!serialized.contains('?'));
+        assert!(!serialized.contains('#'));
+    }
+
+    /// Verifies secondary single-instance invocations ignore `--background`, `--autostart`, and `mcp`
+    /// while plain launches activate the window and `pamu .` / `<dir>` opens the workspace.
     #[test]
     fn single_instance_callback_ignores_background_and_activates_foreground() {
         let to_vec = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
@@ -2151,7 +2498,19 @@ mod background_and_cli_lifecycle_tests {
             SingleInstanceAction::Ignore
         );
         assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", AUTOSTART_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&[AUTOSTART_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
             classify_single_instance_args(&to_vec(&["pamu", "--flag", BACKGROUND_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--flag", AUTOSTART_FLAG])),
             SingleInstanceAction::Ignore
         );
         assert_eq!(
@@ -2167,8 +2526,179 @@ mod background_and_cli_lifecycle_tests {
             SingleInstanceAction::ActivateMainWindow
         );
         assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "."])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: ".".into(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "./nested"])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: "./nested".into(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--", "-dash-dir"])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: "-dash-dir".into(),
+            }
+        );
+        assert_eq!(
             classify_single_instance_args(&to_vec(&["pamu", "--", BACKGROUND_FLAG])),
-            SingleInstanceAction::ActivateMainWindow
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: BACKGROUND_FLAG.into(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--", AUTOSTART_FLAG])),
+            SingleInstanceAction::OpenWorkspace {
+                raw_path: AUTOSTART_FLAG.into(),
+            }
+        );
+    }
+
+    /// Verifies CLI workspace path resolution handles `.` and relative directories against caller `cwd`,
+    /// strictly rejects UNC/SMB/automounter network paths before `stat`, and rejects missing or file paths.
+    #[test]
+    fn cli_workspace_path_resolution_accepts_local_dirs_and_rejects_network_missing_and_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("project-a");
+        std::fs::create_dir_all(&nested).unwrap();
+        let file = nested.join("README.md");
+        std::fs::write(&file, "hello").unwrap();
+
+        let canonical_root = dunce::canonicalize(dir.path()).unwrap();
+        let canonical_nested = dunce::canonicalize(&nested).unwrap();
+
+        // `.` resolves against forwarded caller `cwd`.
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(dir.path())).unwrap(),
+            canonical_root
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("project-a", Some(dir.path())).unwrap(),
+            canonical_nested
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("./project-a", Some(dir.path())).unwrap(),
+            canonical_nested
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(&nested.to_string_lossy(), None).unwrap(),
+            canonical_nested
+        );
+
+        // UNC, SMB, Windows device namespace, and Unix `/net/...` network paths are rejected before stat.
+        for network in [
+            r"\\server\share",
+            r"\\server\share\repo",
+            "//server/share",
+            "//server/share/repo",
+            r"\\?\UNC\server\share",
+            r"\\.\GLOBALROOT\Device\LanmanRedirector\server\share",
+            "/net",
+            "/Net",
+            "/NET",
+            "/net/fileserver/repo",
+            "/Net/attacker/share",
+            "/NET/share",
+            r"/net\share",
+        ] {
+            assert!(is_cli_network_path(network), "expected network: {network}");
+            assert_eq!(
+                resolve_cli_workspace_path(network, Some(dir.path())),
+                Err(CliWorkspacePathError::NetworkPath),
+                "network path must be rejected: {network}"
+            );
+        }
+        assert!(!is_cli_network_path("/network/repo"));
+        assert!(!is_cli_network_path("/Network/repo"));
+
+        // Relative `.` invoked from a UNC or `/net/...` caller `cwd` is also rejected before stat.
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(std::path::Path::new(r"\\server\share\repo"))),
+            Err(CliWorkspacePathError::NetworkPath)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(".", Some(std::path::Path::new("/net/host/repo"))),
+            Err(CliWorkspacePathError::NetworkPath)
+        );
+
+        // Empty, control characters, non-existent directories, and regular files are cleanly rejected.
+        assert_eq!(
+            resolve_cli_workspace_path("", Some(dir.path())),
+            Err(CliWorkspacePathError::Empty)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("bad\0dir", Some(dir.path())),
+            Err(CliWorkspacePathError::InvalidCharacters)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("bad\ndir", Some(dir.path())),
+            Err(CliWorkspacePathError::InvalidCharacters)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path("definitely-missing-dir", Some(dir.path())),
+            Err(CliWorkspacePathError::NotFound)
+        );
+        assert_eq!(
+            resolve_cli_workspace_path(&file.to_string_lossy(), Some(dir.path())),
+            Err(CliWorkspacePathError::NotDirectory)
+        );
+    }
+
+    /// Verifies cold-start workspace buffering bypasses silent autostart/background residency and
+    /// hands off exact-once to the frontend listener for both cold and warm launches.
+    #[test]
+    fn startup_workspace_launch_bypasses_silent_mode_and_delivers_exact_once() {
+        let startup = Startup::default();
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        startup.queue_cold_workspace_launch("/repo/cold".into());
+
+        // Queuing a cold workspace launch activates foreground window creation even in silent autostart.
+        assert!(startup.has_pending_activation());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                true,
+                startup.has_pending_activation(),
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+
+        // Warm launch arriving before frontend listener attaches replaces buffer rather than emitting early.
+        assert_eq!(
+            startup.route_workspace_launch("/repo/cold-2".into(), true),
+            None
+        );
+
+        // Frontend attaches listener and consumes pending launch atomically once.
+        let consumed = startup
+            .mark_workspace_launch_ready_and_take()
+            .expect("buffered launch must be delivered once");
+        assert_eq!(consumed.path, "/repo/cold-2");
+        assert_eq!(startup.mark_workspace_launch_ready_and_take(), None);
+
+        // Subsequent warm launch with main window open routes directly for live event emission.
+        let live = startup
+            .route_workspace_launch("/repo/warm".into(), true)
+            .expect("ready main window receives live warm launch");
+        assert_eq!(live.path, "/repo/warm");
+
+        // Warm launch when window is not yet open (e.g. silent resident) buffers until next handshake.
+        assert_eq!(
+            startup.route_workspace_launch("/repo/after-tray".into(), false),
+            None
+        );
+        assert_eq!(
+            startup
+                .mark_workspace_launch_ready_and_take()
+                .map(|ev| ev.path)
+                .as_deref(),
+            Some("/repo/after-tray")
         );
     }
 
@@ -2177,10 +2707,20 @@ mod background_and_cli_lifecycle_tests {
     #[test]
     fn background_startup_skips_initial_window_and_disarms_watchdog_until_lazy_creation() {
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
-        assert!(startup.is_background_launch());
-        assert!(!startup.should_create_initial_window());
+        assert!(startup.is_background_mcp_launch());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                false,
+                startup.has_pending_activation(),
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StayHeadlessMcpWithIdleExit
+        );
         assert!(startup.should_suppress_native_dialogs());
         assert!(!startup.has_opened_main_window());
         assert!(!startup.is_ui_timeout_armed());
@@ -2203,18 +2743,34 @@ mod background_and_cli_lifecycle_tests {
         assert!(startup.is_ready());
     }
 
-    /// Verifies a foreground activation arriving while `--background` storage is still opening
-    /// promotes the initial startup pass to create the main window immediately after service install.
+    /// Verifies a foreground activation arriving while `--background` or `--autostart` storage is
+    /// still opening promotes the initial startup pass to create the main window immediately.
     #[test]
     fn pending_foreground_activation_promotes_background_startup_to_create_window() {
-        let startup = Startup::default();
-        startup.configure_launch_mode(true);
-        assert!(!startup.should_create_initial_window());
+        for mode in [
+            DesktopLaunchMode::BackgroundMcp,
+            DesktopLaunchMode::Autostart,
+        ] {
+            let startup = Startup::default();
+            startup.configure_launch_mode(mode);
+            assert!(!startup.has_pending_activation());
 
-        startup.request_pending_activation();
-        assert!(startup.should_create_initial_window());
-        assert!(startup.take_pending_activation());
-        assert!(!startup.take_pending_activation());
+            startup.request_pending_activation();
+            assert!(startup.has_pending_activation());
+            assert_eq!(
+                resolve_initial_window_action(
+                    false,
+                    startup.launch_mode(),
+                    true,
+                    startup.has_pending_activation(),
+                    true,
+                    MacOsDockPolicy::Regular,
+                ),
+                InitialWindowAction::CreateMainWindow
+            );
+            assert!(startup.take_pending_activation());
+            assert!(!startup.take_pending_activation());
+        }
     }
 
     /// Verifies background startup records controlled keyring/vault errors without popping dialogs
@@ -2257,7 +2813,7 @@ mod background_and_cli_lifecycle_tests {
         );
 
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         startup.set_vault_error(Some(vault_error.clone()));
         assert_eq!(startup.vault_error(), Some(vault_error.clone()));
         assert_eq!(startup.controlled_error(), Some(vault_error));
@@ -2295,7 +2851,7 @@ mod background_and_cli_lifecycle_tests {
     #[test]
     fn background_storage_failure_exposes_controlled_error_and_suppresses_dialogs() {
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
         let db_failure = StartupStorageFailure::Database {
             kind: StorageFailureKind::CorruptDatabase,
@@ -2323,19 +2879,25 @@ mod background_and_cli_lifecycle_tests {
         let mut tracker = HeadlessIdleTracker::default();
         let t0 = Instant::now();
 
-        // Foreground launches are always disarmed.
-        let fg = HeadlessIdleSnapshot {
-            background_launch: false,
-            main_window_ever_opened: false,
-            local_ipc_connections: 0,
-            has_active_tasks: false,
-            external_http_enabled: false,
-        };
-        assert_eq!(tracker.evaluate(fg, t0), HeadlessIdleDecision::Disarmed);
+        // Foreground and `--autostart` launches are always disarmed (never trigger 15-min idle exit).
+        for disarmed_mode in [DesktopLaunchMode::Foreground, DesktopLaunchMode::Autostart] {
+            let snap = HeadlessIdleSnapshot {
+                launch_mode: disarmed_mode,
+                main_window_ever_opened: false,
+                local_ipc_connections: 0,
+                has_active_tasks: false,
+                external_http_enabled: false,
+            };
+            assert_eq!(tracker.evaluate(snap, t0), HeadlessIdleDecision::Disarmed);
+            assert_eq!(
+                tracker.evaluate(snap, t0 + HEADLESS_IDLE_EXIT_TIMEOUT * 4),
+                HeadlessIdleDecision::Disarmed
+            );
+        }
 
-        // Background launch starts counting from t0 when completely idle.
+        // Background MCP launch starts counting from t0 when completely idle.
         let idle = HeadlessIdleSnapshot {
-            background_launch: true,
+            launch_mode: DesktopLaunchMode::BackgroundMcp,
             main_window_ever_opened: false,
             local_ipc_connections: 0,
             has_active_tasks: false,
@@ -2427,26 +2989,200 @@ mod background_and_cli_lifecycle_tests {
         );
     }
 
-    /// Verifies macOS Dock activation policy stays `Accessory` while headless in `--background`
-    /// and promotes permanently to `Regular` once the main window opens or in foreground launch.
+    /// Verifies macOS Dock activation policy stays `Accessory` strictly for headless `--background`
+    /// MCP wakeups while `--autostart` and foreground launches preserve `Regular` Dock reachability.
     #[test]
     fn macos_dock_policy_tracks_headless_background_and_main_window_promotion() {
         assert_eq!(
-            desired_macos_dock_policy(true, false),
+            desired_macos_dock_policy(DesktopLaunchMode::BackgroundMcp, false),
             MacOsDockPolicy::Accessory
         );
         assert_eq!(
-            desired_macos_dock_policy(true, true),
+            desired_macos_dock_policy(DesktopLaunchMode::BackgroundMcp, true),
             MacOsDockPolicy::Regular
         );
         assert_eq!(
-            desired_macos_dock_policy(false, false),
+            desired_macos_dock_policy(DesktopLaunchMode::Autostart, false),
             MacOsDockPolicy::Regular
         );
         assert_eq!(
-            desired_macos_dock_policy(false, true),
+            desired_macos_dock_policy(DesktopLaunchMode::Autostart, true),
             MacOsDockPolicy::Regular
         );
+        assert_eq!(
+            desired_macos_dock_policy(DesktopLaunchMode::Foreground, false),
+            MacOsDockPolicy::Regular
+        );
+        assert_eq!(
+            desired_macos_dock_policy(DesktopLaunchMode::Foreground, true),
+            MacOsDockPolicy::Regular
+        );
+    }
+
+    /// Verifies Windows/Linux silent `--autostart` mounts the system tray even when `close_to_tray`
+    /// is disabled, while pending activation, `--background` MCP wakeups, and macOS follow platform rules.
+    #[test]
+    fn silent_autostart_mounts_tray_even_when_close_to_tray_is_false() {
+        assert!(should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            true,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            true,
+            true
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            false,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::BackgroundMcp,
+            false,
+            true,
+            false
+        ));
+        assert!(should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Foreground,
+            true,
+            false,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            true,
+            DesktopLaunchMode::Autostart,
+            true,
+            true,
+            false
+        ));
+    }
+
+    /// Verifies anti-zombie reachability across platforms: Win/Linux tray-unavailable autostart falls
+    /// back to showing the main window, macOS keeps Dock/tray reachability, and manual foreground bypasses silent mode.
+    #[test]
+    fn silent_autostart_enforces_anti_zombie_reachability_and_foreground_bypass() {
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                false,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Accessory,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Accessory,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Foreground,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Foreground,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+    }
+
+    /// Verifies the async headless idle loop exits immediately without firing shutdown in `--autostart`
+    /// mode while still waiting and auto-exiting in `--background` MCP mode.
+    #[tokio::test]
+    async fn autostart_mode_never_triggers_headless_idle_auto_exit() {
+        let startup = Arc::new(Startup::default());
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        let triggered = Arc::new(AtomicBool::new(false));
+        let triggered_clone = Arc::clone(&triggered);
+
+        run_headless_idle_loop(
+            &startup,
+            CancellationToken::new(),
+            Duration::from_millis(10),
+            Duration::from_millis(5),
+            || async { (false, false) },
+            move || {
+                triggered_clone.store(true, Ordering::Release);
+            },
+        )
+        .await;
+
+        assert!(!triggered.load(Ordering::Acquire));
     }
 
     /// Verifies the async headless idle monitor waits while local IPC connections or external HTTP
@@ -2454,7 +3190,7 @@ mod background_and_cli_lifecycle_tests {
     #[tokio::test]
     async fn headless_idle_loop_waits_for_ipc_disconnect_and_disarms_on_window_open() {
         let startup = Arc::new(Startup::default());
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
         let guard = startup.acquire_local_ipc_connection();
         assert_eq!(startup.local_ipc_connection_count(), 1);
@@ -2499,7 +3235,7 @@ mod background_and_cli_lifecycle_tests {
 
         // Opening the main window must disarm the loop cleanly without triggering auto-exit.
         let startup_disarm = Arc::new(Startup::default());
-        startup_disarm.configure_launch_mode(true);
+        startup_disarm.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         let disarmed_trigger = Arc::new(AtomicBool::new(false));
         let disarmed_clone = Arc::clone(&disarmed_trigger);
         let startup_for_disarm = Arc::clone(&startup_disarm);
@@ -2554,7 +3290,7 @@ mod background_and_cli_lifecycle_tests {
         assert!(!is_external_http_enabled_in_settings(&enabled_master_only));
 
         let startup = Arc::new(Startup::default());
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         let triggered = Arc::new(AtomicBool::new(false));
         let triggered_clone = Arc::clone(&triggered);
         let sample_settings = disabled_master.clone();
@@ -2584,6 +3320,327 @@ mod background_and_cli_lifecycle_tests {
     }
 }
 
+mod wake_monitor_tests {
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_agent_runtime::{
+        AUTO_UPDATE_CHECK_INTERVAL_MS, HostWakeEvent, RuntimeBuilder,
+        scheduled_tasks::{
+            CreateScheduledTaskInput, ScheduledTaskDestinationMode, ScheduledTaskWorktreeConfig,
+            TaskSchedule,
+        },
+    };
+    use pamu_provider_api::{
+        PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderDescription, ProviderError, ProviderFuture, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::{
+        scheduled_tasks::{ScheduledTaskLoopConfig, run_scheduled_task_loop},
+        wake_monitor::{HostWakeMonitor, WAKE_JUMP_THRESHOLD_MS, detect_wake_jump_ms},
+    };
+    use crate::updater::{
+        policy::is_periodic_update_check_overdue, service::run_periodic_check_loop,
+    };
+
+    /// Stub provider adapter counting probe invocations so tests assert zero wake quota polling.
+    struct ZeroProbeStubAdapter {
+        probe_calls: Arc<AtomicUsize>,
+    }
+
+    impl ProviderAdapter for ZeroProbeStubAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "claude",
+                name: "Claude Stub",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities::default(),
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            self.probe_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async {
+                Err(ProviderError::ConnectionFailed(
+                    "stub adapter does not spawn".into(),
+                ))
+            })
+        }
+    }
+
+    /// Verifies exact boundary conditions for monotonic-vs-wall-clock sleep/wake jump detection.
+    #[test]
+    fn detect_wake_jump_ms_enforces_exact_threshold_and_ignores_normal_or_backward_steps() {
+        assert_eq!(detect_wake_jump_ms(30_000, 30_000), None);
+        assert_eq!(detect_wake_jump_ms(60_000, 30_000), None);
+        assert_eq!(
+            detect_wake_jump_ms(30_000 + WAKE_JUMP_THRESHOLD_MS + 1, 30_000),
+            Some(WAKE_JUMP_THRESHOLD_MS + 1)
+        );
+        assert_eq!(detect_wake_jump_ms(-60_000, 30_000), None);
+        assert_eq!(detect_wake_jump_ms(3_600_000, 30_000), Some(3_570_000));
+    }
+
+    /// Shared test fixture bundling deterministic wall/monotonic clocks, monitor, and services.
+    struct WakeMonitorFixture {
+        _temp: tempfile::TempDir,
+        services: pamu_agent_runtime::RuntimeServices,
+        probe_calls: Arc<AtomicUsize>,
+        wall_ms: Arc<AtomicI64>,
+        mono_offset_ms: Arc<AtomicI64>,
+        monitor: HostWakeMonitor,
+        emitted_events: Arc<Mutex<Vec<HostWakeEvent>>>,
+        task_id: uuid::Uuid,
+        base_wall_ms: i64,
+        task_due_ms: i64,
+    }
+
+    /// Builds a deterministic runtime + scheduled task + `HostWakeMonitor` fixture.
+    async fn build_wake_monitor_fixture() -> WakeMonitorFixture {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace_dir = temp.path().join("workspace");
+        std::fs::create_dir_all(&workspace_dir).unwrap();
+        let db_path = temp.path().join("agent.sqlite3");
+
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let services = RuntimeBuilder::new(
+            &db_path,
+            vec![Arc::new(ZeroProbeStubAdapter {
+                probe_calls: Arc::clone(&probe_calls),
+            }) as Arc<dyn ProviderAdapter>],
+        )
+        .build_services()
+        .unwrap();
+        let workspace = services
+            .runtime
+            .register_workspace(workspace_dir)
+            .await
+            .unwrap();
+
+        let base_wall_ms = pamu_agent_runtime::now_epoch_millis();
+        let base_mono = Instant::now();
+        let wall_ms = Arc::new(AtomicI64::new(base_wall_ms));
+        let mono_offset_ms = Arc::new(AtomicI64::new(0));
+        let task_due_ms = base_wall_ms + 2 * 60 * 60 * 1000;
+        let task = services
+            .scheduled_tasks
+            .create(CreateScheduledTaskInput {
+                workspace_id: workspace.id,
+                title: "Post-wake check".into(),
+                prompt: "Run smoke check".into(),
+                rich_prompt_json: None,
+                references: Vec::new(),
+                schedule: TaskSchedule::Once {
+                    run_at_ms: task_due_ms,
+                },
+                destination_mode: ScheduledTaskDestinationMode::FreshSession,
+                worktree_config: ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                instance_id: "claude".into(),
+                model_id: None,
+                reasoning_effort: None,
+                permission_mode: PermissionMode::ReadOnly,
+                gate_command: None,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let emitted_events = Arc::new(Mutex::new(Vec::new()));
+        let (clock_wall, clock_mono) = (Arc::clone(&wall_ms), Arc::clone(&mono_offset_ms));
+        let observer_events = Arc::clone(&emitted_events);
+        let monitor = HostWakeMonitor::with_clock(
+            Arc::new(move || {
+                let w = clock_wall.load(Ordering::SeqCst);
+                let m = base_mono
+                    + Duration::from_millis(clock_mono.load(Ordering::SeqCst).max(0) as u64);
+                (w, m)
+            }),
+            Arc::new(move |ev| observer_events.lock().expect("lock").push(ev)),
+        );
+
+        WakeMonitorFixture {
+            _temp: temp,
+            services,
+            probe_calls,
+            wall_ms,
+            mono_offset_ms,
+            monitor,
+            emitted_events,
+            task_id: task.id,
+            base_wall_ms,
+            task_due_ms,
+        }
+    }
+
+    /// Spawns a test updater periodic+wake consumer tracking check invocations.
+    fn spawn_test_updater_consumer(
+        monitor: &HostWakeMonitor,
+        shutdown: CancellationToken,
+        base_wall_ms: i64,
+    ) -> (
+        tokio::task::JoinHandle<()>,
+        Arc<AtomicUsize>,
+        Arc<tokio::sync::Notify>,
+    ) {
+        let updater_interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+        let auto_check = Arc::new(AtomicBool::new(true));
+        let last_check = Arc::new(AtomicI64::new(base_wall_ms));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let handle = tokio::spawn({
+            let (checks, notify) = (Arc::clone(&checks), Arc::clone(&notify));
+            let wake_rx = monitor.subscribe();
+            run_periodic_check_loop(
+                Duration::from_millis(5),
+                Duration::from_secs(3600),
+                shutdown,
+                wake_rx,
+                || false,
+                || false,
+                move |wake_wall_ms| {
+                    is_periodic_update_check_overdue(
+                        auto_check.load(Ordering::SeqCst),
+                        Some(last_check.load(Ordering::SeqCst)),
+                        wake_wall_ms,
+                        updater_interval_ms,
+                    )
+                },
+                move || {
+                    let (checks, notify) = (Arc::clone(&checks), Arc::clone(&notify));
+                    async move {
+                        checks.fetch_add(1, Ordering::SeqCst);
+                        notify.notify_one();
+                    }
+                },
+            )
+        });
+        (handle, checks, notify)
+    }
+
+    /// Verifies one shared `HostWakeMonitor` coordinates scheduled-task wake settlement, stale
+    /// (>6h) updater checks, and frontend `HostWakeEvent` emission with zero background quota probes.
+    #[tokio::test]
+    async fn shared_wake_monitor_notifies_scheduled_tasks_stale_updater_and_frontend_without_quota_probes()
+     {
+        let fx = build_wake_monitor_fixture().await;
+        let shutdown = CancellationToken::new();
+        let sched_task = tokio::spawn({
+            let (scheduled_tasks, monitor, shutdown, wall_ms) = (
+                fx.services.scheduled_tasks.clone(),
+                fx.monitor.clone(),
+                shutdown.clone(),
+                Arc::clone(&fx.wall_ms),
+            );
+            async move {
+                run_scheduled_task_loop(
+                    &scheduled_tasks,
+                    monitor,
+                    shutdown,
+                    ScheduledTaskLoopConfig {
+                        settle_duration: Duration::from_millis(15),
+                        tz_check_interval: Duration::from_secs(3600),
+                        error_backoff_base: Duration::from_millis(10),
+                        error_backoff_max: Duration::from_millis(100),
+                    },
+                    move || wall_ms.load(Ordering::SeqCst),
+                )
+                .await;
+            }
+        });
+        let (updater_task, updater_checks, updater_notify) =
+            spawn_test_updater_consumer(&fx.monitor, shutdown.clone(), fx.base_wall_ms);
+
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // Normal 30s tick must NOT emit any wake signal or trigger consumers.
+        fx.wall_ms.fetch_add(30_000, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        assert!(fx.monitor.check_now().is_none());
+        assert!(fx.emitted_events.lock().unwrap().is_empty());
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 0);
+
+        // 2-hour sleep (< 6h updater interval): settles due task + emits wake, skips updater check.
+        let wake1_wall = fx.task_due_ms + 5_000;
+        fx.wall_ms.store(wake1_wall, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        let sig1 = fx
+            .monitor
+            .check_now()
+            .expect("2-hour wall jump must emit wake signal");
+        assert_eq!(sig1.seq, 1);
+        assert_eq!(sig1.event.wall_time_ms, wake1_wall);
+
+        let mut runs = Vec::new();
+        for _ in 0..40 {
+            runs = fx
+                .services
+                .scheduled_tasks
+                .list_runs(fx.task_id)
+                .await
+                .unwrap();
+            if !runs.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            runs.len(),
+            1,
+            "due scheduled task must run after wake settle"
+        );
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 0);
+
+        // Stale >= 6h sleep jump triggers overdue updater check + second frontend wake event.
+        let wake2_wall = fx.base_wall_ms + AUTO_UPDATE_CHECK_INTERVAL_MS as i64 + 60_000;
+        fx.wall_ms.store(wake2_wall, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        assert_eq!(fx.monitor.check_now().expect("stale wake signal").seq, 2);
+
+        tokio::time::timeout(Duration::from_secs(2), updater_notify.notified())
+            .await
+            .expect("stale >=6h wake must trigger overdue updater check");
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 1);
+
+        let events = fx.emitted_events.lock().unwrap().clone();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].wall_time_ms, wake1_wall);
+        assert_eq!(events[1].wall_time_ms, wake2_wall);
+        assert!(events[0].sleep_delta_ms > WAKE_JUMP_THRESHOLD_MS);
+        assert!(events[1].sleep_delta_ms > WAKE_JUMP_THRESHOLD_MS);
+        assert_eq!(
+            fx.probe_calls.load(Ordering::SeqCst),
+            0,
+            "host wake must never spawn provider probes or background quota polling"
+        );
+
+        shutdown.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), sched_task).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), updater_task).await;
+        fx.services.runtime.shutdown().await;
+    }
+}
+
 mod scheduled_task_loop_tests {
     use std::{
         sync::{
@@ -2596,9 +3653,21 @@ mod scheduled_task_loop_tests {
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
 
-    use super::super::scheduled_tasks::{
-        LoopFuture, ScheduledTaskLoopDriver, compute_error_backoff, run_scheduled_task_loop,
+    use super::super::{
+        scheduled_tasks::{
+            LoopFuture, ScheduledTaskLoopConfig, ScheduledTaskLoopDriver, compute_error_backoff,
+            run_scheduled_task_loop,
+        },
+        wake_monitor::HostWakeMonitor,
     };
+
+    /// Builds a silent `HostWakeMonitor` backed by real clocks for scheduler loop unit tests.
+    fn idle_test_wake_monitor() -> HostWakeMonitor {
+        HostWakeMonitor::with_clock(
+            Arc::new(|| (pamu_agent_runtime::now_epoch_millis(), Instant::now())),
+            Arc::new(|_| {}),
+        )
+    }
 
     struct FakeSchedulerDriver {
         due_always_overdue: AtomicBool,
@@ -2699,9 +3768,15 @@ mod scheduled_task_loop_tests {
             Duration::from_secs(2),
             run_scheduled_task_loop(
                 driver_for_loop.as_ref(),
+                idle_test_wake_monitor(),
                 shutdown,
-                Duration::from_millis(20),
-                Duration::from_millis(200),
+                ScheduledTaskLoopConfig {
+                    settle_duration: Duration::from_millis(15),
+                    tz_check_interval: Duration::from_secs(30),
+                    error_backoff_base: Duration::from_millis(20),
+                    error_backoff_max: Duration::from_millis(200),
+                },
+                pamu_agent_runtime::now_epoch_millis,
             ),
         )
         .await
@@ -2733,9 +3808,15 @@ mod scheduled_task_loop_tests {
             Duration::from_secs(3),
             run_scheduled_task_loop(
                 driver_for_loop.as_ref(),
+                idle_test_wake_monitor(),
                 shutdown,
-                Duration::from_millis(30),
-                Duration::from_millis(250),
+                ScheduledTaskLoopConfig {
+                    settle_duration: Duration::from_millis(15),
+                    tz_check_interval: Duration::from_secs(30),
+                    error_backoff_base: Duration::from_millis(30),
+                    error_backoff_max: Duration::from_millis(250),
+                },
+                pamu_agent_runtime::now_epoch_millis,
             ),
         )
         .await

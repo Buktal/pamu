@@ -112,6 +112,7 @@ function installScopedCreateInstanceTransport(): void {
           lastReasoningEffort: null,
           hiddenModels: [],
           favoriteModels: [],
+          costMultiplierBps: input.costMultiplierBps ?? null,
         };
         store.set(id, created);
         return created;

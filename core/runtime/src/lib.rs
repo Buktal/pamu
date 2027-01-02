@@ -54,7 +54,13 @@ pub use error::{
     RuntimeCoreError, RuntimeError, SessionOpsError, StorageError, TerminalError,
     WorkspaceFileError, WorktreeError,
 };
-pub use extensions::DisabledUserSkillsProvider;
+pub use extensions::{
+    DEFAULT_SKILLS_REGISTRY_URL, DisabledUserSkillsProvider, MAX_MANAGED_SKILL_RECORDS,
+    MAX_SKILL_ARCHIVE_BYTES, MAX_SKILL_DIRECTORY_DEPTH, MAX_SKILL_FILES, MAX_SKILL_UNPACKED_BYTES,
+    SKILLS_REGISTRY_MAX_RESPONSE_BYTES, SKILLS_REGISTRY_MAX_RESULTS,
+    SKILLS_REGISTRY_SEARCH_TIMEOUT_MS, SKILLS_REGISTRY_URL_ENV_VAR,
+    SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS, SKILLS_REMOTE_MAX_REDIRECTS,
+};
 pub use git::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy, GitPushBounds, GitService,
 };
@@ -64,11 +70,18 @@ pub use host_contracts::updater::{
     DEFAULT_UPDATE_ENDPOINT, UPDATER_STATE_EVENT,
 };
 pub use host_contracts::{
-    CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
-    NotificationClickedEvent, OpenInExternalEditorRequest, RUNTIME_THREAD_ACTIVITY_EVENT,
-    SCHEDULED_TASKS_CHANGED_EVENT, SettingsExportResult, SettingsImportMode, SettingsImportPreview,
-    SettingsImportPreviewRequest, SettingsImportRequest, SettingsImportResult,
+    ACTIVE_DEEP_LINK_SCHEME, CommandFailureCode, CommandFailureEnvelope,
+    CredentialsVaultResetResult, DEEP_LINK_DEV_SCHEME, DEEP_LINK_PREVIEW_MAX_CHARS,
+    DEEP_LINK_PREVIEW_MAX_LINES, DEEP_LINK_RECEIVED_EVENT, DEEP_LINK_RELEASE_SCHEME,
+    DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult, DeepLinkParseError,
+    DeepLinkRoute, DeepLinkWorkspaceTarget, HOST_WAKE_EVENT, HostWakeEvent, LocalStorageInfo,
+    MAX_DEEP_LINK_PROMPT_BYTES, MAX_DEEP_LINK_RAW_URL_BYTES, MAX_PENDING_DEEP_LINKS,
+    NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent, OpenInExternalEditorRequest,
+    PendingDeepLinkEvent, RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT,
+    SettingsExportResult, SettingsImportMode, SettingsImportPreview, SettingsImportPreviewRequest,
+    SettingsImportRequest, SettingsImportResult, deep_link_scheme_for_build,
+    format_thread_deep_link, is_pre_stat_network_path, parse_deep_link_url,
+    redact_deep_link_for_log,
 };
 pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
@@ -88,8 +101,9 @@ pub use pamu_provider_api::{
 };
 pub use pull_requests::{
     GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GitHubCliProvider, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestProvider,
-    PullRequestService,
+    GITLAB_MAX_CHILD_PIPELINES, GITLAB_PIPELINE_FETCH_CONCURRENCY, GLAB_CLI_MAX_CONCURRENCY,
+    GLAB_CLI_TIMEOUT_MS, GitHubCliProvider, GitLabCliProvider, PR_CACHE_MAX_ENTRIES,
+    PR_CACHE_TTL_MS, PullRequestProvider, PullRequestProviderRegistry, PullRequestService,
 };
 pub use redaction::{REDACTED_MARKER, redact_absolute_paths, redact_secrets};
 pub use runtime::{
