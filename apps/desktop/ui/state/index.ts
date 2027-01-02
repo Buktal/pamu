@@ -13,6 +13,7 @@ export {
 } from "./dialogStore";
 export {
   countDiffCommentsByFile,
+  DIFF_COMMENTS_STORAGE_KEY,
   type DiffCommentMutationFailureReason,
   filterDiffCommentsForFile,
   selectRootDiffComments,

@@ -2,18 +2,44 @@
  * Unit tests for `useDiffCommentStore`: multi-file persistence, edit/delete lifecycle,
  * per-root count and total-character bounds, 64-root LRU eviction, and refresh reconciliation.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  buildCheckpointDiffCommentScopeKey,
   MAX_DIFF_COMMENT_BODY_CHARS,
   MAX_DIFF_COMMENT_ROOTS,
   MAX_DIFF_COMMENTS_PER_ROOT,
 } from "@/lib/diff-comments";
 import {
   countDiffCommentsByFile,
+  DIFF_COMMENTS_STORAGE_KEY,
   filterDiffCommentsForFile,
   selectRootDiffComments,
   useDiffCommentStore,
 } from "@/state";
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    key(index: number) {
+      return [...map.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, value);
+    },
+  };
+}
 
 describe("diffCommentStore", () => {
   beforeEach(() => {
@@ -175,4 +201,169 @@ describe("diffCommentStore", () => {
     );
     expect(reconciled[0]?.outdated).toBe(true);
   });
+
+  test("persists comments to localStorage and rehydrates them cleanly with strict Zod and cap enforcement", async () => {
+    const prevStorage = globalThis.localStorage;
+    const storage = createMemoryStorage();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: storage,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      useDiffCommentStore.getState().reset();
+      const added = useDiffCommentStore.getState().addComment("ws-1::main", {
+        filePath: "src/app.ts",
+        side: "file",
+        startLine: 12,
+        endLine: 14,
+        codeExcerpt: "const x = 1;\nconst y = 2;\nreturn x + y;",
+        body: "Keep across restart",
+      });
+      expect(added.ok).toBe(true);
+
+      const savedRaw = storage.getItem(DIFF_COMMENTS_STORAGE_KEY);
+      expect(savedRaw).not.toBeNull();
+      expect(savedRaw).toContain("Keep across restart");
+
+      // Simulate restart: wipe in-memory state, restore persisted snapshot, and rehydrate.
+      useDiffCommentStore.setState({ commentsByRoot: {}, rootOrder: [] });
+      storage.setItem(DIFF_COMMENTS_STORAGE_KEY, savedRaw ?? "");
+      await useDiffCommentStore.persist.rehydrate();
+      const restored = selectRootDiffComments(
+        useDiffCommentStore.getState(),
+        "ws-1::main",
+      );
+      expect(restored).toHaveLength(1);
+      expect(restored[0]).toMatchObject({
+        filePath: "src/app.ts",
+        side: "file",
+        startLine: 12,
+        endLine: 14,
+        body: "Keep across restart",
+      });
+
+      // Corrupted persisted payload falls back safely without throwing.
+      useDiffCommentStore.setState({ commentsByRoot: {}, rootOrder: [] });
+      storage.setItem(
+        DIFF_COMMENTS_STORAGE_KEY,
+        JSON.stringify({
+          state: { commentsByRoot: { bad: "not-an-array" } },
+          version: 0,
+        }),
+      );
+      await useDiffCommentStore.persist.rehydrate();
+      expect(useDiffCommentStore.getState().commentsByRoot).toEqual({});
+
+      // Oversized persisted payload is strictly clamped to per-root and root-count bounds.
+      const overflowComments = Array.from(
+        { length: MAX_DIFF_COMMENTS_PER_ROOT + 4 },
+        (_, i) => ({
+          id: `c-${i}`,
+          rootKey: "ws-over::main",
+          filePath: "src/file.ts",
+          side: "file" as const,
+          startLine: i + 1,
+          endLine: i + 1,
+          codeExcerpt: `line ${i}`,
+          body: `Note ${i}`,
+          outdated: false,
+          createdAt: i,
+          updatedAt: i,
+        }),
+      );
+      useDiffCommentStore.setState({ commentsByRoot: {}, rootOrder: [] });
+      storage.setItem(
+        DIFF_COMMENTS_STORAGE_KEY,
+        JSON.stringify({
+          state: {
+            commentsByRoot: { "ws-over::main": overflowComments },
+            rootOrder: ["ws-over::main"],
+          },
+          version: 0,
+        }),
+      );
+      await useDiffCommentStore.persist.rehydrate();
+      expect(
+        selectRootDiffComments(useDiffCommentStore.getState(), "ws-over::main"),
+      ).toHaveLength(MAX_DIFF_COMMENTS_PER_ROOT);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: prevStorage,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  test("clears workspace, worktree execution-root, thread checkpoint, and single checkpoint scopes without collateral deletion", () => {
+    const store = useDiffCommentStore.getState();
+    const ws1Main = "ws-1::main";
+    const ws1Wt = "ws-1::wt::/wt/a";
+    const ws1Cp1 = buildCheckpointDiffCommentScopeKey(ws1Main, "th-1", "t-1");
+    const ws1Cp2 = buildCheckpointDiffCommentScopeKey(ws1Main, "th-1", "t-2");
+    const ws1WtCp = buildCheckpointDiffCommentScopeKey(ws1Wt, "th-2", "t-1");
+    const ws2Main = "ws-2::main";
+
+    for (const scope of [ws1Main, ws1Wt, ws1Cp1, ws1Cp2, ws1WtCp, ws2Main]) {
+      store.addComment(scope, {
+        filePath: "src/a.ts",
+        side: "file",
+        startLine: 1,
+        endLine: 1,
+        codeExcerpt: "x",
+        body: `note-${scope}`,
+      });
+    }
+
+    // 1. Prune single checkpoint (th-1, t-1) -> leaves (th-1, t-2) and everything else.
+    useDiffCommentStore.getState().clearCheckpointComments("th-1", "t-1");
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1Cp1],
+    ).toBeUndefined();
+    expect(useDiffCommentStore.getState().commentsByRoot[ws1Cp2]).toHaveLength(
+      1,
+    );
+
+    // 2. Hard delete thread th-1 -> clears remaining checkpoint (th-1, t-2), preserves main root and th-2.
+    useDiffCommentStore.getState().clearThreadCheckpointComments("th-1");
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1Cp2],
+    ).toBeUndefined();
+    expect(useDiffCommentStore.getState().commentsByRoot[ws1Main]).toHaveLength(
+      1,
+    );
+    expect(useDiffCommentStore.getState().commentsByRoot[ws1WtCp]).toHaveLength(
+      1,
+    );
+
+    // 3. Remove managed worktree ws1Wt -> clears worktree root + its checkpoint, preserves ws1Main and ws2Main.
+    useDiffCommentStore.getState().clearExecutionRootComments(ws1Wt);
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1Wt],
+    ).toBeUndefined();
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1WtCp],
+    ).toBeUndefined();
+    expect(useDiffCommentStore.getState().commentsByRoot[ws1Main]).toHaveLength(
+      1,
+    );
+    expect(useDiffCommentStore.getState().commentsByRoot[ws2Main]).toHaveLength(
+      1,
+    );
+
+    // 4. Remove workspace ws-1 -> clears ws1Main and preserves ws2Main.
+    useDiffCommentStore.getState().clearWorkspaceComments("ws-1");
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1Main],
+    ).toBeUndefined();
+    expect(useDiffCommentStore.getState().commentsByRoot[ws2Main]).toHaveLength(
+      1,
+    );
+  });
+});
+
+afterEach(() => {
+  useDiffCommentStore.getState().reset();
 });

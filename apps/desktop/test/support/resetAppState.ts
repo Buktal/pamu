@@ -44,6 +44,7 @@ import {
   INITIAL_HOST_INFO,
   unmountToastHost,
   useDialogStore,
+  useDiffCommentStore,
   useDraftStore,
   useImageComposerTargetStore,
   useLayoutStore,
@@ -179,6 +180,7 @@ export function resetAppStateForTests(): void {
   resetStoreState(useDialogStore);
   resetStoreState(useSetupTerminalStore);
   useDraftStore.getState().reset();
+  useDiffCommentStore.getState().reset();
   useImageComposerTargetStore.getState().reset();
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
