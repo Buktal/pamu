@@ -596,6 +596,7 @@ mod shared_deep_modules {
                     supports_vision: true,
                     effort_levels: vec!["LOW".into(), "high".into(), "low".into()],
                     default_effort: Some("HIGH".into()),
+                    pricing: Default::default(),
                 },
                 CustomModelConfig {
                     id: "CUSTOM-MODEL-A".into(),
@@ -633,6 +634,7 @@ mod shared_deep_modules {
                 supports_vision: true,
                 effort_levels: vec!["high".into(), "max".into()],
                 default_effort: Some("max".into()),
+                pricing: Default::default(),
             }],
         );
         assert_eq!(models.len(), 1);

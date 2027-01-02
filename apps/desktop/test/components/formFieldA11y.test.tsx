@@ -461,6 +461,7 @@ describe("FormFieldError consumers and accessible naming", () => {
           supportsVision: false,
           effortLevels: [],
           defaultEffort: null,
+          pricing: { mode: "catalog" },
         }}
         allRows={[]}
         saving={false}

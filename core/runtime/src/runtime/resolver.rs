@@ -10,14 +10,15 @@ use std::{
 use tokio::sync::watch;
 
 use pamu_provider_api::{
-    InstanceResolveError, ProviderAccentColor, ProviderAdapter, ProviderInstanceDescriptor,
-    ProviderInstanceResolver, ProviderLaunchSpec, ResolvedProviderInstance, ResolvedProviderLaunch,
+    InstancePricingPolicy, InstanceResolveError, ProviderAccentColor, ProviderAdapter,
+    ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderLaunchSpec,
+    ResolvedProviderInstance, ResolvedProviderLaunch,
 };
 
 use crate::{RuntimeError, error::RuntimeCoreError, model::Thread};
 
 /// Resolved thread-creation launch spec and instance metadata produced before adapter normalization.
-pub(super) struct ResolvedThreadInstance {
+pub(crate) struct ResolvedThreadInstance {
     pub sanitized_spec: ProviderLaunchSpec,
     pub instance_id: String,
     pub display_name: Option<String>,
@@ -25,7 +26,7 @@ pub(super) struct ResolvedThreadInstance {
 }
 
 /// Internal non-optional instance resolution contract stored on `RuntimeInner`.
-pub(super) trait RuntimeInstanceResolver: Send + Sync {
+pub(crate) trait RuntimeInstanceResolver: Send + Sync {
     /// Resolves an explicit `instance_id` for `probe_instance` and `list_instance_catalog`.
     fn resolve_instance(&self, instance_id: &str)
     -> Result<ResolvedProviderInstance, RuntimeError>;
@@ -58,6 +59,12 @@ pub(super) trait RuntimeInstanceResolver: Send + Sync {
 
     /// Lists secret-free descriptors for all configured provider instances.
     fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor>;
+
+    /// Resolves secret-free pricing overrides and loopback status for `instance_id`.
+    fn resolve_pricing_policy(&self, instance_id: &str) -> Option<InstancePricingPolicy>;
+
+    /// Lists secret-free pricing policies across all configured provider instances.
+    fn list_pricing_policies(&self) -> HashMap<String, InstancePricingPolicy>;
 }
 
 /// Adapts a host-supplied `ProviderInstanceResolver` into `RuntimeInstanceResolver`.
@@ -198,6 +205,16 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
     /// Lists secret-free descriptors from the host provider instance catalog.
     fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
         self.inner.list_descriptors()
+    }
+
+    /// Resolves secret-free pricing overrides and loopback status from the host catalog.
+    fn resolve_pricing_policy(&self, instance_id: &str) -> Option<InstancePricingPolicy> {
+        self.inner.resolve_pricing_policy(instance_id)
+    }
+
+    /// Lists secret-free pricing policies across all host-configured instances.
+    fn list_pricing_policies(&self) -> HashMap<String, InstancePricingPolicy> {
+        self.inner.list_pricing_policies()
     }
 }
 
@@ -342,6 +359,16 @@ impl RuntimeInstanceResolver for DefaultProviderInstanceResolver {
     /// Lists descriptors for all registered standalone providers.
     fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
         <Self as ProviderInstanceResolver>::list_descriptors(self)
+    }
+
+    /// Returns `None` in standalone mode where no host instance pricing overrides are configured.
+    fn resolve_pricing_policy(&self, _instance_id: &str) -> Option<InstancePricingPolicy> {
+        None
+    }
+
+    /// Returns an empty policy map in standalone mode.
+    fn list_pricing_policies(&self) -> HashMap<String, InstancePricingPolicy> {
+        HashMap::new()
     }
 }
 

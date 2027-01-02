@@ -799,6 +799,7 @@ async fn antigravity_gemini_api_key_merges_remote_v1beta_models_with_acp_and_pre
                         supports_vision: true,
                         effort_levels: vec!["high".into()],
                         default_effort: Some("high".into()),
+                        pricing: Default::default(),
                     },
                     pamu_provider_api::CustomModelConfig {
                         id: "gemini-manual-only".into(),

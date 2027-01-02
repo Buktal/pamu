@@ -7,6 +7,7 @@
 mod configs;
 mod connection_test;
 mod patch;
+mod pricing;
 #[cfg(test)]
 mod tests;
 
@@ -18,8 +19,8 @@ use crate::{PermissionMode, ProviderCapabilities};
 
 pub use configs::{
     AcpInstanceConfig, AntigravityAuthEvent, AntigravityInstanceConfig, ClaudeInstanceConfig,
-    CodexInstanceConfig, CustomModelConfig, OpenCodeInstanceConfig, PiInstanceConfig,
-    ProviderConfig,
+    CodexInstanceConfig, CustomModelConfig, CustomModelPricing, OpenCodeInstanceConfig,
+    PiInstanceConfig, ProviderConfig,
 };
 pub use connection_test::{
     DryRunApiCredential, PROVIDER_CONNECTION_SLOW_LATENCY_MS, ProviderConnectionAuthMode,
@@ -34,6 +35,7 @@ pub use patch::{
     is_valid_instance_id, is_valid_secret_ref, lookup_env, lookup_env_non_empty,
     validate_provider_env_entries, validate_provider_instance_config,
 };
+pub use pricing::{InstancePricingPolicy, is_loopback_endpoint_url, is_valid_cost_multiplier_bps};
 
 /// Upper bound on total persisted provider instances across built-in and generic ACP drivers.
 pub const MAX_PROVIDER_INSTANCES: usize = 64;
@@ -477,6 +479,8 @@ pub struct ProviderInstanceConfig {
     #[serde(default)]
     pub favorite_models: Vec<String>,
     #[serde(default)]
+    pub cost_multiplier_bps: Option<u32>,
+    #[serde(default)]
     pub last_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub last_model_id: Option<String>,
@@ -536,6 +540,7 @@ pub fn default_builtin_instances() -> BTreeMap<String, ProviderInstanceConfig> {
                 config: provider_kind.default_config(),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,

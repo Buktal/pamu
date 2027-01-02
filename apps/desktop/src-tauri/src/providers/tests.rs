@@ -102,6 +102,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "remote-server-pass-999".into(),
@@ -188,6 +189,7 @@ mod instances_tests {
                 })),
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-first-key-1234567890".into(),
                 }),
@@ -213,6 +215,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -232,6 +235,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Clear),
                 server_password: None,
             },
@@ -286,6 +290,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: api_secret.into(),
                 }),
@@ -312,6 +317,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: pw_secret.into(),
@@ -339,6 +345,7 @@ mod instances_tests {
                     }),
                     hidden_models: Vec::new(),
                     favorite_models: Vec::new(),
+                    cost_multiplier_bps: None,
                     api_key: None,
                     server_password: None,
                 },
@@ -365,6 +372,7 @@ mod instances_tests {
                 config: ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIzaOverflowShouldNeverPersist".into(),
                 }),
@@ -460,6 +468,7 @@ mod instances_tests {
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "secret-srv-pass-222".into(),
@@ -484,6 +493,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "secret-agy-key-333".into(),
                 }),
@@ -608,6 +618,7 @@ mod instances_tests {
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "pw-e2e-secret-999".into(),
@@ -746,6 +757,7 @@ mod instances_tests {
                 })),
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-new-key-after-loss".into(),
                 }),
@@ -821,6 +833,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-primary-key-5".into(),
                 }),
@@ -878,6 +891,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -928,6 +942,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-rollback-5".into(),
                 }),
@@ -941,6 +956,142 @@ mod instances_tests {
             "all 5 minted refs from failed create_instance must be rolled back"
         );
         fs::remove_dir(&settings_path).unwrap();
+    }
+
+    /// Verifies `cost_multiplier_bps` persistence, `double_option` preserve/clear semantics,
+    /// `100..=1_000_000` validation boundary rejection, and secret-free `DesktopInstanceResolver`
+    /// pricing policy projection.
+    #[test]
+    fn cost_multiplier_and_pricing_policy_validate_and_resolve_without_vault_access() {
+        use pamu_provider_api::{CustomModelConfig, CustomModelPricing};
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+        let resolver = DesktopInstanceResolver::new_ready(
+            dir.path().to_path_buf(),
+            settings.clone(),
+            secrets.clone(),
+        );
+
+        // Out-of-range multipliers (< 100 or > 1_000_000) are rejected at the instance boundary.
+        for bad_bps in [0, 99, 1_000_001] {
+            let err = create_instance(
+                &settings,
+                &secrets,
+                CreateProviderInstanceInput {
+                    id: Some(format!("bad-mult-{bad_bps}")),
+                    provider_kind: ProviderKind::Claude,
+                    display_name: "Bad Multiplier".into(),
+                    accent_color: None,
+                    enabled: true,
+                    environment: Vec::new(),
+                    config: ProviderConfig::Claude(Default::default()),
+                    hidden_models: Vec::new(),
+                    favorite_models: Vec::new(),
+                    cost_multiplier_bps: Some(bad_bps),
+                    api_key: None,
+                    server_password: None,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.code, CommandFailureCode::ProviderInstanceInvalid);
+        }
+
+        // Valid creation persists multiplier, custom pricing, and loopback endpoint env.
+        let (created, _) = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("claude-relay-20".into()),
+                provider_kind: ProviderKind::Claude,
+                display_name: "Relay 20%".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![ProviderEnvVarPatch {
+                    name: "ANTHROPIC_BASE_URL".into(),
+                    sensitive: false,
+                    value: Some("http://127.0.0.1:8080/anthropic".into()),
+                    secret: None,
+                }],
+                config: ProviderConfig::Claude(pamu_provider_api::ClaudeInstanceConfig {
+                    binary_path: None,
+                    home_path: None,
+                    custom_models: vec![CustomModelConfig {
+                        id: "free-channel-model".into(),
+                        pricing: CustomModelPricing::Free,
+                        ..Default::default()
+                    }],
+                }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
+                cost_multiplier_bps: Some(2_000),
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(created.cost_multiplier_bps, Some(2_000));
+
+        let policy = resolver
+            .resolve_pricing_policy("claude-relay-20")
+            .expect("policy resolved");
+        assert_eq!(policy.cost_multiplier_bps, Some(2_000));
+        assert!(policy.is_loopback_endpoint);
+        assert_eq!(
+            policy.resolve_model_pricing("free-channel-model"),
+            CustomModelPricing::Free
+        );
+        assert!(
+            resolver
+                .list_pricing_policies()
+                .contains_key("claude-relay-20")
+        );
+
+        // Partial update with `cost_multiplier_bps: None` preserves existing `Some(2_000)`.
+        let (kept, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude-relay-20".into(),
+                display_name: Some("Relay 20% Renamed".into()),
+                accent_color: None,
+                enabled: None,
+                environment: None,
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                cost_multiplier_bps: None,
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(kept.cost_multiplier_bps, Some(2_000));
+
+        // Explicit `Some(None)` clears `cost_multiplier_bps` back to `None` (`1.0x`).
+        let (cleared, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude-relay-20".into(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: None,
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                cost_multiplier_bps: Some(None),
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared.cost_multiplier_bps, None);
     }
 }
 
@@ -1150,6 +1301,7 @@ mod connection_test_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: None,
             },

@@ -6,6 +6,7 @@
 import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
+  UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
@@ -355,6 +356,18 @@ export function useProviderInstances() {
     },
     [setDefaultProviderInstance],
   );
+  const updateInstance = useCallback(
+    async (input: UpdateProviderInstanceInput) => {
+      const updated = await updateProviderInstance(input);
+      if (updated) {
+        void queryClient.invalidateQueries({
+          queryKey: usageQueryKey({ kind: "dashboard" }),
+        });
+      }
+      return updated;
+    },
+    [queryClient, updateProviderInstance],
+  );
   const toggleInstanceEnabled = useCallback(
     async (instanceId: string, enabled: boolean) => {
       return updateProviderInstance({ id: instanceId, enabled });
@@ -373,7 +386,7 @@ export function useProviderInstances() {
     recheckInstance,
     recheckAll,
     createInstance: createProviderInstance,
-    updateInstance: updateProviderInstance,
+    updateInstance,
     deleteInstance: deleteProviderInstance,
     toggleInstanceEnabled,
     browseExecutable: browseProviderExecutable,

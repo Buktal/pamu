@@ -241,6 +241,7 @@ impl RuntimeBuilder {
             store.clone(),
             &self.database_path,
             self.options.runtime.usage,
+            Arc::clone(&runtime_resolver),
             self.pricing_catalog_service,
             self.pricing_resolver,
             shutdown_token.clone(),

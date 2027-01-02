@@ -128,6 +128,7 @@ function makeAcpInstanceState(params?: {
     lastReasoningEffort: null,
     hiddenModels: [],
     favoriteModels: [],
+    costMultiplierBps: null,
   };
 
   return {

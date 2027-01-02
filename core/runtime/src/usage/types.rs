@@ -471,16 +471,23 @@ impl ResolvedRecordCost {
 }
 
 /// Resolves per-record three-state cost (`known > estimated > unknown`) and cache savings
-/// from provider-reported nanodollars or a dynamic model pricing catalog.
+/// from provider-reported nanodollars, per-instance pricing overrides, or a dynamic pricing catalog.
 pub trait PricingResolver: Send + Sync {
     /// Resolves cost confidence, nanodollar amount, and prompt-cache savings for a single usage record.
     fn resolve_record_cost(
         &self,
         provider: &str,
+        instance_id: Option<&str>,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
         reported_cost_nanodollars: Option<i64>,
     ) -> ResolvedRecordCost;
+
+    /// Returns whether this resolver observed an unconfigured non-loopback `Unknown` cost record
+    /// that warrants a cooldown-gated remote catalog refresh.
+    fn saw_refreshable_unknown(&self) -> bool {
+        false
+    }
 }
 
 /// Baseline resolver honoring provider-reported nanodollar costs (`known`) and returning `unknown` otherwise.
@@ -492,6 +499,7 @@ impl PricingResolver for NoopPricingResolver {
     fn resolve_record_cost(
         &self,
         _provider: &str,
+        _instance_id: Option<&str>,
         _model_id: Option<&str>,
         _tokens: &UsageTokenBuckets,
         reported_cost_nanodollars: Option<i64>,

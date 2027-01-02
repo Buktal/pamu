@@ -48,6 +48,11 @@ export function ProviderModelRow({
   if (row.effortLevels.length > 0) {
     capabilityLabels.push(t("provider.modelsCapReasoning"));
   }
+  if (row.pricingMode === "free") {
+    capabilityLabels.push(t("provider.modelsPricingTagFree"));
+  } else if (row.pricingMode === "custom") {
+    capabilityLabels.push(t("provider.modelsPricingTagCustom"));
+  }
 
   return (
     <div
