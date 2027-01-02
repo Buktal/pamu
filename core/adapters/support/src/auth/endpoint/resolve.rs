@@ -1,0 +1,465 @@
+//! API-key endpoint types, error taxonomy, environment resolution, and model endpoint URL builders
+//! shared across Claude, Codex, OpenCode, and Pi adapters.
+
+use std::{collections::HashSet, fmt};
+
+use pamu_provider_api::{ProviderError, lookup_env_non_empty};
+use url::Url;
+
+use super::security::validate_api_base_url;
+
+/// Upper bound on candidate model-list URLs attempted during one endpoint probe.
+const MAX_MODEL_ENDPOINT_CANDIDATES: usize = 8;
+
+/// Authentication header strategy for one candidate model-list URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CandidateAuth {
+    ProtocolDefault,
+    AnthropicWithBearerFallback,
+    OpenAiBearer,
+}
+
+/// Candidate URL paired with its authentication header strategy for multi-path fallback probing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ModelsCandidate {
+    pub url: Url,
+    pub auth: CandidateAuth,
+}
+
+/// Default official Anthropic API base URL.
+const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
+
+/// Default official OpenAI API base URL.
+const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// Default OpenRouter OpenAI-compatible API base URL.
+const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
+
+/// Default DeepSeek OpenAI-compatible API base URL.
+const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
+
+/// Wire protocol spoken by a configured API-key endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiProtocol {
+    Anthropic,
+    OpenAi,
+}
+
+/// Validated API-key endpoint configuration resolved from a provider instance's environment.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ConfiguredApiEndpoint {
+    pub protocol: ApiProtocol,
+    pub api_key_env: String,
+    pub api_key: String,
+    pub base_url: Url,
+    pub models_url: Url,
+    pub auth_label: String,
+    pub model_prefix: Option<&'static str>,
+    pub use_bearer_for_anthropic: bool,
+}
+
+impl fmt::Debug for ConfiguredApiEndpoint {
+    /// Formats endpoint metadata while strictly redacting `api_key`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfiguredApiEndpoint")
+            .field("protocol", &self.protocol)
+            .field("api_key_env", &self.api_key_env)
+            .field("api_key", &"[REDACTED]")
+            .field("base_url", &self.base_url.as_str())
+            .field("models_url", &self.models_url.as_str())
+            .field("auth_label", &self.auth_label)
+            .field("model_prefix", &self.model_prefix)
+            .finish()
+    }
+}
+
+/// Structured, secret-free failure returned during API-key endpoint validation or probing.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ApiEndpointError {
+    #[error("Invalid API Base URL: must start with http:// or https:// and include a valid host")]
+    InvalidBaseUrl,
+    #[error("API key is required")]
+    MissingApiKey,
+    #[error("API authentication failed (HTTP {0})")]
+    Unauthorized(u16),
+    #[error("API endpoint returned HTTP {0}")]
+    HttpStatus(u16),
+    #[error("Timed out connecting to API endpoint")]
+    Timeout,
+    #[error("Could not connect to API endpoint")]
+    ConnectFailed,
+    #[error("API endpoint returned an unexpected response")]
+    UnexpectedResponse,
+    #[error("API endpoint response exceeded size limit")]
+    ResponseTooLarge,
+}
+
+impl ApiEndpointError {
+    /// Converts this endpoint probe failure into a typed `ProviderError`.
+    pub fn into_provider_error(self) -> ProviderError {
+        match self {
+            Self::InvalidBaseUrl => ProviderError::InvalidConfig(self.to_string()),
+            Self::MissingApiKey | Self::Unauthorized(_) => {
+                ProviderError::AuthFailed(self.to_string())
+            }
+            Self::HttpStatus(_) | Self::UnexpectedResponse | Self::ResponseTooLarge => {
+                ProviderError::Protocol(self.to_string())
+            }
+            Self::Timeout | Self::ConnectFailed => {
+                ProviderError::ConnectionFailed(self.to_string())
+            }
+        }
+    }
+}
+
+/// Returns true when `segment` is an API version segment such as `v1`, `v3`, `v4`, or `v1beta`.
+pub(super) fn is_version_segment(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix('v') else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return false;
+    }
+    let suffix = &rest[digits..];
+    suffix.is_empty()
+        || suffix == "alpha"
+        || suffix == "beta"
+        || suffix
+            .strip_prefix("alpha")
+            .or_else(|| suffix.strip_prefix("beta"))
+            .is_some_and(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Returns true when the final non-empty path segment of `trimmed_path` is a `/v{N}` version segment.
+pub(super) fn ends_with_version_segment(trimmed_path: &str) -> bool {
+    trimmed_path
+        .rsplit('/')
+        .next()
+        .is_some_and(is_version_segment)
+}
+
+/// Builds the primary `/models` or `/v1/models` endpoint URL from a validated base URL and protocol.
+pub fn build_models_endpoint_url(
+    base_url: &Url,
+    protocol: ApiProtocol,
+) -> Result<Url, ApiEndpointError> {
+    let mut url = base_url.clone();
+    let trimmed_path = url.path().trim_end_matches('/');
+    let next_path = if trimmed_path.ends_with("/models") {
+        trimmed_path.to_string()
+    } else if trimmed_path.is_empty() {
+        "/v1/models".to_string()
+    } else if ends_with_version_segment(trimmed_path) {
+        format!("{trimmed_path}/models")
+    } else {
+        match protocol {
+            ApiProtocol::Anthropic => format!("{trimmed_path}/v1/models"),
+            ApiProtocol::OpenAi => format!("{trimmed_path}/models"),
+        }
+    };
+    url.set_path(&next_path);
+    Ok(url)
+}
+
+/// Builds ordered deduplicated candidate model-list URLs for `base_url` and `protocol`,
+/// supporting `/v{N}` version segments and stripping compatibility subpaths on 404/405 fallback.
+pub fn build_models_candidate_urls(base_url: &Url, protocol: ApiProtocol) -> Vec<Url> {
+    build_models_candidates(base_url, protocol)
+        .into_iter()
+        .map(|candidate| candidate.url)
+        .collect()
+}
+
+/// Builds ordered candidate URLs paired with auth header strategies for 404/405 fallback probing.
+pub(super) fn build_models_candidates(
+    base_url: &Url,
+    protocol: ApiProtocol,
+) -> Vec<ModelsCandidate> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let trimmed_path = base_url.path().trim_end_matches('/');
+
+    let Ok(primary) = build_models_endpoint_url(base_url, protocol) else {
+        return out;
+    };
+    push_candidate(&mut out, &mut seen, primary, CandidateAuth::ProtocolDefault);
+    if trimmed_path.ends_with("/models") {
+        return out;
+    }
+
+    if trimmed_path.is_empty() {
+        push_path_candidate(
+            &mut out,
+            &mut seen,
+            base_url,
+            "/models",
+            CandidateAuth::ProtocolDefault,
+        );
+    } else if !ends_with_version_segment(trimmed_path) {
+        let sibling_path = match protocol {
+            ApiProtocol::Anthropic => format!("{trimmed_path}/models"),
+            ApiProtocol::OpenAi => format!("{trimmed_path}/v1/models"),
+        };
+        push_path_candidate(
+            &mut out,
+            &mut seen,
+            base_url,
+            &sibling_path,
+            CandidateAuth::ProtocolDefault,
+        );
+    }
+
+    let (stripped_bases, suggest_dashscope) = collect_stripped_compat_bases(trimmed_path);
+    let fallback_auth = match protocol {
+        ApiProtocol::Anthropic => CandidateAuth::AnthropicWithBearerFallback,
+        ApiProtocol::OpenAi => CandidateAuth::ProtocolDefault,
+    };
+    for prefix in stripped_bases {
+        let v1_path = join_models_path(&prefix, "/v1/models");
+        let plain_path = join_models_path(&prefix, "/models");
+        push_path_candidate(&mut out, &mut seen, base_url, &v1_path, fallback_auth);
+        push_path_candidate(&mut out, &mut seen, base_url, &plain_path, fallback_auth);
+    }
+
+    if suggest_dashscope || is_dashscope_host(base_url) {
+        push_path_candidate(
+            &mut out,
+            &mut seen,
+            base_url,
+            "/compatible-mode/v1/models",
+            CandidateAuth::OpenAiBearer,
+        );
+    }
+
+    out
+}
+
+/// Strips a trailing `/v{N}` segment if present, then strips known compatibility path suffixes
+/// (`/apps/anthropic`, `/api/anthropic`, `/anthropic`, `/coding`) into fallback base prefixes.
+fn collect_stripped_compat_bases(trimmed_path: &str) -> (Vec<String>, bool) {
+    let base = match trimmed_path.rsplit_once('/') {
+        Some((head, seg)) if is_version_segment(seg) => head,
+        _ => trimmed_path,
+    };
+    let lower = base.to_ascii_lowercase();
+    let mut bases = Vec::new();
+    let mut suggest_dashscope = false;
+
+    if lower.ends_with("/apps/anthropic") {
+        bases.push(base[..base.len() - "/apps/anthropic".len()].to_string());
+        suggest_dashscope = true;
+    } else if lower.ends_with("/api/anthropic") {
+        // Prefer retaining `/api` before falling back to origin root.
+        bases.push(base[..base.len() - "/anthropic".len()].to_string());
+        bases.push(base[..base.len() - "/api/anthropic".len()].to_string());
+    } else if lower.ends_with("/anthropic") {
+        bases.push(base[..base.len() - "/anthropic".len()].to_string());
+    } else if lower.ends_with("/coding") {
+        bases.push(base[..base.len() - "/coding".len()].to_string());
+    }
+
+    (bases, suggest_dashscope)
+}
+
+/// Reports whether `url` targets an Alibaba DashScope host whose OpenAI-compat models live under `/compatible-mode/v1/models`.
+fn is_dashscope_host(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        lower == "dashscope.aliyuncs.com"
+            || lower == "dashscope-intl.aliyuncs.com"
+            || lower == "dashscope-us.aliyuncs.com"
+            || lower.ends_with(".dashscope.aliyuncs.com")
+    })
+}
+
+/// Joins an optional base path prefix with a rooted models suffix such as `"/v1/models"`.
+fn join_models_path(prefix: &str, suffix: &str) -> String {
+    let clean = prefix.trim_end_matches('/');
+    if clean.is_empty() {
+        suffix.to_string()
+    } else {
+        format!("{clean}{suffix}")
+    }
+}
+
+/// Clones `base_url` with `path` and pushes a deduplicated bounded candidate.
+fn push_path_candidate(
+    out: &mut Vec<ModelsCandidate>,
+    seen: &mut HashSet<String>,
+    base_url: &Url,
+    path: &str,
+    auth: CandidateAuth,
+) {
+    let mut url = base_url.clone();
+    url.set_path(path);
+    push_candidate(out, seen, url, auth);
+}
+
+/// Inserts `url` into `out` if unseen and within `MAX_MODEL_ENDPOINT_CANDIDATES`.
+fn push_candidate(
+    out: &mut Vec<ModelsCandidate>,
+    seen: &mut HashSet<String>,
+    url: Url,
+    auth: CandidateAuth,
+) {
+    if out.len() >= MAX_MODEL_ENDPOINT_CANDIDATES {
+        return;
+    }
+    if seen.insert(url.as_str().to_string()) {
+        out.push(ModelsCandidate { url, auth });
+    }
+}
+
+/// Resolves a Claude instance's API-key endpoint when `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+/// or `ANTHROPIC_BASE_URL` is configured on the instance; returns `None` in official login mode.
+pub fn resolve_claude_api_endpoint(
+    environment: &[(String, String)],
+) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
+    let api_key = lookup_env_non_empty(environment, "ANTHROPIC_API_KEY");
+    let auth_token = lookup_env_non_empty(environment, "ANTHROPIC_AUTH_TOKEN");
+    let base_url_raw = lookup_env_non_empty(environment, "ANTHROPIC_BASE_URL");
+    if api_key.is_none() && auth_token.is_none() && base_url_raw.is_none() {
+        return None;
+    }
+    let (api_key_env, key_value, use_bearer) = match (api_key, auth_token) {
+        (Some(val), _) => ("ANTHROPIC_API_KEY", val, false),
+        (None, Some(val)) => ("ANTHROPIC_AUTH_TOKEN", val, true),
+        (None, None) => return Some(Err(ApiEndpointError::MissingApiKey)),
+    };
+    let parsed_base =
+        match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_ANTHROPIC_BASE_URL)) {
+            Ok(url) => url,
+            Err(err) => return Some(Err(err)),
+        };
+    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::Anthropic) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(Ok(ConfiguredApiEndpoint {
+        protocol: ApiProtocol::Anthropic,
+        api_key_env: api_key_env.to_string(),
+        api_key: key_value.trim().to_string(),
+        base_url: parsed_base,
+        models_url,
+        auth_label: "Anthropic API Key".to_string(),
+        model_prefix: None,
+        use_bearer_for_anthropic: use_bearer,
+    }))
+}
+
+/// Resolves a Codex instance's API-key endpoint when `OPENAI_API_KEY` or `OPENAI_BASE_URL`
+/// is configured on the instance; returns `None` in official ChatGPT login mode.
+pub fn resolve_codex_api_endpoint(
+    environment: &[(String, String)],
+) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
+    let api_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
+    let base_url_raw = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
+    if api_key.is_none() && base_url_raw.is_none() {
+        return None;
+    }
+    let Some(key_value) = api_key else {
+        return Some(Err(ApiEndpointError::MissingApiKey));
+    };
+    let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_OPENAI_BASE_URL)) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(Ok(ConfiguredApiEndpoint {
+        protocol: ApiProtocol::OpenAi,
+        api_key_env: "OPENAI_API_KEY".to_string(),
+        api_key: key_value.trim().to_string(),
+        base_url: parsed_base,
+        models_url,
+        auth_label: "OpenAI API Key".to_string(),
+        model_prefix: None,
+        use_bearer_for_anthropic: false,
+    }))
+}
+
+/// Resolves an OpenCode or Pi instance's API-key endpoint when managed API credentials or Base URLs
+/// are configured on the instance; returns `None` when relying on local `auth.json` / CLI defaults.
+pub fn resolve_multi_provider_api_endpoint(
+    environment: &[(String, String)],
+    prefix_models: bool,
+) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
+    let anthropic_url = lookup_env_non_empty(environment, "ANTHROPIC_BASE_URL");
+    let anthropic_key = lookup_env_non_empty(environment, "ANTHROPIC_API_KEY");
+    let anthropic_token = lookup_env_non_empty(environment, "ANTHROPIC_AUTH_TOKEN");
+    let openai_url = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
+    let openai_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
+    let openrouter_key = lookup_env_non_empty(environment, "OPENROUTER_API_KEY");
+    let deepseek_key = lookup_env_non_empty(environment, "DEEPSEEK_API_KEY");
+
+    let has_anthropic_cred = anthropic_key.is_some() || anthropic_token.is_some();
+    let has_anthropic = anthropic_url.is_some() || has_anthropic_cred;
+    let has_openai_cred =
+        openai_key.is_some() || openrouter_key.is_some() || deepseek_key.is_some();
+    let has_openai = openai_url.is_some() || has_openai_cred;
+
+    if !has_anthropic && !has_openai {
+        return None;
+    }
+
+    if has_anthropic_cred || (has_anthropic && !has_openai_cred) {
+        return resolve_claude_api_endpoint(environment).map(|res| {
+            res.map(|mut ep| {
+                if prefix_models {
+                    ep.model_prefix = Some("anthropic");
+                }
+                ep
+            })
+        });
+    }
+
+    let (api_key_env, key_value, resolved_base, prefix) = if let Some(val) = openai_key {
+        (
+            "OPENAI_API_KEY",
+            val,
+            openai_url.unwrap_or(DEFAULT_OPENAI_BASE_URL),
+            "openai",
+        )
+    } else if let Some(val) = openrouter_key {
+        (
+            "OPENROUTER_API_KEY",
+            val,
+            lookup_env_non_empty(environment, "OPENROUTER_BASE_URL")
+                .unwrap_or(DEFAULT_OPENROUTER_BASE_URL),
+            "openrouter",
+        )
+    } else if let Some(val) = deepseek_key {
+        (
+            "DEEPSEEK_API_KEY",
+            val,
+            lookup_env_non_empty(environment, "DEEPSEEK_BASE_URL")
+                .unwrap_or(DEFAULT_DEEPSEEK_BASE_URL),
+            "deepseek",
+        )
+    } else {
+        return Some(Err(ApiEndpointError::MissingApiKey));
+    };
+
+    let parsed_base = match validate_api_base_url(resolved_base) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(Ok(ConfiguredApiEndpoint {
+        protocol: ApiProtocol::OpenAi,
+        api_key_env: api_key_env.to_string(),
+        api_key: key_value.trim().to_string(),
+        base_url: parsed_base,
+        models_url,
+        auth_label: format!("API Key ({api_key_env})"),
+        model_prefix: prefix_models.then_some(prefix),
+        use_bearer_for_anthropic: false,
+    }))
+}

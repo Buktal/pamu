@@ -165,6 +165,7 @@ pub(crate) fn extract_catalog_from_config_options(
                         .filter(|s| !s.is_empty())
                         .map(str::to_string),
                     supports_vision,
+                    supports_tools: None,
                     effort_levels: effort_levels.clone(),
                     default_effort: current_thought_level.clone(),
                     context_window: None,

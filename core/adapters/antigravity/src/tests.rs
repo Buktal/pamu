@@ -438,11 +438,10 @@ mod catalog_cache {
             models: vec![ModelInfo {
                 id: "gemini-2.5-pro".into(),
                 display_name: "Gemini 2.5 Pro".into(),
-                description: None,
                 supports_vision: true,
                 effort_levels: vec!["low".into(), "high".into()],
                 default_effort: Some("high".into()),
-                context_window: None,
+                ..ModelInfo::default()
             }],
             slash_commands: vec![SlashCommandInfo {
                 name: "plan".into(),
@@ -495,20 +494,18 @@ mod catalog_cache {
                     ModelInfo {
                         id: "gemini-2.5-pro".into(),
                         display_name: "Gemini 2.5 Pro Updated".into(),
-                        description: None,
                         supports_vision: true,
                         effort_levels: vec!["medium".into()],
                         default_effort: Some("medium".into()),
-                        context_window: None,
+                        ..ModelInfo::default()
                     },
                     ModelInfo {
                         id: "gemini-2.0-flash-lite".into(),
                         display_name: "Flash Lite".into(),
-                        description: None,
                         supports_vision: true,
                         effort_levels: vec!["medium".into()],
                         default_effort: Some("medium".into()),
-                        context_window: None,
+                        ..ModelInfo::default()
                     },
                 ],
                 slash_commands: Vec::new(),
@@ -554,6 +551,7 @@ mod catalog_cache {
                     display_name: "Gemini 2.5 Pro".into(),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: vec!["low".into(), "high".into()],
                     default_effort: Some("high".into()),
                     context_window: None,
@@ -563,6 +561,7 @@ mod catalog_cache {
                     display_name: "Flash Lite".into(),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: Vec::new(),
                     default_effort: None,
                     context_window: None,
@@ -774,5 +773,76 @@ mod catalog_cache {
             escaped.as_ref(),
             "<earlier_conversation>\nUser: run /\u{2060}review and /\u{2060}deploy-prod now\nCheck /usr/local/bin/foo.rs and a/b.\n</earlier_conversation>"
         );
+    }
+
+    /// Verifies ACP + remote Gemini catalog merge preserves ACP effort priority, enriches context
+    /// windows from remote `/v1beta/models`, and appends unique remote-only models deduplicated.
+    #[test]
+    fn merges_acp_and_remote_gemini_models_with_acp_priority() {
+        let acp = vec![
+            ModelInfo {
+                id: "gemini-2.5-pro".into(),
+                display_name: "Gemini 2.5 Pro".into(),
+                description: None,
+                supports_vision: true,
+                supports_tools: None,
+                effort_levels: vec!["low".into(), "high".into()],
+                default_effort: Some("high".into()),
+                context_window: None,
+            },
+            ModelInfo {
+                id: "gemini-2.0-flash-lite".into(),
+                display_name: "Gemini 2.0 Flash Lite".into(),
+                description: Some("ACP desc".into()),
+                supports_vision: true,
+                supports_tools: None,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            },
+        ];
+        let remote = vec![
+            ModelInfo {
+                id: "GEMINI-2.5-PRO".into(),
+                display_name: "Gemini 2.5 Pro Remote".into(),
+                description: Some("Remote desc".into()),
+                supports_vision: false,
+                supports_tools: Some(true),
+                effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: Some("medium".into()),
+                context_window: Some(1_048_576),
+            },
+            ModelInfo {
+                id: "gemini-2.5-flash".into(),
+                display_name: "Gemini 2.5 Flash".into(),
+                description: Some("Fast model".into()),
+                supports_vision: true,
+                supports_tools: None,
+                effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: Some("medium".into()),
+                context_window: Some(1_048_576),
+            },
+        ];
+
+        let merged = crate::catalog::merge_acp_and_gemini_models(acp, remote);
+        let ids: Vec<&str> = merged.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "gemini-2.5-pro",
+                "gemini-2.0-flash-lite",
+                "gemini-2.5-flash"
+            ]
+        );
+        // ACP model keeps its ACP efforts and display name while gaining remote context_window/description.
+        assert_eq!(merged[0].display_name, "Gemini 2.5 Pro");
+        assert_eq!(merged[0].effort_levels, vec!["low", "high"]);
+        assert_eq!(merged[0].default_effort.as_deref(), Some("high"));
+        assert_eq!(merged[0].context_window, Some(1_048_576));
+        assert_eq!(merged[0].description.as_deref(), Some("Remote desc"));
+        assert_eq!(merged[0].supports_tools, Some(true));
+        // Remote-only model appended intact.
+        assert_eq!(merged[2].context_window, Some(1_048_576));
+        assert_eq!(merged[2].effort_levels, vec!["low", "medium", "high"]);
     }
 }

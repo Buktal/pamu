@@ -183,6 +183,7 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
                     display_name: format!("Model {count} for {instance_id}"),
                     description: None,
                     supports_vision: false,
+                    supports_tools: None,
                     effort_levels: Vec::new(),
                     default_effort: None,
                     context_window: None,
