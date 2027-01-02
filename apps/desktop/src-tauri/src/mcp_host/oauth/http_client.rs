@@ -11,7 +11,7 @@ use pamu_agent_runtime::extensions::is_same_origin;
 use pamu_platform::http::{
     OutboundProxyConfig, OutboundProxyMode, build_no_redirect_http_client_with_dns_resolver,
     current_outbound_proxy, is_loopback_url, merge_loopback_no_proxy, normalize_custom_proxy_url,
-    read_bounded_response,
+    read_bounded_response, resolve_effective_system_proxy_url,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use rmcp::transport::auth::{
@@ -156,7 +156,7 @@ pub(crate) fn extract_proxy_hosts_from_matcher(
 }
 
 /// Resolves the normalized effective outbound proxy hostname(s) intercepting `target_url` under
-/// `proxy_config`, covering both `Custom` and OS/env `System` proxy modes.
+/// `proxy_config`, covering both `Custom` and cached OS/env `System` proxy modes.
 pub(crate) fn resolve_effective_proxy_hosts_for_url(
     target_url: &reqwest::Url,
     proxy_config: &OutboundProxyConfig,
@@ -164,12 +164,12 @@ pub(crate) fn resolve_effective_proxy_hosts_for_url(
     if is_loopback_url(target_url) {
         return Vec::new();
     }
-    let Ok(target_uri) = target_url.as_str().parse::<http::Uri>() else {
-        return Vec::new();
-    };
-    let matcher = match proxy_config.mode {
-        OutboundProxyMode::Direct => return Vec::new(),
+    match proxy_config.mode {
+        OutboundProxyMode::Direct => Vec::new(),
         OutboundProxyMode::Custom => {
+            let Ok(target_uri) = target_url.as_str().parse::<http::Uri>() else {
+                return Vec::new();
+            };
             let Some(raw) = proxy_config
                 .custom_url
                 .as_deref()
@@ -180,11 +180,15 @@ pub(crate) fn resolve_effective_proxy_hosts_for_url(
             };
             let normalized = normalize_custom_proxy_url(raw);
             let no_proxy = merge_loopback_no_proxy(proxy_config.no_proxy.as_deref());
-            ProxyMatcher::builder().all(normalized).no(no_proxy).build()
+            let matcher = ProxyMatcher::builder().all(normalized).no(no_proxy).build();
+            extract_proxy_hosts_from_matcher(&matcher, &target_uri)
         }
-        OutboundProxyMode::System => ProxyMatcher::from_system(),
-    };
-    extract_proxy_hosts_from_matcher(&matcher, &target_uri)
+        OutboundProxyMode::System => resolve_effective_system_proxy_url(target_url)
+            .and_then(|proxy_url| proxy_url.host_str().map(normalize_dns_host))
+            .filter(|host| !host.is_empty())
+            .into_iter()
+            .collect(),
+    }
 }
 
 /// `OAuthHttpClient` implementation enforcing `OAuthAddressPolicy` across literal URLs, connect-time

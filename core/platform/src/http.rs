@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::http_proxy::build_dynamic_system_proxy;
 pub use crate::http_proxy::{
     SYSTEM_PROXY_REFRESH_TTL, merge_loopback_no_proxy, refresh_system_proxy_cache,
-    upgrade_socks5_to_remote_dns, validate_no_proxy_list,
+    resolve_effective_system_proxy_url, upgrade_socks5_to_remote_dns, validate_no_proxy_list,
 };
 
 /// Outbound network proxy policy for Pamu HTTP requests and child CLI environments.

@@ -327,7 +327,11 @@ impl AntigravityAuthController {
 
         let (env_remove, env_set) =
             build_antigravity_env(&launch, &profile_dir, Some(temp_guard.path()));
-        let mut command = process::cli_command(&executable)?;
+        let instance_path = launch
+            .runtime
+            .env_value_non_empty("PATH")
+            .map(std::ffi::OsStr::new);
+        let mut command = process::cli_command_with_path(&executable, instance_path)?;
         command
             .arg("acp")
             .arg("--gemini-dir")

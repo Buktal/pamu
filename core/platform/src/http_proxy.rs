@@ -146,12 +146,17 @@ fn lookup_matching_env_proxy_url(target: &Url) -> Option<Url> {
     None
 }
 
+/// Resolves the effective OS/environment system proxy URL intercepting `url` using the shared
+/// lock-free `ArcSwap` system proxy cache (avoiding blocking OS lookups on Tokio workers and
+/// staying synchronized with `build_dynamic_system_proxy`).
+pub fn resolve_effective_system_proxy_url(url: &Url) -> Option<Url> {
+    let matcher = load_fresh_system_proxy_matcher();
+    resolve_proxy_with_matcher(&matcher, url)
+}
+
 /// Builds a dynamic `reqwest::Proxy` backed by the `ArcSwap` system proxy cache for `System` mode.
 pub(crate) fn build_dynamic_system_proxy() -> Proxy {
-    Proxy::custom(|url| {
-        let matcher = load_fresh_system_proxy_matcher();
-        resolve_proxy_with_matcher(&matcher, url)
-    })
+    Proxy::custom(resolve_effective_system_proxy_url)
 }
 
 /// Merges `localhost,127.0.0.1,::1` with any caller-supplied `no_proxy` entries (accepting both

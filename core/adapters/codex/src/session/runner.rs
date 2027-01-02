@@ -28,7 +28,7 @@ use pamu_provider_api::{
 use crate::{
     events, home,
     interaction::{self, PendingRequest},
-    rpc_client::{Peer, locate, unpack},
+    rpc_client::{Peer, locate_for_launch, unpack},
     subagents::CodexSubagentTracker,
     turn_input::{build_codex_turn_input, codex_turn_policy},
 };
@@ -101,7 +101,7 @@ impl Turn {
 
 /// Spawns `codex app-server` with trust-policy flags and launches the live session supervision loop.
 pub(crate) async fn connect(context: SessionContext) -> Result<ProviderSession, ProviderError> {
-    let path = locate(&context.launch.spec)?;
+    let path = locate_for_launch(&context.launch)?;
     let spec_for_home = context.launch.spec.clone();
     let resolved_home =
         tokio::task::spawn_blocking(move || home::prepare_codex_home(&spec_for_home))
@@ -110,7 +110,13 @@ pub(crate) async fn connect(context: SessionContext) -> Result<ProviderSession, 
                 ProviderError::ConnectionFailed(format!("prepare codex home task failed: {err}"))
             })?;
     let trust_launch = home::build_codex_mcp_launch(&context.workspace_trust);
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
+    let instance_path = context
+        .launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(&path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     command
         .args(&resolved_home.extra_args)
         .args(&trust_launch.args)
