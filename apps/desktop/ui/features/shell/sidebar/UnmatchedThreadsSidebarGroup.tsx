@@ -25,6 +25,8 @@ import { SidebarThreadRow } from "./SidebarThreadRow";
 export interface UnmatchedThreadsSidebarGroupProps {
   threads: Thread[];
   activeThreadId: string | null;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   isCollapsed: boolean;
   locale: string;
   platform?: HostPlatform;
@@ -33,6 +35,8 @@ export interface UnmatchedThreadsSidebarGroupProps {
   exportingThreadId?: string | null;
   onToggleCollapse: (groupId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string | null) => void;
+  onToggleThreadSelection?: (thread: Thread, shiftKey: boolean) => void;
+  onManageThreadTags?: (thread: Thread) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
@@ -45,6 +49,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
   function UnmatchedThreadsSidebarGroup({
     threads,
     activeThreadId,
+    selectionMode = false,
+    selectedThreadIds,
     isCollapsed,
     locale,
     platform = "windows",
@@ -53,6 +59,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
     exportingThreadId = null,
     onToggleCollapse,
     onSelectThread,
+    onToggleThreadSelection,
+    onManageThreadTags,
     onRenameThread,
     onTogglePinThread,
     onArchiveThread,
@@ -122,6 +130,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 key={thread.id}
                 thread={thread}
                 isSelected={activeThreadId === thread.id}
+                selectionMode={selectionMode}
+                isMultiSelected={selectedThreadIds?.has(thread.id) ?? false}
                 platform={platform}
                 logFilePath={logFilePath}
                 hostActionsAvailable={hostActionsAvailable}
@@ -130,6 +140,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 isExporting={exportingThreadId === thread.id}
                 locale={locale}
                 onSelect={handleSelectRow}
+                onToggleMultiSelect={onToggleThreadSelection}
+                onManageTags={onManageThreadTags}
                 onRename={onRenameThread}
                 onTogglePin={onTogglePinThread}
                 onArchive={onArchiveThread}

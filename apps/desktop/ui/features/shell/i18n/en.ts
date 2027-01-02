@@ -1,6 +1,8 @@
 /**
  * English copy for the desktop shell, titlebar, sidebar, home workbench, dialogs, and exit flow.
  */
+import { sidebarBulkMessagesEnUs } from "@/features/shell/sidebar/bulk/sidebarBulkI18n";
+
 export const shellEn = {
   common: {
     close: "Close",
@@ -79,6 +81,7 @@ export const shellEn = {
     newThreadFallbackTitle: "New chat · {{provider}}",
     threadMoreActions: "More chat actions",
     renameThread: "Rename",
+    editTags: "Edit tags",
     forkThread: "Fork chat",
     forkThreadCreating: "Forking…",
     pinThread: "Pin",
@@ -128,6 +131,10 @@ export const shellEn = {
     batchDeleteTargetTitle_one: "{{count}} selected chat",
     batchDeleteTargetTitle_other: "{{count}} selected chats",
     renameInputLabel: "Rename chat",
+    selectToggle: "Select chats",
+    exitSelectMode: "Exit selection",
+    selectThreadAria: "Select chat {{title}}",
+    ...sidebarBulkMessagesEnUs,
     renameEmptyError: "Title cannot be empty",
     renameTooLongError: "Title cannot exceed {{max}} characters",
     localLabel: "Local workbench",

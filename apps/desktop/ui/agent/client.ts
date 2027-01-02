@@ -180,8 +180,32 @@ export const setThreadExecutionSettings = bindCommand(
   },
 );
 
+export const setThreadTags = bindCommand("setThreadTags", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentSetThreadTags(params.threadId, params.tags),
+  ),
+);
+
+export const batchUpdateThreadTags = bindCommand(
+  "batchUpdateThreadTags",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentBatchUpdateThreadTags(
+        params.threadIds,
+        params.addTags,
+        params.removeTags,
+      ),
+    ),
+);
+
 export const archiveThread = bindCommand("archiveThread", (threadId) =>
   unwrapCommand(() => ipcCommands.agentArchiveThread(threadId)),
+);
+
+export const batchArchiveThreads = bindCommand(
+  "batchArchiveThreads",
+  (threadIds) =>
+    unwrapCommand(() => ipcCommands.agentBatchArchiveThreads(threadIds)),
 );
 
 export const restoreThread = bindCommand("restoreThread", (threadId) =>
@@ -235,6 +259,10 @@ export const deleteArchivedThreads = bindCommand(
   "deleteArchivedThreads",
   (threadIds) =>
     unwrapCommand(() => ipcCommands.agentDeleteArchivedThreads(threadIds)),
+);
+
+export const deleteThreads = bindCommand("deleteThreads", (threadIds) =>
+  unwrapCommand(() => ipcCommands.agentDeleteThreads(threadIds)),
 );
 
 export const previewThreadDelete = bindCommand(

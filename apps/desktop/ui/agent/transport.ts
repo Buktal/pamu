@@ -7,8 +7,10 @@
 import type {
   ArchivedThreadsPage,
   ArchivedThreadsQuery,
+  BatchArchiveThreadsResult,
   BatchDeleteThreadsResult,
   BatchThreadDeletePreview,
+  BatchUpdateThreadTagsResult,
   BranchPullRequestStatus,
   BranchPullRequestStatusRequest,
   BulkCleanupManagedWorktreesRequest,
@@ -321,10 +323,17 @@ export interface AgentTransport {
     threadId: string;
     pinned: boolean;
   }): Promise<Thread>;
+  setThreadTags(params: { threadId: string; tags: string[] }): Promise<Thread>;
+  batchUpdateThreadTags(params: {
+    threadIds: string[];
+    addTags: string[];
+    removeTags: string[];
+  }): Promise<BatchUpdateThreadTagsResult>;
   setThreadExecutionSettings(
     params: { threadId: string } & ThreadExecutionSettingsPatch,
   ): Promise<Thread>;
   archiveThread(threadId: string): Promise<Thread>;
+  batchArchiveThreads(threadIds: string[]): Promise<BatchArchiveThreadsResult>;
   restoreThread(threadId: string): Promise<Thread>;
   listArchivedThreads(
     query: ArchivedThreadsQuery,
@@ -347,6 +356,7 @@ export interface AgentTransport {
     threadIds: string[],
   ): Promise<BatchThreadDeletePreview>;
   deleteArchivedThreads(threadIds: string[]): Promise<BatchDeleteThreadsResult>;
+  deleteThreads(threadIds: string[]): Promise<BatchDeleteThreadsResult>;
   previewThreadDelete(threadId: string): Promise<ThreadDeletePreview>;
   deleteThread(
     threadId: string,

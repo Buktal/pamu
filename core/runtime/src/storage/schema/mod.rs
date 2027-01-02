@@ -1,5 +1,5 @@
-//! Single-baseline SQLite schema initialization (`user_version = 1`, 18 `STRICT` tables,
-//! 36 explicit indexes, FTS5 delete trigger) and startup crash reconciliation facade.
+//! Single-baseline SQLite schema initialization (`user_version = 2`, 19 `STRICT` tables,
+//! 37 explicit indexes, FTS5 delete trigger), safe v1->v2 forward migration, and startup crash reconciliation facade.
 
 mod ddl;
 pub(super) mod reconcile;
@@ -14,26 +14,34 @@ use rusqlite::{Connection, Transaction};
 
 use crate::{error::StorageError, model::ReconciledTurn};
 
-/// Current single-baseline SQLite schema version supported by this runtime build.
-pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+/// Current SQLite schema version supported by this runtime build.
+pub const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 /// Reads SQLite's `PRAGMA user_version` without starting a write transaction.
 pub(super) fn read_schema_version(connection: &Connection) -> Result<i64, rusqlite::Error> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-/// Verifies all 18 baseline tables exist read-only before switching WAL or restoring a snapshot.
+/// Verifies all 19 baseline tables exist read-only before switching WAL or restoring a snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     ddl::verify_required_tables(connection)
 }
 
-/// Initializes a fresh schema when requested, confirms all 18 baseline tables, and reconciles unfinished state.
+/// Verifies all 18 v1 baseline tables exist read-only before migrating a `user_version = 1` database.
+pub(super) fn verify_v1_baseline_tables(connection: &Connection) -> Result<(), StorageError> {
+    ddl::verify_v1_baseline_tables(connection)
+}
+
+/// Initializes a fresh schema or migrates `user_version = 1` to v2, confirms all 19 baseline tables,
+/// and reconciles unfinished state.
 pub(super) fn initialize_and_reconcile(
     tx: &Transaction<'_>,
-    initialize: bool,
+    found_version: i64,
 ) -> Result<Vec<ReconciledTurn>, StorageError> {
-    if initialize {
+    if found_version == 0 {
         ddl::initialize_schema(tx, CURRENT_SCHEMA_VERSION)?;
+    } else if found_version == 1 {
+        ddl::migrate_v1_to_v2(tx, CURRENT_SCHEMA_VERSION)?;
     }
     ddl::verify_required_tables(tx)?;
     Ok(reconcile::reconcile_unfinished_state(tx)?)

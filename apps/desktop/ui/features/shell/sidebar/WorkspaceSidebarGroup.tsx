@@ -69,6 +69,8 @@ export interface WorkspaceSidebarGroupProps {
   workspace: Workspace;
   threads: Thread[];
   activeThreadId: string | null;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   multiSelectedThreadIds?: ReadonlySet<string>;
   isMultiSelectMode?: boolean;
   isSelectedWorkspace: boolean;
@@ -86,6 +88,8 @@ export interface WorkspaceSidebarGroupProps {
     workspaceId: string,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
+  onToggleThreadSelection?: (thread: Thread, shiftKey: boolean) => void;
+  onManageThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
@@ -546,6 +550,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   workspace,
   threads,
   activeThreadId,
+  selectionMode = false,
+  selectedThreadIds,
   multiSelectedThreadIds,
   isMultiSelectMode = false,
   isSelectedWorkspace,
@@ -559,6 +565,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleThreadSelection,
+  onManageThreadTags,
   onQuickNewThread,
   onManageWorktrees,
   canMoveUp = false,
@@ -700,8 +708,11 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   thread={thread}
                   workspace={workspace}
                   isSelected={activeThreadId === thread.id}
+                  selectionMode={selectionMode}
                   isMultiSelected={Boolean(
-                    multiSelectedThreadIds?.has(thread.id),
+                    selectionMode
+                      ? selectedThreadIds?.has(thread.id)
+                      : multiSelectedThreadIds?.has(thread.id),
                   )}
                   isMultiSelectMode={isMultiSelectMode}
                   platform={platform}
@@ -716,6 +727,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
                   onSelect={handleSelectRow}
+                  onToggleMultiSelect={onToggleThreadSelection}
+                  onManageTags={onManageThreadTags}
                   onRename={onRenameThread}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}

@@ -1,7 +1,10 @@
 //! Unit and loopback HTTP fixture tests for authenticated API endpoint validation,
 //! SSRF/no-redirect/redaction guards, and model catalog discovery.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites assemble long declarative loopback HTTP fixtures"
+)]
 
 use std::sync::{
     Arc,

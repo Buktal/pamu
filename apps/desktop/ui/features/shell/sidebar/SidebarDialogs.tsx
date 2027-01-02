@@ -1,6 +1,6 @@
 /**
- * Lazy-loaded confirmation modals and workspace-removal staging helper owned by the left sidebar.
- * Hosts single thread deletion, active-scope batch thread deletion, and cascading workspace removal.
+ * Lazy-loaded confirmation modals, tag-editor dialog, and workspace-removal staging helper owned by the left sidebar.
+ * Hosts single thread deletion, active-scope batch thread deletion, tag editing, and cascading workspace removal.
  */
 
 import type {
@@ -18,6 +18,10 @@ import {
 import type { BatchDeleteTarget } from "@/components/thread-dialogs";
 import { removeWorkspaceFromList } from "@/features/workspace/workspaceCommands";
 import { appToast } from "@/state";
+import {
+  ThreadTagDialog,
+  type ThreadTagDialogTarget,
+} from "./bulk/ThreadTagDialog";
 
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
@@ -38,6 +42,30 @@ const WorkspaceRemoveDialog = lazy(() =>
 export interface PendingWorkspaceRemoval {
   workspace: Workspace;
   preview: WorkspaceRemovePreview;
+}
+
+export interface SidebarDialogsProps {
+  pendingDeleteThread: Thread | null;
+  pendingBatchDelete: BatchDeleteTarget | null;
+  pendingRemoveWorkspace: PendingWorkspaceRemoval | null;
+  tagDialogTarget?: ThreadTagDialogTarget | null;
+  suggestedTags?: readonly string[];
+  onConfirmDeleteThread: (
+    thread: Thread,
+    options?: DeleteThreadOptions,
+  ) => Promise<boolean>;
+  onConfirmBatchDeleteThreads: (threadIds: string[]) => Promise<boolean>;
+  onConfirmRemoveWorkspace: (workspace: Workspace) => Promise<boolean>;
+  onSaveSingleTags?: (threadId: string, tags: string[]) => Promise<boolean>;
+  onSaveBulkTags?: (
+    threadIds: string[],
+    addTags: string[],
+    removeTags: string[],
+  ) => Promise<boolean>;
+  onCloseDeleteThread: () => void;
+  onCloseBatchDelete: () => void;
+  onCloseRemoveWorkspace: () => void;
+  onCloseTagDialog?: () => void;
 }
 
 // Removes empty workspaces immediately and stages a confirmation dialog when records would cascade.
@@ -61,58 +89,61 @@ export async function requestRemoveWorkspace(
   }
 }
 
-// Renders lazy-loaded single-delete, batch-delete, and workspace-removal confirmation modals.
+// Renders lazy-loaded single-delete, batch-delete, tag-editor, and workspace-removal confirmation modals.
 export function SidebarDialogs({
   pendingDeleteThread,
   pendingBatchDelete,
   pendingRemoveWorkspace,
+  tagDialogTarget = null,
+  suggestedTags = [],
   onConfirmDeleteThread,
   onConfirmBatchDeleteThreads,
   onConfirmRemoveWorkspace,
+  onSaveSingleTags,
+  onSaveBulkTags,
   onCloseDeleteThread,
   onCloseBatchDelete,
   onCloseRemoveWorkspace,
-}: {
-  pendingDeleteThread: Thread | null;
-  pendingBatchDelete: BatchDeleteTarget | null;
-  pendingRemoveWorkspace: PendingWorkspaceRemoval | null;
-  onConfirmDeleteThread: (
-    thread: Thread,
-    options?: DeleteThreadOptions,
-  ) => Promise<boolean>;
-  onConfirmBatchDeleteThreads: (threadIds: string[]) => Promise<boolean>;
-  onConfirmRemoveWorkspace: (workspace: Workspace) => Promise<boolean>;
-  onCloseDeleteThread: () => void;
-  onCloseBatchDelete: () => void;
-  onCloseRemoveWorkspace: () => void;
-}) {
+  onCloseTagDialog,
+}: SidebarDialogsProps) {
   return (
-    <Suspense fallback={null}>
-      {pendingDeleteThread !== null && (
-        <ThreadDeleteDialog
-          thread={pendingDeleteThread}
-          onInspectImpact={previewThreadDelete}
-          onConfirmDelete={onConfirmDeleteThread}
-          onClose={onCloseDeleteThread}
+    <>
+      {onSaveSingleTags && onSaveBulkTags && onCloseTagDialog && (
+        <ThreadTagDialog
+          target={tagDialogTarget}
+          suggestedTags={suggestedTags}
+          onSaveSingle={onSaveSingleTags}
+          onSaveBulk={onSaveBulkTags}
+          onClose={onCloseTagDialog}
         />
       )}
-      {pendingBatchDelete !== null && (
-        <BatchThreadDeleteDialog
-          target={pendingBatchDelete}
-          scope="active"
-          onInspectImpact={previewBatchThreadDelete}
-          onConfirmDelete={onConfirmBatchDeleteThreads}
-          onClose={onCloseBatchDelete}
-        />
-      )}
-      {pendingRemoveWorkspace !== null && (
-        <WorkspaceRemoveDialog
-          workspace={pendingRemoveWorkspace.workspace}
-          preview={pendingRemoveWorkspace.preview}
-          onConfirm={onConfirmRemoveWorkspace}
-          onClose={onCloseRemoveWorkspace}
-        />
-      )}
-    </Suspense>
+      <Suspense fallback={null}>
+        {pendingDeleteThread !== null && (
+          <ThreadDeleteDialog
+            thread={pendingDeleteThread}
+            onInspectImpact={previewThreadDelete}
+            onConfirmDelete={onConfirmDeleteThread}
+            onClose={onCloseDeleteThread}
+          />
+        )}
+        {pendingBatchDelete !== null && (
+          <BatchThreadDeleteDialog
+            target={pendingBatchDelete}
+            scope="active"
+            onInspectImpact={previewBatchThreadDelete}
+            onConfirmDelete={onConfirmBatchDeleteThreads}
+            onClose={onCloseBatchDelete}
+          />
+        )}
+        {pendingRemoveWorkspace !== null && (
+          <WorkspaceRemoveDialog
+            workspace={pendingRemoveWorkspace.workspace}
+            preview={pendingRemoveWorkspace.preview}
+            onConfirm={onConfirmRemoveWorkspace}
+            onClose={onCloseRemoveWorkspace}
+          />
+        )}
+      </Suspense>
+    </>
   );
 }

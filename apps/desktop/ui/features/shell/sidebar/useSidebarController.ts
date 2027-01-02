@@ -775,6 +775,7 @@ export function useSidebarController() {
     hostActionsAvailable,
     hasWorkspaces: grouped.groups.length > 0,
     hasGroups: grouped.groups.length > 0 || grouped.unmatchedThreads.length > 0,
+    threads,
     workspacesLoading,
     threadsLoading,
     workspacesError,

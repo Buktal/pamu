@@ -3060,6 +3060,7 @@ async fn multi_forge_gitlab_cli_acceptance_covers_auth_port_subgroups_bridges_an
             head_branch: "feat/cross-fork".into(),
             head_owner: Some("fork-user".into()),
             head_repository_key: Some("fork-user/forks/service".into()),
+            is_cross_repository: true,
             base_branch: "main".into(),
             title: "feat: cross-fork mr".into(),
             body: "fork body".into(),

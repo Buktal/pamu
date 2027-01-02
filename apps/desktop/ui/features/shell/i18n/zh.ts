@@ -1,6 +1,8 @@
 /**
  * Simplified Chinese copy for the desktop shell, titlebar, sidebar, home workbench, dialogs, and exit flow.
  */
+import { sidebarBulkMessagesZhCn } from "@/features/shell/sidebar/bulk/sidebarBulkI18n";
+
 export const shellZh = {
   common: {
     close: "关闭",
@@ -79,6 +81,7 @@ export const shellZh = {
     newThreadFallbackTitle: "新对话 · {{provider}}",
     threadMoreActions: "更多对话操作",
     renameThread: "重命名",
+    editTags: "编辑标签",
     forkThread: "分叉对话",
     forkThreadCreating: "正在分叉…",
     pinThread: "置顶",
@@ -127,6 +130,10 @@ export const shellZh = {
     batchDeleteTargetTitle_one: "已选择的 {{count}} 个对话",
     batchDeleteTargetTitle_other: "已选择的 {{count}} 个对话",
     renameInputLabel: "重命名对话",
+    selectToggle: "多选对话",
+    exitSelectMode: "退出多选",
+    selectThreadAria: "选择对话「{{title}}」",
+    ...sidebarBulkMessagesZhCn,
     renameEmptyError: "对话标题不能为空",
     renameTooLongError: "对话标题不能超过 {{max}} 个字符",
     localLabel: "本地工作台",

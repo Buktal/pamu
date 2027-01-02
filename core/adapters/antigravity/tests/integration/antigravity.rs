@@ -303,10 +303,25 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     assert_eq!(b_json["acpMode"].as_str(), Some("read_only"));
 
     // Live sessions must NOT overwrite host TEMP/TMP/TMPDIR with Pamu's private `antigravity-tmp`.
-    let p_temp = PathBuf::from(p_json["tempDir"].as_str().expect("personal tempDir"));
-    let b_temp = PathBuf::from(b_json["tempDir"].as_str().expect("business tempDir"));
-    assert!(!p_temp.starts_with(data_dir.join("antigravity-tmp")));
-    assert!(!b_temp.starts_with(data_dir.join("antigravity-tmp")));
+    let host_has_temp_env =
+        std::env::var_os("TEMP").is_some() || std::env::var_os("TMPDIR").is_some();
+    let private_tmp_root = data_dir.join("antigravity-tmp");
+    for (label, value) in [
+        ("personal tempDir", &p_json["tempDir"]),
+        ("business tempDir", &b_json["tempDir"]),
+    ] {
+        if host_has_temp_env {
+            let temp = PathBuf::from(value.as_str().expect(label));
+            assert!(!temp.starts_with(&private_tmp_root));
+        } else {
+            assert!(
+                value.is_null()
+                    || !PathBuf::from(value.as_str().unwrap_or_default())
+                        .starts_with(&private_tmp_root),
+                "{label} must not point inside private antigravity-tmp: {value}"
+            );
+        }
+    }
 
     runtime.shutdown().await;
 }

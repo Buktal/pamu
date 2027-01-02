@@ -88,6 +88,8 @@ export interface SidebarWorkspaceListProps {
   attentionOnly: boolean;
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   multiSelectedThreadIds: ReadonlySet<string>;
   isMultiSelectMode: boolean;
   availableInstanceIds: ReadonlySet<string>;
@@ -104,6 +106,8 @@ export interface SidebarWorkspaceListProps {
     workspaceId: string | null,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
+  onToggleThreadSelection?: (thread: Thread, shiftKey: boolean) => void;
+  onManageThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
@@ -128,6 +132,8 @@ export function SidebarWorkspaceList({
   attentionOnly,
   activeWorkspaceId,
   activeThreadId,
+  selectionMode = false,
+  selectedThreadIds,
   multiSelectedThreadIds,
   isMultiSelectMode,
   availableInstanceIds,
@@ -140,6 +146,8 @@ export function SidebarWorkspaceList({
   onToggleCollapse,
   onShowMoreThreads,
   onSelectThread,
+  onToggleThreadSelection,
+  onManageThreadTags,
   onQuickNewThread,
   onReorderWorkspaces,
   onRequestRemoveWorkspace,
@@ -224,6 +232,8 @@ export function SidebarWorkspaceList({
               activeThreadId={
                 activeThreadGroupId === workspace.id ? activeThreadId : null
               }
+              selectionMode={selectionMode}
+              selectedThreadIds={selectedThreadIds}
               multiSelectedThreadIds={multiSelectedThreadIds}
               isMultiSelectMode={isMultiSelectMode}
               isSelectedWorkspace={
@@ -250,6 +260,8 @@ export function SidebarWorkspaceList({
                 attentionOnly ? NOOP_TOGGLE_COLLAPSE : onToggleCollapse
               }
               onSelectThread={handleSelectThread}
+              onToggleThreadSelection={onToggleThreadSelection}
+              onManageThreadTags={onManageThreadTags}
               onQuickNewThread={onQuickNewThread}
               onManageWorktrees={openManagedWorktreesDialog}
               onRelocate={relocateWorkspaceFromSidebar}
@@ -276,6 +288,8 @@ export function SidebarWorkspaceList({
                 ? activeThreadId
                 : null
             }
+            selectionMode={selectionMode}
+            selectedThreadIds={selectedThreadIds}
             isCollapsed={
               attentionOnly
                 ? false
@@ -290,6 +304,8 @@ export function SidebarWorkspaceList({
               attentionOnly ? NOOP_TOGGLE_COLLAPSE : onToggleCollapse
             }
             onSelectThread={onSelectThread}
+            onToggleThreadSelection={onToggleThreadSelection}
+            onManageThreadTags={onManageThreadTags}
             onRenameThread={onRenameThread}
             onTogglePinThread={onTogglePinThread}
             onArchiveThread={onArchiveThread}
