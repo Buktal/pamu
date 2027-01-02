@@ -261,6 +261,337 @@ fn validate_git_ref_arg_blocks_flag_injection_and_invalid_chars() {
     assert!(validate_git_ref_arg("base branch", "main\nHEAD").is_err());
 }
 
+/// Runs a `git` command in `dir` and asserts that it exits successfully.
+fn run_git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .expect("spawn git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// Initializes a temporary Git repository on `main` with two commits and returns `(tempdir, ws_id, roots, cli)`.
+fn setup_git_context_fixture() -> (
+    tempfile::TempDir,
+    uuid::Uuid,
+    crate::workspace::WorkspaceRoots,
+    crate::git::cli::GitCli,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.name", "Test"]);
+    run_git(&repo, &["config", "user.email", "test@example.com"]);
+    std::fs::write(repo.join("base.txt"), "base-v1\n").unwrap();
+    run_git(&repo, &["add", "base.txt"]);
+    run_git(&repo, &["commit", "-m", "chore: initial commit"]);
+    std::fs::write(repo.join("head.txt"), "head-v1\n").unwrap();
+    run_git(&repo, &["add", "head.txt"]);
+    run_git(
+        &repo,
+        &["commit", "-m", "feat: add head file\n\nDetailed body."],
+    );
+    let ws_id = uuid::Uuid::new_v4();
+    let roots = crate::workspace::WorkspaceRoots::in_memory([(ws_id, repo)]);
+    let cli = crate::git::cli::GitCli::new(crate::git::cli::GitBinaryPolicy::Auto);
+    (dir, ws_id, roots, cli)
+}
+
+/// Constructs a `GenerateCommitMessageRequest` with the requested scope flags.
+fn commit_context_request(
+    workspace_id: uuid::Uuid,
+    include_unstaged: bool,
+    amend: bool,
+) -> super::GenerateCommitMessageRequest {
+    super::GenerateCommitMessageRequest {
+        request_id: uuid::Uuid::new_v4(),
+        workspace_id,
+        worktree_path: None,
+        include_unstaged,
+        amend,
+        instance_id: None,
+        model_id: None,
+        reasoning_effort: None,
+    }
+}
+
+/// Constructs a `GeneratePullRequestDraftRequest` targeting `base_branch`.
+fn pr_context_request(
+    workspace_id: uuid::Uuid,
+    base_branch: &str,
+) -> super::GeneratePullRequestDraftRequest {
+    super::GeneratePullRequestDraftRequest {
+        request_id: uuid::Uuid::new_v4(),
+        workspace_id,
+        worktree_path: None,
+        base_branch: base_branch.to_string(),
+        target_remote: None,
+        instance_id: None,
+        model_id: None,
+        reasoning_effort: None,
+        locale: None,
+    }
+}
+
+/// Verifies `collect_commit_context` handles empty diffs, staged-only, unstaged + untracked,
+/// and amend scopes while preserving exact `HEAD -> staged -> unstaged -> untracked` ordering.
+#[tokio::test]
+async fn collect_commit_context_preserves_field_ordering_and_empty_error() {
+    use super::git_context::collect_commit_context;
+    use crate::{RuntimeError, error::GitError};
+    use tokio_util::sync::CancellationToken;
+
+    let (dir, ws_id, roots, cli) = setup_git_context_fixture();
+    let repo = dir.path().join("repo");
+    let cancel = CancellationToken::new();
+
+    // Clean tree with no staged changes must fail with a command error.
+    let empty_err = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, false, false),
+        &cancel,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        empty_err,
+        RuntimeError::Git(GitError::CommandFailed(_))
+    ));
+
+    // Stage one file and verify staged-only scope.
+    std::fs::write(repo.join("staged.txt"), "staged-line\n").unwrap();
+    run_git(&repo, &["add", "staged.txt"]);
+    let staged = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, false, false),
+        &cancel,
+    )
+    .await
+    .unwrap();
+    assert_eq!(staged.branch.as_deref(), Some("main"));
+    assert_eq!(
+        staged.recent_subjects,
+        vec!["feat: add head file", "chore: initial commit"]
+    );
+    assert_eq!(staged.amend_previous_message, None);
+    assert!(staged.diff_stat.contains("staged.txt"));
+    assert!(staged.diff_patch.contains("+staged-line"));
+
+    // Add an unstaged modification and an untracked file.
+    std::fs::write(repo.join("base.txt"), "base-v2\n").unwrap();
+    std::fs::write(repo.join("untracked.txt"), "untracked-body\n").unwrap();
+    let unstaged = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, true, false),
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let stat_staged = unstaged.diff_stat.find("staged.txt").unwrap();
+    let stat_unstaged = unstaged.diff_stat.find("base.txt").unwrap();
+    assert!(
+        stat_staged < stat_unstaged,
+        "staged stat must precede unstaged stat"
+    );
+    let patch_staged = unstaged.diff_patch.find("+staged-line").unwrap();
+    let patch_unstaged = unstaged.diff_patch.find("+base-v2").unwrap();
+    let patch_untracked = unstaged.diff_patch.find("+++ b/untracked.txt").unwrap();
+    assert!(patch_staged < patch_unstaged && patch_unstaged < patch_untracked);
+
+    // Enable amend and verify HEAD -> staged -> unstaged -> untracked ordering.
+    let amend = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, true, true),
+        &cancel,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        amend.amend_previous_message.as_deref(),
+        Some("feat: add head file\n\nDetailed body.")
+    );
+    let stat_head = amend.diff_stat.find("head.txt").unwrap();
+    let stat_staged = amend.diff_stat.find("staged.txt").unwrap();
+    let stat_unstaged = amend.diff_stat.find("base.txt").unwrap();
+    assert!(stat_head < stat_staged && stat_staged < stat_unstaged);
+    let patch_head = amend.diff_patch.find("+head-v1").unwrap();
+    let patch_staged = amend.diff_patch.find("+staged-line").unwrap();
+    let patch_unstaged = amend.diff_patch.find("+base-v2").unwrap();
+    let patch_untracked = amend.diff_patch.find("+++ b/untracked.txt").unwrap();
+    assert!(
+        patch_head < patch_staged
+            && patch_staged < patch_unstaged
+            && patch_unstaged < patch_untracked
+    );
+}
+
+/// Verifies `collect_pr_context` collects commit log, diff stat, lockfile-filtered patch, and PR
+/// template, and returns typed errors on empty diffs and detached `HEAD`.
+#[tokio::test]
+async fn collect_pr_context_collects_fields_and_handles_empty_and_detached_head() {
+    use super::git_context::collect_pr_context;
+    use crate::{RuntimeError, error::GitError};
+    use tokio_util::sync::CancellationToken;
+
+    let (dir, ws_id, roots, cli) = setup_git_context_fixture();
+    let repo = dir.path().join("repo");
+    let cancel = CancellationToken::new();
+
+    std::fs::create_dir_all(repo.join(".github")).unwrap();
+    std::fs::write(
+        repo.join(".github/pull_request_template.md"),
+        "## Summary\n- fill me in\n",
+    )
+    .unwrap();
+    run_git(&repo, &["add", ".github/pull_request_template.md"]);
+    run_git(&repo, &["commit", "-m", "docs: add pr template"]);
+
+    // On `main` with no diff against `main`, PR context must return a command error.
+    let empty_err = collect_pr_context(&roots, &cli, &pr_context_request(ws_id, "main"), &cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        empty_err,
+        RuntimeError::Git(GitError::CommandFailed(_))
+    ));
+
+    // Create a feature branch with both a code change and a lockfile change.
+    run_git(&repo, &["checkout", "-b", "feat/parallel-git"]);
+    std::fs::write(repo.join("feature.rs"), "pub fn ready() -> bool { true }\n").unwrap();
+    std::fs::write(repo.join("Cargo.lock"), "# lockfile noise\n").unwrap();
+    run_git(&repo, &["add", "feature.rs", "Cargo.lock"]);
+    run_git(&repo, &["commit", "-m", "feat: add parallel collector"]);
+
+    let pr = collect_pr_context(&roots, &cli, &pr_context_request(ws_id, "main"), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(pr.head_branch, "feat/parallel-git");
+    assert_eq!(pr.base_branch, "main");
+    assert!(pr.commit_log.contains("feat: add parallel collector"));
+    assert!(pr.diff_stat.contains("feature.rs"));
+    assert!(pr.diff_stat.contains("Cargo.lock"));
+    assert!(pr.diff_patch.contains("pub fn ready()"));
+    assert!(!pr.diff_patch.contains("# lockfile noise"));
+    assert_eq!(pr.pr_template.as_deref(), Some("## Summary\n- fill me in"));
+
+    // Detached HEAD must fail with `GitError::DetachedHead`.
+    run_git(&repo, &["checkout", "--detach", "HEAD"]);
+    let detached_err =
+        collect_pr_context(&roots, &cli, &pr_context_request(ws_id, "main"), &cancel)
+            .await
+            .unwrap_err();
+    assert!(matches!(
+        detached_err,
+        RuntimeError::Git(GitError::DetachedHead)
+    ));
+}
+
+/// Verifies cancelling `CancellationToken` aborts both commit and PR context collection cleanly.
+#[tokio::test]
+async fn collect_context_respects_cancellation_token() {
+    use super::git_context::{collect_commit_context, collect_pr_context};
+    use crate::{RuntimeError, error::RuntimeCoreError};
+    use tokio_util::sync::CancellationToken;
+
+    let (_dir, ws_id, roots, cli) = setup_git_context_fixture();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let commit_err = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, true, true),
+        &cancel,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        commit_err,
+        RuntimeError::Core(RuntimeCoreError::TextGenerationCancelled)
+    ));
+
+    let pr_err = collect_pr_context(&roots, &cli, &pr_context_request(ws_id, "main"), &cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        pr_err,
+        RuntimeError::Core(RuntimeCoreError::TextGenerationCancelled)
+    ));
+}
+
+/// Multi-file repository test exercising full amend + unstaged commit context and PR context
+/// collection; also serves as the latency benchmark target under `PAMU_GIT_BINARY` wrappers.
+#[tokio::test]
+async fn collect_context_multi_file_repo_latency_probe() {
+    use super::git_context::{collect_commit_context, collect_pr_context};
+    use std::time::Instant;
+    use tokio_util::sync::CancellationToken;
+
+    let (dir, ws_id, roots, cli) = setup_git_context_fixture();
+    let repo = dir.path().join("repo");
+    let cancel = CancellationToken::new();
+
+    std::fs::create_dir_all(repo.join(".github")).unwrap();
+    std::fs::write(
+        repo.join(".github/pull_request_template.md"),
+        "## Changes\n- summary\n",
+    )
+    .unwrap();
+    run_git(&repo, &["add", ".github/pull_request_template.md"]);
+    run_git(&repo, &["commit", "-m", "docs: add template"]);
+
+    run_git(&repo, &["checkout", "-b", "feat/multi-file"]);
+    for idx in 0..8 {
+        std::fs::write(
+            repo.join(format!("mod_{idx}.rs")),
+            format!("pub fn f{idx}() -> usize {{ {idx} }}\n"),
+        )
+        .unwrap();
+    }
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "feat: add multi-file modules"]);
+
+    std::fs::write(repo.join("mod_0.rs"), "pub fn f0() -> usize { 100 }\n").unwrap();
+    run_git(&repo, &["add", "mod_0.rs"]);
+    std::fs::write(repo.join("mod_1.rs"), "pub fn f1() -> usize { 101 }\n").unwrap();
+    std::fs::write(repo.join("scratch.txt"), "untracked preview\n").unwrap();
+
+    // Warm repository geometry cache so timing reflects only context-collection queries.
+    let _ = cli.resolve_repository_async(&repo).await.unwrap();
+
+    let commit_start = Instant::now();
+    let commit_ctx = collect_commit_context(
+        &roots,
+        &cli,
+        &commit_context_request(ws_id, true, true),
+        &cancel,
+    )
+    .await
+    .unwrap();
+    let commit_elapsed = commit_start.elapsed();
+    assert!(commit_ctx.diff_patch.contains("+++ b/scratch.txt"));
+
+    let pr_start = Instant::now();
+    let pr_ctx = collect_pr_context(&roots, &cli, &pr_context_request(ws_id, "main"), &cancel)
+        .await
+        .unwrap();
+    let pr_elapsed = pr_start.elapsed();
+    assert_eq!(pr_ctx.head_branch, "feat/multi-file");
+    assert!(pr_ctx.pr_template.is_some());
+
+    eprintln!(
+        "git_context latency probe: commit_ms={}, pr_ms={}",
+        commit_elapsed.as_millis(),
+        pr_elapsed.as_millis()
+    );
+}
+
 /// Recording fake provider adapter capturing prompts sent to `ProviderAdapter::generate_text`.
 struct RecordingTextGenAdapter {
     id: &'static str,

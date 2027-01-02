@@ -271,6 +271,14 @@ async fn collect_untracked_previews(
     Ok(previews)
 }
 
+/// Builds `git` patch arguments by appending `LOCKFILE_EXCLUDE_PATHSPECS` to `prefix`.
+fn build_patch_args<'a>(prefix: &[&'a str]) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(prefix.len() + LOCKFILE_EXCLUDE_PATHSPECS.len());
+    args.extend_from_slice(prefix);
+    args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
+    args
+}
+
 /// Collects bounded working-tree/staged/amend diff context for commit message generation.
 pub(super) async fn collect_commit_context(
     roots: &WorkspaceRoots,
@@ -290,59 +298,80 @@ pub(super) async fn collect_commit_context(
         .map_err(map_unavailable)?;
     let root = &repo.repo_root;
 
-    let branch = run_git_text_optional(
-        cli,
-        root,
-        &["symbolic-ref", "--short", "HEAD"],
-        512,
-        cancel,
-        false,
-    )
-    .await?
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty());
-
     let limit_arg = GIT_AI_RECENT_SUBJECTS_LIMIT.to_string();
-    let recent_subjects = run_git_text_optional(
-        cli,
-        root,
-        &["log", "-n", &limit_arg, "--format=%s"],
-        4096,
-        cancel,
-        false,
-    )
-    .await?
-    .map(|raw| {
-        raw.lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>()
-    })
-    .unwrap_or_default();
-
-    let amend_previous_message = if request.amend {
-        run_git_text_optional(
-            cli,
-            root,
-            &["log", "-1", "--format=%B"],
-            4096,
-            cancel,
-            false,
+    let branch_fut = async {
+        Ok::<_, RuntimeError>(
+            run_git_text_optional(
+                cli,
+                root,
+                &["symbolic-ref", "--short", "HEAD"],
+                512,
+                cancel,
+                false,
+            )
+            .await?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         )
-        .await?
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    } else {
-        None
+    };
+    let subjects_fut = async {
+        Ok::<_, RuntimeError>(
+            run_git_text_optional(
+                cli,
+                root,
+                &["log", "-n", &limit_arg, "--format=%s"],
+                4096,
+                cancel,
+                false,
+            )
+            .await?
+            .map(|raw| {
+                raw.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+        )
+    };
+    let amend_msg_fut = async {
+        if request.amend {
+            Ok::<_, RuntimeError>(
+                run_git_text_optional(
+                    cli,
+                    root,
+                    &["log", "-1", "--format=%B"],
+                    4096,
+                    cancel,
+                    false,
+                )
+                .await?
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            )
+        } else {
+            Ok(None)
+        }
+    };
+    let diffs_fut = collect_commit_diffs(cli, root, request, cancel);
+    let untracked_fut = async {
+        if request.include_unstaged {
+            collect_untracked_previews(cli, root, cancel).await
+        } else {
+            Ok(String::new())
+        }
     };
 
-    let (stat_raw, mut patch_raw) = collect_commit_diffs(cli, root, request, cancel).await?;
-    if request.include_unstaged {
-        let untracked = collect_untracked_previews(cli, root, cancel).await?;
-        if !untracked.is_empty() {
-            patch_raw.push_str(&untracked);
-        }
+    let (branch, recent_subjects, amend_previous_message, (stat_raw, mut patch_raw), untracked) = tokio::try_join!(
+        branch_fut,
+        subjects_fut,
+        amend_msg_fut,
+        diffs_fut,
+        untracked_fut,
+    )?;
+    if !untracked.is_empty() {
+        patch_raw.push_str(&untracked);
     }
     if stat_raw.trim().is_empty() && patch_raw.trim().is_empty() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -358,7 +387,7 @@ pub(super) async fn collect_commit_context(
     })
 }
 
-/// Collects one diff/show scope's `--stat` summary and lockfile-filtered unified patch.
+/// Collects one diff/show scope's `--stat` summary and lockfile-filtered unified patch concurrently.
 async fn collect_diff_scope(
     cli: &GitCli,
     root: &Path,
@@ -368,26 +397,24 @@ async fn collect_diff_scope(
     patch_base_args: &[&str],
     cancel: &CancellationToken,
 ) -> Result<(Option<String>, Option<String>), RuntimeError> {
-    let stat = run_git_text_required(
+    let patch_args = build_patch_args(patch_base_args);
+    let stat_fut = run_git_text_required(
         cli,
         root,
         stat_label,
         stat_args,
         GIT_AI_STAT_MAX_BYTES,
         cancel,
-    )
-    .await?;
-    let mut patch_args = patch_base_args.to_vec();
-    patch_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-    let patch = run_git_text_required(
+    );
+    let patch_fut = run_git_text_required(
         cli,
         root,
         patch_label,
         &patch_args,
         GIT_AI_DIFF_MAX_BYTES,
         cancel,
-    )
-    .await?;
+    );
+    let (stat, patch) = tokio::try_join!(stat_fut, patch_fut)?;
     Ok((
         (!stat.trim().is_empty()).then_some(stat),
         (!patch.trim().is_empty()).then_some(patch),
@@ -401,34 +428,32 @@ async fn collect_commit_diffs(
     request: &GenerateCommitMessageRequest,
     cancel: &CancellationToken,
 ) -> Result<(String, String), RuntimeError> {
-    let mut stat_parts = Vec::new();
-    let mut patch_parts = Vec::new();
-
-    if request.amend {
-        let (stat, patch) = collect_diff_scope(
-            cli,
-            root,
-            "git show --stat HEAD",
-            &["show", "--stat", "--format=", "HEAD"],
-            "git show HEAD",
-            &[
-                "show",
-                "--format=",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "HEAD",
-                "--",
-                ".",
-            ],
-            cancel,
-        )
-        .await?;
-        stat_parts.extend(stat);
-        patch_parts.extend(patch);
-    }
-
-    let (staged_stat, staged_patch) = collect_diff_scope(
+    let head_fut = async {
+        if request.amend {
+            collect_diff_scope(
+                cli,
+                root,
+                "git show --stat HEAD",
+                &["show", "--stat", "--format=", "HEAD"],
+                "git show HEAD",
+                &[
+                    "show",
+                    "--format=",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "HEAD",
+                    "--",
+                    ".",
+                ],
+                cancel,
+            )
+            .await
+        } else {
+            Ok((None, None))
+        }
+    };
+    let staged_fut = collect_diff_scope(
         cli,
         root,
         "git diff --cached --stat",
@@ -444,32 +469,43 @@ async fn collect_commit_diffs(
             ".",
         ],
         cancel,
-    )
-    .await?;
-    stat_parts.extend(staged_stat);
-    patch_parts.extend(staged_patch);
+    );
+    let unstaged_fut = async {
+        if request.include_unstaged {
+            collect_diff_scope(
+                cli,
+                root,
+                "git diff --stat",
+                &["diff", "--stat"],
+                "git diff",
+                &[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--",
+                    ".",
+                ],
+                cancel,
+            )
+            .await
+        } else {
+            Ok((None, None))
+        }
+    };
 
-    if request.include_unstaged {
-        let (unstaged_stat, unstaged_patch) = collect_diff_scope(
-            cli,
-            root,
-            "git diff --stat",
-            &["diff", "--stat"],
-            "git diff",
-            &[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--",
-                ".",
-            ],
-            cancel,
-        )
-        .await?;
-        stat_parts.extend(unstaged_stat);
-        patch_parts.extend(unstaged_patch);
-    }
+    let ((head_stat, head_patch), (staged_stat, staged_patch), (unstaged_stat, unstaged_patch)) =
+        tokio::try_join!(head_fut, staged_fut, unstaged_fut)?;
+
+    // Preserve exact HEAD -> staged -> unstaged ordering in joined output.
+    let stat_parts: Vec<String> = [head_stat, staged_stat, unstaged_stat]
+        .into_iter()
+        .flatten()
+        .collect();
+    let patch_parts: Vec<String> = [head_patch, staged_patch, unstaged_patch]
+        .into_iter()
+        .flatten()
+        .collect();
     Ok((stat_parts.join("\n"), patch_parts.join("\n")))
 }
 
@@ -571,51 +607,36 @@ pub(super) async fn collect_pr_context(
         .map_err(map_unavailable)?;
     let root = &repo.repo_root;
 
-    let head_branch = run_git_text_optional(
-        cli,
-        root,
-        &["symbolic-ref", "--short", "HEAD"],
-        512,
-        cancel,
-        false,
-    )
-    .await?
-    .map(|s| s.trim().to_string())
-    .filter(|s| !s.is_empty())
-    .ok_or(RuntimeError::Git(GitError::DetachedHead))?;
-
-    let base_ref = resolve_pr_base_ref(
+    // Stage 1: resolve HEAD branch and base ref concurrently so detached HEAD aborts before diffs/template I/O.
+    let head_branch_fut = async {
+        run_git_text_optional(
+            cli,
+            root,
+            &["symbolic-ref", "--short", "HEAD"],
+            512,
+            cancel,
+            false,
+        )
+        .await?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or(RuntimeError::Git(GitError::DetachedHead))
+    };
+    let base_ref_fut = resolve_pr_base_ref(
         cli,
         root,
         base_branch,
         request.target_remote.as_deref(),
         cancel,
-    )
-    .await?;
+    );
+    let (head_branch, base_ref) = tokio::try_join!(head_branch_fut, base_ref_fut)?;
+
+    // Stage 2: overlap commit log, diff stat, lockfile-filtered diff patch, and PR template read.
     let log_range = format!("{base_ref}..HEAD");
     let diff_range = format!("{base_ref}...HEAD");
-
-    let commit_log = run_git_text_required(
-        cli,
-        root,
-        "git log",
-        &["log", "--format=%h %s%n%b", "--end-of-options", &log_range],
-        GIT_AI_COMMIT_LOG_MAX_BYTES,
-        cancel,
-    )
-    .await?;
-
-    let diff_stat = run_git_text_required(
-        cli,
-        root,
-        "git diff --stat",
-        &["diff", "--stat", "--end-of-options", &diff_range],
-        GIT_AI_STAT_MAX_BYTES,
-        cancel,
-    )
-    .await?;
-
-    let mut diff_args = vec![
+    let log_args = ["log", "--format=%h %s%n%b", "--end-of-options", &log_range];
+    let diff_stat_args = ["diff", "--stat", "--end-of-options", &diff_range];
+    let diff_args = build_patch_args(&[
         "diff",
         "--no-color",
         "--no-ext-diff",
@@ -624,24 +645,46 @@ pub(super) async fn collect_pr_context(
         &diff_range,
         "--",
         ".",
-    ];
-    diff_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-    let diff_patch = run_git_text_required(
+    ]);
+    let commit_log_fut = run_git_text_required(
+        cli,
+        root,
+        "git log",
+        &log_args,
+        GIT_AI_COMMIT_LOG_MAX_BYTES,
+        cancel,
+    );
+    let diff_stat_fut = run_git_text_required(
+        cli,
+        root,
+        "git diff --stat",
+        &diff_stat_args,
+        GIT_AI_STAT_MAX_BYTES,
+        cancel,
+    );
+    let diff_patch_fut = run_git_text_required(
         cli,
         root,
         "git diff",
         &diff_args,
         GIT_AI_DIFF_MAX_BYTES,
         cancel,
-    )
-    .await?;
+    );
+    let pr_template_fut =
+        async { Ok::<_, RuntimeError>(read_repo_pr_template(root.to_path_buf()).await) };
+
+    let (commit_log, diff_stat, diff_patch, pr_template) = tokio::try_join!(
+        commit_log_fut,
+        diff_stat_fut,
+        diff_patch_fut,
+        pr_template_fut
+    )?;
 
     if commit_log.trim().is_empty() && diff_stat.trim().is_empty() && diff_patch.trim().is_empty() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             "No commits or changes found between base branch and HEAD".into(),
         )));
     }
-    let pr_template = read_repo_pr_template(root.to_path_buf()).await;
 
     Ok(PullRequestGenerationContext {
         head_branch,
