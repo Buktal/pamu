@@ -39,9 +39,11 @@ import { Input } from "@/components/ui/input";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import {
+  formatPullRequestRef,
   isPullRequestHeadEqualBase,
   resolveChecksStateMeta,
   resolveEffectivePullRequestHeadBranch,
+  resolvePullRequestForgeKind,
   resolvePullRequestStateMeta,
   resolveReviewDecisionMeta,
   resolveUnavailableGuidance,
@@ -60,6 +62,10 @@ export function GitPullRequestExistingCard({
   );
   const reviewMeta = resolveReviewDecisionMeta(pullRequest.reviewDecision);
   const checksMeta = resolveChecksStateMeta(pullRequest.checksState);
+  const prRef = formatPullRequestRef(
+    pullRequest.number,
+    resolvePullRequestForgeKind(pullRequest),
+  );
 
   return (
     <div data-testid="pr-existing-card" className="flex flex-col gap-3">
@@ -75,7 +81,7 @@ export function GitPullRequestExistingCard({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 font-mono text-sm font-medium text-muted-foreground">
-              #{pullRequest.number}
+              {prRef}
             </span>
             <span className="min-w-0 truncate text-base font-medium text-foreground">
               {pullRequest.title}
@@ -128,6 +134,7 @@ export function GitPullRequestUnavailableSection({
     prepare.unavailableReason,
     prepare.host,
     prepare.compareUrl,
+    prepare.forgeKind,
   );
   const isUnsupportedHost = prepare.unavailableReason === "unsupported_host";
 
@@ -414,7 +421,9 @@ function GitPullRequestCreateErrorAlert({
   const showPermissionRecheck =
     createErrorCode === "pull_request_permission_denied" ||
     createErrorCode === "pull_request_gh_unauthenticated" ||
-    createErrorCode === "pull_request_gh_not_installed";
+    createErrorCode === "pull_request_gh_not_installed" ||
+    createErrorCode === "pull_request_glab_unauthenticated" ||
+    createErrorCode === "pull_request_glab_not_installed";
 
   return (
     <StatusAlert
@@ -704,10 +713,17 @@ export function GitPullRequestSuccessCard({
 }) {
   const { t } = useTranslation();
   const pr = result.pullRequest;
+  const forgeKind = resolvePullRequestForgeKind(pr);
+  const isGitLab = forgeKind === "gitlab";
+  const prRef = formatPullRequestRef(pr.number, forgeKind);
   const titleKey =
     result.outcome === "opened_existing"
-      ? "pullRequests.createSuccessExistingTitle"
-      : "pullRequests.createSuccessCreatedTitle";
+      ? isGitLab
+        ? "pullRequests.createSuccessExistingMrTitle"
+        : "pullRequests.createSuccessExistingTitle"
+      : isGitLab
+        ? "pullRequests.createSuccessCreatedMrTitle"
+        : "pullRequests.createSuccessCreatedTitle";
 
   return (
     <div data-testid="pr-create-success" className="flex flex-col gap-3">
@@ -721,7 +737,7 @@ export function GitPullRequestSuccessCard({
       <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm font-medium text-muted-foreground">
-            #{pr.number}
+            {prRef}
           </span>
           <span className="truncate text-base font-medium text-foreground">
             {pr.title}

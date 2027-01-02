@@ -31,6 +31,7 @@ use super::{
         ActiveCreationRegistry, WorktreeAddMode, WorktreeAddSpec, allocate_bucket_dir,
         ensure_active_managed_root, rollback_failed_creation, run_cancellable_worktree_add,
     },
+    fork_carry::{CarriedWorktreeTrees, apply_carried_trees_to_worktree},
     git_ops::{
         SourceRepo, choose_worktree_branch_name, probe_dirty_status, resolve_source_repo,
         resolve_start_commit_and_merge_base, set_merge_base_config, unlock_worktree_best_effort,
@@ -111,6 +112,7 @@ struct AdmittedCreationContext<'a> {
     start_commit: &'a str,
     merge_base: &'a str,
     branch_name: &'a str,
+    carried_trees: Option<&'a CarriedWorktreeTrees>,
     cancel: &'a CancellationToken,
 }
 
@@ -238,6 +240,28 @@ impl ManagedWorktreeService {
         request: CreateManagedWorktreeRequest,
         parent_cancel: Option<&CancellationToken>,
     ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
+        self.create_cancellable_internal(request, parent_cancel, None)
+            .await
+    }
+
+    /// Creates one managed worktree and materializes pre-captured `(working_tree, staged_tree)`
+    /// with repository hooks suppressed and atomic rollback on any failure.
+    pub(crate) async fn create_with_carried_trees(
+        &self,
+        request: CreateManagedWorktreeRequest,
+        carried_trees: CarriedWorktreeTrees,
+    ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
+        self.create_cancellable_internal(request, None, Some(carried_trees))
+            .await
+    }
+
+    /// Shared creation driver supporting optional parent cancellation and two-tree carry materialization.
+    async fn create_cancellable_internal(
+        &self,
+        request: CreateManagedWorktreeRequest,
+        parent_cancel: Option<&CancellationToken>,
+        carried_trees: Option<CarriedWorktreeTrees>,
+    ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let workspace_path = self
             .inner
@@ -273,6 +297,7 @@ impl ManagedWorktreeService {
             start_commit: &start_commit,
             merge_base: &merge_base,
             branch_name: &branch_name,
+            carried_trees: carried_trees.as_ref(),
             cancel: &cancel_handle,
         };
         self.settle_creation_outcome(operation_id, self.execute_admitted_creation(ctx).await)
@@ -404,9 +429,10 @@ impl ManagedWorktreeService {
         ))
     }
 
-    /// Runs branch precheck and `git worktree add` under strict `worktree_admin -> read_common_dir -> branch`,
-    /// drops `branch` and `read_common_dir`, writes `pamu-merge-base` under a brief `write_common_dir`,
-    /// then unlocks and verifies the linked worktree under `worktree_admin -> read_common_dir`.
+    /// Runs branch precheck, `git worktree add`, and optional two-tree carry under strict
+    /// `worktree_admin -> read_common_dir -> branch`, drops `branch` and `read_common_dir`,
+    /// writes `pamu-merge-base` under a brief `write_common_dir`, then unlocks and verifies
+    /// the linked worktree under `worktree_admin -> read_common_dir`.
     async fn add_configure_and_verify_worktree(
         &self,
         ctx: &AdmittedCreationContext<'_>,
@@ -416,67 +442,15 @@ impl ManagedWorktreeService {
         let worktree_admin_guard = self
             .lock_worktree_admin(&ctx.source.git_common_dir_key)
             .await;
-        let common_read = self.read_common_dir(&ctx.source.git_common_dir_key).await;
-        let branch_guard = self
-            .lock_branch(&ctx.source.git_common_dir_key, ctx.branch_name)
-            .await;
 
-        let cli_check = Arc::clone(&self.inner.cli);
-        let common_dir_check = ctx.source.git_common_dir.clone();
-        let branch_check = ctx.branch_name.to_string();
-        let branch_exists = match self
-            .run_blocking("worktree branch precheck failed", move || {
-                super::git_ops::local_branch_exists(&cli_check, &common_dir_check, &branch_check)
-            })
-            .await
-        {
-            Ok(exists) => exists,
-            Err(err) => {
-                drop(branch_guard);
-                drop(common_read);
-                drop(worktree_admin_guard);
-                self.rollback_creation_cleanly(ctx.source, bucket_dir, worktree_path, None)
-                    .await;
-                return Err(err);
-            }
-        };
-        if branch_exists {
-            drop(branch_guard);
-            drop(common_read);
+        let (stage_result, created_branch) = self
+            .add_and_materialize_worktree_under_locks(ctx, worktree_path)
+            .await;
+        if let Err(err) = stage_result {
             drop(worktree_admin_guard);
-            self.rollback_creation_cleanly(ctx.source, bucket_dir, worktree_path, None)
+            let rollback_branch = created_branch.then_some(ctx.branch_name);
+            self.rollback_creation_cleanly(ctx.source, bucket_dir, worktree_path, rollback_branch)
                 .await;
-            return Err(RuntimeError::Worktree(
-                crate::error::WorktreeError::BranchAlreadyExists,
-            ));
-        }
-
-        let add_result = run_cancellable_worktree_add(WorktreeAddSpec {
-            cli: &self.inner.cli,
-            source: ctx.source,
-            operation_id: ctx.operation_id,
-            mode: WorktreeAddMode::CreateBranch {
-                branch_name: ctx.branch_name,
-                start_commit: ctx.start_commit,
-            },
-            worktree_path,
-            timeout: self.inner.policy.create_timeout,
-            cancel: ctx.cancel,
-            registry: &self.inner.creations,
-        })
-        .await;
-        drop(branch_guard);
-        drop(common_read);
-
-        if let Err(err) = add_result {
-            drop(worktree_admin_guard);
-            self.rollback_creation_cleanly(
-                ctx.source,
-                bucket_dir,
-                worktree_path,
-                Some(ctx.branch_name),
-            )
-            .await;
             return Err(err);
         }
 
@@ -498,6 +472,83 @@ impl ManagedWorktreeService {
                 Err(err)
             }
         }
+    }
+
+    /// Performs branch collision precheck, `git worktree add`, and optional two-tree materialization
+    /// under the caller's `worktree_admin` guard (`worktree_admin -> read_common_dir -> branch`),
+    /// returning `(result, branch_may_exist)` for rollback safety.
+    async fn add_and_materialize_worktree_under_locks(
+        &self,
+        ctx: &AdmittedCreationContext<'_>,
+        worktree_path: &Path,
+    ) -> (Result<(), RuntimeError>, bool) {
+        let common_read = self.read_common_dir(&ctx.source.git_common_dir_key).await;
+        let branch_guard = self
+            .lock_branch(&ctx.source.git_common_dir_key, ctx.branch_name)
+            .await;
+
+        let cli_check = Arc::clone(&self.inner.cli);
+        let common_dir_check = ctx.source.git_common_dir.clone();
+        let branch_check = ctx.branch_name.to_string();
+        match self
+            .run_blocking("worktree branch precheck failed", move || {
+                super::git_ops::local_branch_exists(&cli_check, &common_dir_check, &branch_check)
+            })
+            .await
+        {
+            Ok(true) => {
+                return (
+                    Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists)),
+                    false,
+                );
+            }
+            Ok(false) => {}
+            Err(err) => return (Err(err), false),
+        }
+
+        let empty_hooks_dir = if ctx.carried_trees.is_some() {
+            match tempfile::Builder::new().prefix("pamu-no-hooks-").tempdir() {
+                Ok(dir) => Some(dir),
+                Err(err) => return (Err(RuntimeError::from(err)), false),
+            }
+        } else {
+            None
+        };
+
+        let add_result = run_cancellable_worktree_add(WorktreeAddSpec {
+            cli: &self.inner.cli,
+            source: ctx.source,
+            operation_id: ctx.operation_id,
+            mode: WorktreeAddMode::CreateBranch {
+                branch_name: ctx.branch_name,
+                start_commit: ctx.start_commit,
+                no_checkout: ctx.carried_trees.is_some(),
+                hooks_dir: empty_hooks_dir.as_ref().map(tempfile::TempDir::path),
+            },
+            worktree_path,
+            timeout: self.inner.policy.create_timeout,
+            cancel: ctx.cancel,
+            registry: &self.inner.creations,
+        })
+        .await;
+        drop(branch_guard);
+
+        let result = match (add_result, ctx.carried_trees, empty_hooks_dir.as_ref()) {
+            (Ok(()), Some(trees), Some(hooks_dir)) => {
+                let cli = Arc::clone(&self.inner.cli);
+                let wt_buf = worktree_path.to_path_buf();
+                let common_dir = ctx.source.git_common_dir.clone();
+                let trees = trees.clone();
+                let hooks_buf = hooks_dir.path().to_path_buf();
+                self.run_blocking("worktree carry apply failed", move || {
+                    apply_carried_trees_to_worktree(&cli, &wt_buf, &common_dir, &trees, &hooks_buf)
+                })
+                .await
+            }
+            (res, _, _) => res,
+        };
+        drop(common_read);
+        (result, true)
     }
 
     /// Writes `pamu-merge-base` under an ultra-brief `write_common_dir`, then unlocks and verifies under `read_common_dir`.
@@ -523,7 +574,7 @@ impl ManagedWorktreeService {
     }
 
     /// Reserves a fresh `<active_root>/<8-hex>/<repoName>` bucket directory and computes its execution path.
-    async fn allocate_creation_paths(
+    pub(super) async fn allocate_creation_paths(
         &self,
         active_root: &Path,
         source: &SourceRepo,
@@ -694,48 +745,23 @@ impl ManagedWorktreeService {
     }
 
     /// Acquires the repository-level `worktree_admin` mutex (highest tier of global lock DAG).
-    pub(super) async fn lock_worktree_admin(
-        &self,
-        git_common_dir_key: &str,
-    ) -> OwnedMutexGuard<()> {
-        self.inner
-            .git_locks
-            .lock_worktree_admin(git_common_dir_key)
-            .await
+    pub(super) async fn lock_worktree_admin(&self, key: &str) -> OwnedMutexGuard<()> {
+        self.inner.git_locks.lock_worktree_admin(key).await
     }
 
-    /// Acquires a shared read guard on `git_common_dir_key` following `worktree_admin -> common_dir`.
-    pub(super) async fn read_common_dir(
-        &self,
-        git_common_dir_key: &str,
-    ) -> OwnedRwLockReadGuard<()> {
-        self.inner
-            .git_locks
-            .read_common_dir(git_common_dir_key)
-            .await
+    /// Acquires a shared read guard on `key` following `worktree_admin -> common_dir`.
+    pub(super) async fn read_common_dir(&self, key: &str) -> OwnedRwLockReadGuard<()> {
+        self.inner.git_locks.read_common_dir(key).await
     }
 
-    /// Acquires an exclusive write guard on `git_common_dir_key` strictly for brief `.git/config` writes.
-    pub(super) async fn write_common_dir(
-        &self,
-        git_common_dir_key: &str,
-    ) -> OwnedRwLockWriteGuard<()> {
-        self.inner
-            .git_locks
-            .write_common_dir(git_common_dir_key)
-            .await
+    /// Acquires an exclusive write guard on `key` strictly for brief `.git/config` writes.
+    pub(super) async fn write_common_dir(&self, key: &str) -> OwnedRwLockWriteGuard<()> {
+        self.inner.git_locks.write_common_dir(key).await
     }
 
-    /// Acquires a branch-tier guard for `(git_common_dir_key, branch)` following `common_dir -> branch`.
-    pub(super) async fn lock_branch(
-        &self,
-        git_common_dir_key: &str,
-        branch: &str,
-    ) -> OwnedMutexGuard<()> {
-        self.inner
-            .git_locks
-            .lock_branch(git_common_dir_key, branch)
-            .await
+    /// Acquires a branch-tier guard for `(key, branch)` following `common_dir -> branch`.
+    pub(super) async fn lock_branch(&self, key: &str, branch: &str) -> OwnedMutexGuard<()> {
+        self.inner.git_locks.lock_branch(key, branch).await
     }
 
     /// Runs a blocking Git/filesystem task on Tokio's blocking pool with unified error mapping.

@@ -71,6 +71,11 @@ export function HomeView() {
     handleExecutionSettingsChange,
   } = useHomeComposerState();
 
+  const isPrCheckoutReady =
+    worktreeState.worktreeSelection.enabled &&
+    worktreeState.worktreeSelection.mode === "pr" &&
+    worktreeState.worktreeSelection.prReference.trim().length > 0;
+
   if (worktreeState.pendingCreation) {
     return (
       <WorktreeCreationStage
@@ -125,10 +130,12 @@ export function HomeView() {
             noticeText={noticeText}
             worktreeSelection={worktreeState.worktreeSelection}
             worktreeDisabled={busy}
+            allowPullRequestCheckout
             onChangeWorktreeSelection={(next) => {
               worktreeState.setWorktreeSelection(next);
               if (composerError) setComposerError(null);
             }}
+            onCheckoutPrNow={() => void handleCreateOrPrompt()}
             onSelectWorkspace={(id) => {
               selectWorkspace(id);
               setNoticeVisible(false);
@@ -202,7 +209,7 @@ export function HomeView() {
               }
             }}
             onSubmit={() => {
-              if (hasDraft) void handleCreateOrPrompt();
+              if (hasDraft || isPrCheckoutReady) void handleCreateOrPrompt();
             }}
             onPermissionModeChange={handlePermissionModeChange}
             onExecutionSettingsChange={handleExecutionSettingsChange}
@@ -222,7 +229,7 @@ export function HomeView() {
                         busy ||
                         workspaceMissing ||
                         !attachments.guard.canSubmit ||
-                        !hasDraft
+                        (!hasDraft && !isPrCheckoutReady)
                       }
                       onClick={() => void handleCreateOrPrompt()}
                       className="shrink-0 rounded-full"

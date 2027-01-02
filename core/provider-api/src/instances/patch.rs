@@ -1,17 +1,22 @@
 //! Secret-safe instance patch DTOs, runtime hydration context, validation helpers,
 //! and deterministic non-secret configuration fingerprinting.
 
-use std::{collections::HashSet, fmt, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::PathBuf,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    AcpDistributionKind, CustomModelConfig, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
-    MAX_CUSTOM_MODEL_EFFORT_LEVELS, MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS,
-    MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
+    AcpDistributionKind, CustomModelConfig, InstancePricingPolicy, MAX_ACP_COMMAND_ARGS,
+    MAX_CONFIG_PATH_LEN, MAX_CUSTOM_MODEL_EFFORT_LEVELS, MAX_CUSTOM_MODELS_PER_INSTANCE,
+    MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
     MAX_MODEL_PREFERENCES_PER_INSTANCE, ProviderAccentColor, ProviderConfig,
     ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX, default_true,
+    is_valid_cost_multiplier_bps, pricing::validate_custom_model_pricing,
 };
 use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
@@ -169,6 +174,8 @@ pub struct CreateProviderInstanceInput {
     #[serde(default)]
     pub favorite_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_multiplier_bps: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_password: Option<SecretFieldPatch>,
@@ -198,6 +205,13 @@ pub struct UpdateProviderInstanceInput {
     pub hidden_models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite_models: Option<Vec<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::util::double_option"
+    )]
+    #[specta(optional, type = Option<u32>)]
+    pub cost_multiplier_bps: Option<Option<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,6 +351,17 @@ pub trait ProviderInstanceResolver: Send + Sync {
     fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
         Vec::new()
     }
+
+    /// Resolves secret-free pricing overrides and loopback endpoint status for `instance_id`
+    /// without accessing OS credential vaults.
+    fn resolve_pricing_policy(&self, _instance_id: &str) -> Option<InstancePricingPolicy> {
+        None
+    }
+
+    /// Lists secret-free pricing policies for all configured instances without accessing OS secrets.
+    fn list_pricing_policies(&self) -> HashMap<String, InstancePricingPolicy> {
+        HashMap::new()
+    }
 }
 
 /// Validates an instance identifier against `^[a-zA-Z][a-zA-Z0-9_-]*$` with max length 64.
@@ -443,6 +468,13 @@ pub fn validate_provider_instance_config(
     }
     validate_model_preference_list(&instance.hidden_models, "hidden")?;
     validate_model_preference_list(&instance.favorite_models, "favorite")?;
+    if let Some(bps) = instance.cost_multiplier_bps
+        && !is_valid_cost_multiplier_bps(bps)
+    {
+        return Err(ProviderConfigValidationError::new(
+            "Provider instance cost multiplier must be between 100 and 1000000 basis points",
+        ));
+    }
     validate_provider_config(&instance.config)
 }
 
@@ -539,6 +571,8 @@ fn validate_custom_models(
                 ));
             }
         }
+        validate_custom_model_pricing(&model.pricing)
+            .map_err(ProviderConfigValidationError::new)?;
     }
     Ok(())
 }

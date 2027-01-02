@@ -146,7 +146,7 @@ pub async fn shell_acp_prepare_terminal_auth(
     let services = host.require_services()?;
     let status = services
         .runtime
-        .probe_instance(trimmed_id)
+        .probe_instance(trimmed_id, false)
         .await
         .map_err(HostCommandError::from)?;
 

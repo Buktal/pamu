@@ -4,7 +4,7 @@
  */
 
 import type { BatchThreadDeletePreview } from "@pamu/contracts";
-import { Trash2 } from "lucide-react";
+import { AlertTriangle, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -18,17 +18,21 @@ export interface BatchDeleteTarget {
   threadIds: string[];
 }
 
+export type BatchDeleteScope = "archived" | "active";
+
 export interface BatchThreadDeleteDialogBodyProps {
   target: BatchDeleteTarget;
+  scope?: BatchDeleteScope;
   preview: BatchThreadDeletePreview | null;
   loadingPreview: boolean;
   previewError: string | null;
-  sessionCount: number;
+  sessionCount?: number;
   onRetryPreview?: () => void;
 }
 
 interface BatchThreadDeleteDialogProps {
   target: BatchDeleteTarget | null;
+  scope?: BatchDeleteScope;
   onInspectImpact: (threadIds: string[]) => Promise<BatchThreadDeletePreview>;
   onConfirmDelete: (threadIds: string[]) => Promise<boolean>;
   onClose: () => void;
@@ -43,9 +47,10 @@ export function isBatchThreadDeleteConfirmDisabled(params: {
   return params.deleting || params.loadingPreview || params.sessionCount === 0;
 }
 
-// Renders the summary, preview status, and warning body for batch thread deletion.
+// Pure dialog body shared between BatchThreadDeleteDialog and static-markup unit tests.
 export function BatchThreadDeleteDialogBody({
   target,
+  scope = "archived",
   preview,
   loadingPreview,
   previewError,
@@ -53,6 +58,12 @@ export function BatchThreadDeleteDialogBody({
   onRetryPreview,
 }: BatchThreadDeleteDialogBodyProps) {
   const { t } = useTranslation();
+  const resolvedSessionCount =
+    sessionCount ?? preview?.threadCount ?? target.threadIds.length;
+  const isActiveScope = scope === "active";
+  const hasLiveWork =
+    preview !== null &&
+    (preview.activeTurnCount > 0 || preview.pendingInteractionCount > 0);
 
   return (
     <div className="flex flex-col gap-3 py-1">
@@ -92,23 +103,52 @@ export function BatchThreadDeleteDialogBody({
           </div>
         ) : preview ? (
           <span className="text-sm text-muted-foreground">
-            {t("batchDeleteDialog.archivedChatsCount", {
-              count: sessionCount,
-            })}{" "}
+            {isActiveScope
+              ? t("batchDeleteDialog.activeChatsCount", {
+                  count: resolvedSessionCount,
+                })
+              : t("batchDeleteDialog.archivedChatsCount", {
+                  count: resolvedSessionCount,
+                })}{" "}
             ·{" "}
             {t("batchDeleteDialog.summaryTurnsCount", {
               count: preview.totalLocalTurnCount,
             })}
           </span>
         ) : null}
+        {hasLiveWork && preview && (
+          <div
+            data-testid="batch-delete-live-work-warning"
+            className="mt-2 flex items-start gap-2 border-t border-border/50 pt-2 text-xs text-warning-surface-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {preview.activeTurnCount > 0 && (
+                <span>
+                  {t("batchDeleteDialog.activeTurnsWarning", {
+                    count: preview.activeTurnCount,
+                  })}
+                </span>
+              )}
+              {preview.pendingInteractionCount > 0 && (
+                <span>
+                  {t("batchDeleteDialog.pendingInteractionsWarning", {
+                    count: preview.pendingInteractionCount,
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-// Renders the aggregated impact confirmation dialog before permanently deleting multiple archived sessions.
+// Renders the aggregated impact confirmation dialog before permanently deleting multiple sessions.
 export function BatchThreadDeleteDialog({
   target,
+  scope = "archived",
   onInspectImpact,
   onConfirmDelete,
   onClose,
@@ -199,6 +239,8 @@ export function BatchThreadDeleteDialog({
     }
   };
 
+  const isActiveScope = scope === "active";
+
   return (
     <ConfirmDialog
       open={target !== null}
@@ -207,8 +249,16 @@ export function BatchThreadDeleteDialog({
       tone="destructive"
       icon={<Trash2 />}
       contentClassName="max-w-md"
-      title={t("batchDeleteDialog.title")}
-      description={t("batchDeleteDialog.description")}
+      title={
+        isActiveScope
+          ? t("batchDeleteDialog.activeTitle")
+          : t("batchDeleteDialog.title")
+      }
+      description={
+        isActiveScope
+          ? t("batchDeleteDialog.activeDescription")
+          : t("batchDeleteDialog.description")
+      }
       footer={
         <>
           <Button
@@ -250,6 +300,7 @@ export function BatchThreadDeleteDialog({
       {target && (
         <BatchThreadDeleteDialogBody
           target={target}
+          scope={scope}
           preview={preview}
           loadingPreview={loadingPreview}
           previewError={previewError}

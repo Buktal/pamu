@@ -37,11 +37,13 @@ export interface WorktreeCreationStageProps {
 // Resolves the i18n key corresponding to the current worktree creation phase.
 function creationStageTitleKey(
   phase: PendingWorktreeCreationState["phase"],
+  isPrCheckout: boolean,
 ):
   | "worktreeFlow.creationFailedTitle"
   | "worktreeFlow.creationCancelledTitle"
   | "worktreeFlow.creationRunningSetupTitle"
   | "worktreeFlow.creationStartingSessionTitle"
+  | "worktreeFlow.creationPrTitle"
   | "worktreeFlow.creationCreatingTitle" {
   switch (phase) {
     case "failed":
@@ -53,7 +55,9 @@ function creationStageTitleKey(
     case "starting_session":
       return "worktreeFlow.creationStartingSessionTitle";
     case "creating":
-      return "worktreeFlow.creationCreatingTitle";
+      return isPrCheckout
+        ? "worktreeFlow.creationPrTitle"
+        : "worktreeFlow.creationCreatingTitle";
   }
 }
 
@@ -72,7 +76,9 @@ function WorktreeCreationHeader({
   onSkipSetupWait?: () => void;
 }) {
   const { t } = useTranslation();
-  const title = t(creationStageTitleKey(creation.phase));
+  const title = t(
+    creationStageTitleKey(creation.phase, Boolean(creation.prReference)),
+  );
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -324,6 +330,16 @@ export function WorktreeCreationStage({
             <span className="rounded-md bg-surface px-2 py-0.5 font-mono">
               {creation.workspace.name}
             </span>
+            {creation.prReference && (
+              <span
+                data-testid="worktree-creation-pr-ref"
+                className="rounded-md bg-surface px-2 py-0.5 font-mono"
+              >
+                {t("worktreeFlow.creationPrRefMeta", {
+                  ref: creation.prReference,
+                })}
+              </span>
+            )}
             {creation.startRef && (
               <span className="rounded-md bg-surface px-2 py-0.5 font-mono">
                 {t("worktreeFlow.creationStartRefMeta", {

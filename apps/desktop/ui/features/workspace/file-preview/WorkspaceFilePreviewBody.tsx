@@ -3,6 +3,7 @@
  * Displays loading, error, binary/oversized-image cards, raster images with live dimensions,
  * >8 MiB truncation banners, rendered Markdown, safe sandboxed SVG `<img>`, and `<CodeView>`.
  */
+import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import {
   AlertCircle,
@@ -12,12 +13,13 @@ import {
   Info,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   CodeView,
-  type CodeViewReviewAnnotation,
+  type CodeViewDiffAnnotation,
+  type CodeViewFileAnnotation,
 } from "@/components/code-view";
 import { DocumentPreviewSurface } from "@/components/document-preview";
 import { EmptyState } from "@/components/EmptyState";
@@ -57,6 +59,13 @@ export interface WorkspaceFilePreviewBodyProps {
   targetLine?: { line: number; endLine?: number; nonce: number } | null;
   reviewComment?: CodeReviewCommentTarget | null;
   onDismissReviewComment?: () => void;
+  fileAnnotations?: readonly LineAnnotation<CodeViewDiffAnnotation>[];
+  renderFileAnnotation?: (
+    annotation: LineAnnotation<CodeViewDiffAnnotation>,
+  ) => ReactNode;
+  commentSelectedLineRange?: { start: number; end: number } | null;
+  enableLineComments?: boolean;
+  onFileLineCommentTrigger?: (range: SelectedLineRange) => void;
   imageDimensions: { width: number; height: number } | null;
   onImageDimensionsChange: (dims: { width: number; height: number }) => void;
   onChangeDraft?: (content: string) => void;
@@ -191,6 +200,28 @@ function PreviewFallbackCard({
   );
 }
 
+// Resolves the highlighted line range for `<CodeView type="file">`, prioritizing active comment selection.
+function resolvePreviewSelectedLineRange(params: {
+  commentSelectedLineRange: { start: number; end: number } | null;
+  reviewComment: CodeReviewCommentTarget | null;
+  targetLine: { line: number; endLine?: number; nonce: number } | null;
+}): { start: number; end: number } | null {
+  if (params.commentSelectedLineRange) return params.commentSelectedLineRange;
+  if (params.reviewComment?.startLine) {
+    return {
+      start: params.reviewComment.startLine,
+      end: params.reviewComment.endLine ?? params.reviewComment.startLine,
+    };
+  }
+  if (params.targetLine) {
+    return {
+      start: params.targetLine.line,
+      end: params.targetLine.endLine ?? params.targetLine.line,
+    };
+  }
+  return null;
+}
+
 // Renders non-UTF-8 read-only encoding and >8 MiB truncation banners above text previews.
 function PreviewReadOnlyBanners({
   encoding,
@@ -257,6 +288,11 @@ export function WorkspaceFilePreviewBody({
   targetLine = null,
   reviewComment = null,
   onDismissReviewComment,
+  fileAnnotations,
+  renderFileAnnotation,
+  commentSelectedLineRange = null,
+  enableLineComments = false,
+  onFileLineCommentTrigger,
   imageDimensions,
   onImageDimensionsChange,
   onChangeDraft,
@@ -274,7 +310,7 @@ export function WorkspaceFilePreviewBody({
     (state) => state.activeWorkspaceId,
   );
   const [codeViewerHandle, setCodeViewerHandle] = useState<CodeViewHandle<
-    CodeViewReviewAnnotation | undefined,
+    CodeViewFileAnnotation | undefined,
     undefined
   > | null>(null);
   const lastAppliedScrollKeyRef = useRef<string | null>(null);
@@ -462,19 +498,15 @@ export function WorkspaceFilePreviewBody({
           lineCount={classified.lineCount}
           wrapLines={wrapLines}
           showFileHeader={false}
-          selectedLineRange={
-            reviewComment?.startLine
-              ? {
-                  start: reviewComment.startLine,
-                  end: reviewComment.endLine ?? reviewComment.startLine,
-                }
-              : targetLine
-                ? {
-                    start: targetLine.line,
-                    end: targetLine.endLine ?? targetLine.line,
-                  }
-                : null
-          }
+          fileAnnotations={fileAnnotations}
+          renderFileAnnotation={renderFileAnnotation}
+          enableLineComments={enableLineComments}
+          onFileLineCommentTrigger={onFileLineCommentTrigger}
+          selectedLineRange={resolvePreviewSelectedLineRange({
+            commentSelectedLineRange,
+            reviewComment,
+            targetLine,
+          })}
           reviewAnnotation={
             reviewComment
               ? {

@@ -509,10 +509,10 @@ describe("first-class provider API Key, Base URL & presets", () => {
     );
   });
 
-  test("keeps all frontend preset env var pairs synchronized with backend endpoint.rs", () => {
+  test("keeps all frontend preset env var pairs synchronized with backend endpoint/resolve.rs", () => {
     const endpointRsPath = resolve(
       import.meta.dir,
-      "../../../core/adapters/support/src/auth/endpoint.rs",
+      "../../../core/adapters/support/src/auth/endpoint/resolve.rs",
     );
     const source = readFileSync(endpointRsPath, "utf8");
     const tableMatch = source.match(

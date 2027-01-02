@@ -381,6 +381,7 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
             source_thread_id: source.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -449,6 +450,7 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
             source_thread_id: source.id,
             up_to_turn_id: Some(turn1),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: Some("Branch From Turn 1".into()),
@@ -523,6 +525,7 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
             source_thread_id: unsupported_thread.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -543,6 +546,7 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
             source_thread_id: thread.id,
             up_to_turn_id: Some(turn1),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -578,6 +582,7 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
             source_thread_id: thread.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -629,6 +634,7 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
             source_thread_id: active_thread.id,
             up_to_turn_id: Some(completed_t1),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: Some("Historical Fork While Streaming".into()),
@@ -736,6 +742,7 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
             source_thread_id: thread_id,
             up_to_turn_id: Some(alpha_turn_id),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -753,6 +760,7 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
             source_thread_id: thread_id,
             up_to_turn_id: Some(beta_turn_id),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -778,6 +786,7 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
             source_thread_id: thread_id,
             up_to_turn_id: Some(beta_turn_id),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -837,6 +846,7 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
             source_thread_id: source.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: Some("fork/experiment-ok".into()),
             title: None,
@@ -874,6 +884,7 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
             source_thread_id: source.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: Some("fork/will-timeout".into()),
             title: None,
@@ -892,6 +903,7 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
             source_thread_id: source.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: Some("fork/will-fail".into()),
             title: None,
@@ -999,6 +1011,7 @@ async fn fork_clones_claimed_attachments_surviving_source_thread_deletion() {
             source_thread_id: source.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -1169,6 +1182,7 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
             source_thread_id: thread_id,
             up_to_turn_id: Some(alpha_turn_1),
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: None,
@@ -1188,6 +1202,7 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
                 source_thread_id: thread_id,
                 up_to_turn_id: Some(target_turn),
                 target: ForkThreadTarget::CurrentRoot,
+                carry_uncommitted_changes: false,
                 worktree_start_head: None,
                 worktree_branch_name: None,
                 title: None,
@@ -1202,4 +1217,595 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
     assert_eq!(recorded[1].up_to_turn_ordinal, Some(2));
     assert_eq!(recorded[2].up_to_turn_ordinal, None);
     runtime.shutdown().await;
+}
+
+/// Runs `git` with `-c protocol.file.allow=always` when needed (e.g., local submodule tests).
+fn run_git_allow_file(cwd: &Path, args: &[&str]) -> String {
+    let mut full_args = vec!["-c", "protocol.file.allow=always"];
+    full_args.extend_from_slice(args);
+    run_git(cwd, &full_args)
+}
+
+#[tokio::test]
+async fn fork_carry_uncommitted_changes_preserves_staged_unstaged_untracked_binaries_and_suppresses_hooks()
+ {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("carry-repo");
+    init_git_repo(&repo);
+
+    // Seed baseline tracked files, `.gitignore`, and an LFS pointer file with `.gitattributes`.
+    let lfs_pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
+    fs::write(repo.join(".gitignore"), "ignored.local\n").unwrap();
+    fs::write(
+        repo.join(".gitattributes"),
+        "*.lfs filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    fs::write(repo.join("staged-edit.txt"), "base-staged\n").unwrap();
+    fs::write(repo.join("staged-delete.txt"), "will-be-staged-deleted\n").unwrap();
+    fs::write(repo.join("both-mm.txt"), "base-v1\n").unwrap();
+    fs::write(repo.join("unstaged-edit.txt"), "base-unstaged\n").unwrap();
+    fs::write(
+        repo.join("unstaged-delete.txt"),
+        "will-be-unstaged-deleted\n",
+    )
+    .unwrap();
+    fs::write(repo.join("asset.lfs"), lfs_pointer).unwrap();
+    fs::write(repo.join("cached.lfs"), "cached-lfs-binary-v1\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "seed carry baseline"]);
+
+    // Seed an existing stash entry to assert `git stash list` is never touched.
+    fs::write(repo.join("README.md"), "stashed-draft\n").unwrap();
+    run_git(&repo, &["stash", "push", "-m", "existing-user-stash"]);
+
+    // Install both default `.git/hooks/post-checkout` and a custom `core.hooksPath` hook
+    // that writes a sentinel and exits 1 if ever invoked during checkout.
+    let sentinel = temp.path().join("hook-ran-sentinel.txt");
+    let sentinel_posix = sentinel.to_string_lossy().replace('\\', "/");
+    let hook_body = format!("#!/bin/sh\necho ran > \"{sentinel_posix}\"\nexit 1\n");
+    let default_hooks = repo.join(".git").join("hooks");
+    fs::create_dir_all(&default_hooks).unwrap();
+    let custom_hooks = temp.path().join("custom-hooks");
+    fs::create_dir_all(&custom_hooks).unwrap();
+    for hook_dir in [&default_hooks, &custom_hooks] {
+        let hook_path = hook_dir.join("post-checkout");
+        fs::write(&hook_path, &hook_body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    run_git(
+        &repo,
+        &["config", "core.hooksPath", &custom_hooks.to_string_lossy()],
+    );
+
+    // Prepare every dirty category in the source working tree & index.
+    fs::write(repo.join("staged-edit.txt"), "modified-staged\n").unwrap();
+    run_git(&repo, &["add", "staged-edit.txt"]);
+    fs::write(repo.join("staged-new.txt"), "brand-new-staged\n").unwrap();
+    run_git(&repo, &["add", "staged-new.txt"]);
+    fs::write(repo.join("staged-script.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    run_git(&repo, &["add", "--chmod=+x", "staged-script.sh"]);
+    run_git(&repo, &["rm", "staged-delete.txt"]);
+    fs::write(repo.join("both-mm.txt"), "staged-v2\n").unwrap();
+    run_git(&repo, &["add", "both-mm.txt"]);
+    fs::write(repo.join("both-mm.txt"), "unstaged-v3\n").unwrap();
+    fs::write(repo.join("unstaged-edit.txt"), "modified-unstaged\n").unwrap();
+    fs::remove_file(repo.join("unstaged-delete.txt")).unwrap();
+    fs::write(repo.join("untracked-note.txt"), "untracked-text\n").unwrap();
+    let binary_payload: Vec<u8> = (0u8..=255u8).cycle().take(4096).collect();
+    fs::write(repo.join("untracked-binary.bin"), &binary_payload).unwrap();
+    fs::write(repo.join("ignored.local"), "secret-ignored-value\n").unwrap();
+
+    let source_status_before = run_git(&repo, &["status", "--porcelain=v1", "-uall"]);
+    let source_staged_diff_before = run_git(&repo, &["diff", "--cached"]);
+    let source_unstaged_diff_before = run_git(&repo, &["diff"]);
+    let source_stash_before = run_git(&repo, &["stash", "list"]);
+
+    let worktrees_root = temp.path().join("managed-worktrees");
+    fs::create_dir_all(&worktrees_root).unwrap();
+    let adapter = Arc::new(MockForkAdapter::new("carry-fork", true, true));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
+        worktrees_root.clone(),
+    ))))
+    .build_services()
+    .unwrap();
+
+    let source = services
+        .runtime
+        .create_thread(make_create_thread(repo.clone(), "carry-fork", None))
+        .await
+        .unwrap();
+    run_completed_turn(&services.runtime, source.id, "seed carry fork").await;
+
+    let forked = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/carried-changes".into()),
+            title: None,
+        })
+        .await
+        .unwrap();
+
+    assert!(forked.created_worktree);
+    assert!(
+        !sentinel.exists(),
+        "repository post-checkout hook must not run"
+    );
+    let wt_dir = forked.thread.worktree_path.expect("child worktree path");
+
+    // Source working tree, source index, and git stash must remain 100% untouched.
+    assert_eq!(
+        run_git(&repo, &["status", "--porcelain=v1", "-uall"]),
+        source_status_before
+    );
+    assert_eq!(
+        run_git(&repo, &["diff", "--cached"]),
+        source_staged_diff_before
+    );
+    assert_eq!(run_git(&repo, &["diff"]), source_unstaged_diff_before);
+    assert_eq!(run_git(&repo, &["stash", "list"]), source_stash_before);
+    assert_eq!(
+        fs::read(repo.join("untracked-binary.bin")).unwrap(),
+        binary_payload
+    );
+
+    // New worktree must mirror staged vs unstaged separation, deletions, untracked binaries, mode, and LFS pointer.
+    assert_eq!(
+        run_git(&wt_dir, &["status", "--porcelain=v1", "-uall"]),
+        source_status_before
+    );
+    assert_eq!(
+        run_git(&wt_dir, &["diff", "--cached"]),
+        source_staged_diff_before
+    );
+    assert_eq!(run_git(&wt_dir, &["diff"]), source_unstaged_diff_before);
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("both-mm.txt")).unwrap(),
+        "unstaged-v3\n"
+    );
+    assert_eq!(run_git(&wt_dir, &["show", ":both-mm.txt"]), "staged-v2");
+    assert!(!wt_dir.join("staged-delete.txt").exists());
+    assert!(!wt_dir.join("unstaged-delete.txt").exists());
+    assert_eq!(
+        fs::read(wt_dir.join("untracked-binary.bin")).unwrap(),
+        binary_payload
+    );
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("untracked-note.txt")).unwrap(),
+        "untracked-text\n"
+    );
+    assert!(
+        run_git(&wt_dir, &["ls-files", "--stage", "staged-script.sh"]).starts_with("100755 "),
+        "executable bit must be preserved in new worktree index"
+    );
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("asset.lfs")).unwrap(),
+        lfs_pointer
+    );
+    assert_eq!(
+        fs::read_to_string(wt_dir.join("cached.lfs")).unwrap(),
+        "cached-lfs-binary-v1\n"
+    );
+    assert!(
+        !wt_dir.join("ignored.local").exists(),
+        ".gitignore file must not be copied into working_tree"
+    );
+
+    services.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn fork_carry_uncommitted_changes_from_linked_worktree_uses_source_head_and_rejects_mismatched_start_head()
+ {
+    use pamu_agent_runtime::worktrees::{CreateManagedWorktreeRequest, WorktreeStartHead};
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("linked-carry-repo");
+    init_git_repo(&repo);
+    let main_oid = run_git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+
+    let worktrees_root = temp.path().join("managed-worktrees");
+    fs::create_dir_all(&worktrees_root).unwrap();
+    let adapter = Arc::new(MockForkAdapter::new("linked-carry", true, true));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
+        worktrees_root.clone(),
+    ))))
+    .build_services()
+    .unwrap();
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let source_wt = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("feat/source-wt".into()),
+        })
+        .await
+        .unwrap();
+    let source_wt_path = PathBuf::from(&source_wt.worktree.path);
+    fs::write(source_wt_path.join("wt-base.txt"), "commit-on-wt\n").unwrap();
+    run_git(&source_wt_path, &["add", "wt-base.txt"]);
+    run_git(
+        &source_wt_path,
+        &["commit", "-m", "advance source worktree"],
+    );
+    let wt_head_oid = run_git(&source_wt_path, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    assert_ne!(wt_head_oid, main_oid);
+
+    // Dirty only the source worktree (main checkout remains clean).
+    fs::write(source_wt_path.join("wt-staged.txt"), "staged-in-wt\n").unwrap();
+    run_git(&source_wt_path, &["add", "wt-staged.txt"]);
+    fs::write(source_wt_path.join("wt-base.txt"), "unstaged-in-wt\n").unwrap();
+
+    let mut create_input = make_create_thread(repo.clone(), "linked-carry", None);
+    create_input.worktree_path = Some(source_wt_path.clone());
+    create_input.worktree_branch = Some("feat/source-wt".into());
+    let source_thread = services.runtime.create_thread(create_input).await.unwrap();
+    run_completed_turn(&services.runtime, source_thread.id, "turn in wt").await;
+
+    let buckets_before = fs::read_dir(&worktrees_root).unwrap().count();
+
+    // Specifying a non-HEAD start ref (`main`) must be rejected with zero residue.
+    let mismatch_err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source_thread.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: Some(WorktreeStartHead {
+                oid: main_oid.clone(),
+                short_oid: main_oid[..7].to_string(),
+                branch: Some("main".into()),
+            }),
+            worktree_branch_name: Some("fork/mismatched".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mismatch_err.code(),
+        CommandFailureCode::WorktreeInvalidStartRef
+    );
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_before
+    );
+
+    // Omitting `worktree_start_head` uses the source linked worktree's HEAD and carries only its edits.
+    let forked = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source_thread.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/from-linked-wt".into()),
+            title: None,
+        })
+        .await
+        .unwrap();
+    let child_wt = forked.thread.worktree_path.expect("child worktree path");
+    assert_eq!(
+        run_git(&child_wt, &["rev-parse", "HEAD"]).trim(),
+        wt_head_oid
+    );
+    assert_eq!(
+        run_git(&child_wt, &["status", "--porcelain=v1", "-uall"]),
+        run_git(&source_wt_path, &["status", "--porcelain=v1", "-uall"])
+    );
+    assert_eq!(
+        fs::read_to_string(child_wt.join("wt-base.txt")).unwrap(),
+        "unstaged-in-wt\n"
+    );
+
+    services.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn fork_carry_uncommitted_changes_rejects_merge_rebase_and_dirty_submodules_with_zero_residue()
+ {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("guard-repo");
+    init_git_repo(&repo);
+
+    // Create a clean local submodule repository and attach it at `deps/sub`.
+    let sub_origin = temp.path().join("sub-origin");
+    init_git_repo(&sub_origin);
+    fs::write(sub_origin.join("lib.txt"), "sub-v1\n").unwrap();
+    run_git(&sub_origin, &["add", "lib.txt"]);
+    run_git(&sub_origin, &["commit", "-m", "sub v1"]);
+    run_git_allow_file(
+        &repo,
+        &[
+            "submodule",
+            "add",
+            &sub_origin.to_string_lossy(),
+            "deps/sub",
+        ],
+    );
+    run_git(&repo, &["commit", "-m", "add clean submodule"]);
+
+    let worktrees_root = temp.path().join("managed-worktrees");
+    fs::create_dir_all(&worktrees_root).unwrap();
+    let adapter = Arc::new(MockForkAdapter::new("guard-fork", true, true));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
+        worktrees_root.clone(),
+    ))))
+    .build_services()
+    .unwrap();
+
+    let source = services
+        .runtime
+        .create_thread(make_create_thread(repo.clone(), "guard-fork", None))
+        .await
+        .unwrap();
+    run_completed_turn(&services.runtime, source.id, "seed guard thread").await;
+
+    // 1. Clean initialized submodule + dirty parent file MUST succeed.
+    fs::write(repo.join("README.md"), "parent-dirty-with-clean-sub\n").unwrap();
+    let clean_sub_ok = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/clean-sub-ok".into()),
+            title: None,
+        })
+        .await
+        .expect("clean submodule must not block carry fork");
+    assert!(clean_sub_ok.created_worktree);
+
+    let buckets_after_ok = fs::read_dir(&worktrees_root).unwrap().count();
+    let sub_dir = repo.join("deps").join("sub");
+
+    // 2. Dirty submodule (modified tracked file) -> ForkDirtySubmodulesBlocked, zero residue.
+    fs::write(sub_dir.join("lib.txt"), "sub-dirty-tracked\n").unwrap();
+    let err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/dirty-sub-tracked".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), CommandFailureCode::ForkDirtySubmodulesBlocked);
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_after_ok
+    );
+    assert!(!run_git(&repo, &["branch", "--list"]).contains("fork/dirty-sub-tracked"));
+    run_git(&sub_dir, &["checkout", "--", "lib.txt"]);
+
+    // 3. Dirty submodule (untracked file inside submodule) -> ForkDirtySubmodulesBlocked.
+    fs::write(sub_dir.join("untracked.txt"), "sub-untracked\n").unwrap();
+    let err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/dirty-sub-untracked".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), CommandFailureCode::ForkDirtySubmodulesBlocked);
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_after_ok
+    );
+    fs::remove_file(sub_dir.join("untracked.txt")).unwrap();
+
+    // 4. Dirty submodule (moved HEAD commit inside submodule) -> ForkDirtySubmodulesBlocked.
+    let orig_sub_head = run_git(&sub_dir, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(sub_dir.join("lib.txt"), "sub-v2\n").unwrap();
+    run_git(&sub_dir, &["add", "lib.txt"]);
+    run_git(&sub_dir, &["commit", "-m", "sub v2"]);
+    let err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/dirty-sub-head".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), CommandFailureCode::ForkDirtySubmodulesBlocked);
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_after_ok
+    );
+    run_git(&sub_dir, &["checkout", &orig_sub_head]);
+
+    // 5. Active merge state (`MERGE_HEAD`) -> ForkGitOperationInProgress, zero residue.
+    let head_oid = run_git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+    let merge_head_path = repo.join(".git").join("MERGE_HEAD");
+    fs::write(&merge_head_path, format!("{head_oid}\n")).unwrap();
+    let err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/during-merge".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), CommandFailureCode::ForkGitOperationInProgress);
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_after_ok
+    );
+    assert!(!run_git(&repo, &["branch", "--list"]).contains("fork/during-merge"));
+    fs::remove_file(&merge_head_path).unwrap();
+
+    // 6. Active rebase state (`rebase-merge`) -> ForkGitOperationInProgress, zero residue.
+    let rebase_dir = repo.join(".git").join("rebase-merge");
+    fs::create_dir_all(&rebase_dir).unwrap();
+    let err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/during-rebase".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), CommandFailureCode::ForkGitOperationInProgress);
+    assert_eq!(
+        fs::read_dir(&worktrees_root).unwrap().count(),
+        buckets_after_ok
+    );
+    assert!(!run_git(&repo, &["branch", "--list"]).contains("fork/during-rebase"));
+    fs::remove_dir_all(&rebase_dir).unwrap();
+
+    services.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn fork_carry_uncommitted_changes_atomically_rolls_back_on_native_fork_failure_and_timeout() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("rollback-carry-repo");
+    init_git_repo(&repo);
+    fs::write(repo.join("README.md"), "stashed\n").unwrap();
+    run_git(&repo, &["stash", "push", "-m", "keep-stash"]);
+    fs::write(repo.join("staged.txt"), "staged\n").unwrap();
+    run_git(&repo, &["add", "staged.txt"]);
+    fs::write(repo.join("unstaged.txt"), "unstaged\n").unwrap();
+
+    let status_before = run_git(&repo, &["status", "--porcelain=v1", "-uall"]);
+    let stash_before = run_git(&repo, &["stash", "list"]);
+
+    let worktrees_root = temp.path().join("managed-worktrees");
+    fs::create_dir_all(&worktrees_root).unwrap();
+    let adapter = Arc::new(MockForkAdapter::new("rb-carry", true, true));
+    let services_opts = RuntimeServicesOptions {
+        runtime: RuntimeOptions {
+            fork: ForkPolicy {
+                native_timeout: Duration::from_millis(200),
+            },
+            ..RuntimeOptions::default()
+        },
+        ..RuntimeServicesOptions::default()
+    };
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .services_options(services_opts)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
+        worktrees_root.clone(),
+    ))))
+    .build_services()
+    .unwrap();
+
+    let source = services
+        .runtime
+        .create_thread(make_create_thread(repo.clone(), "rb-carry", None))
+        .await
+        .unwrap();
+    run_completed_turn(&services.runtime, source.id, "seed rollback").await;
+    let threads_before = services.runtime.threads().await.unwrap().len();
+
+    adapter.set_behavior(ForkBehavior::Sleep(Duration::from_secs(3)));
+    let timeout_err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/carry-timeout".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(timeout_err.code(), CommandFailureCode::ForkTimeout);
+
+    adapter.set_behavior(ForkBehavior::FailProtocol("provider failed".into()));
+    let fail_err = services
+        .worktrees
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::NewWorktree,
+            carry_uncommitted_changes: true,
+            worktree_start_head: None,
+            worktree_branch_name: Some("fork/carry-fail".into()),
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(fail_err.code(), CommandFailureCode::ForkFailed);
+
+    assert_eq!(
+        services.runtime.threads().await.unwrap().len(),
+        threads_before
+    );
+    assert_eq!(fs::read_dir(&worktrees_root).unwrap().count(), 0);
+    let branches = run_git(&repo, &["branch", "--list"]);
+    assert!(!branches.contains("fork/carry-timeout"));
+    assert!(!branches.contains("fork/carry-fail"));
+    let porcelain = run_git(&repo, &["worktree", "list", "--porcelain"]);
+    assert!(!porcelain.contains("fork/carry-timeout") && !porcelain.contains("fork/carry-fail"));
+    assert_eq!(
+        run_git(&repo, &["status", "--porcelain=v1", "-uall"]),
+        status_before
+    );
+    assert_eq!(run_git(&repo, &["stash", "list"]), stash_before);
+
+    services.runtime.shutdown().await;
 }

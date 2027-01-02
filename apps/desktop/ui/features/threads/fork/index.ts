@@ -4,7 +4,10 @@
  * destination selector menu, and the horizontal `ForkNoticeDivider`.
  */
 
-export { ForkDestinationMenu } from "./ForkDestinationMenu";
+export {
+  ForkDestinationMenu,
+  ForkDestinationMenuItems,
+} from "./ForkDestinationMenu";
 export {
   ForkNoticeDivider,
   type ForkNoticeTurnItem,
@@ -15,7 +18,10 @@ export {
   type ForkAvailability,
   isEarlierTurnInBinding,
 } from "./forkModel";
-export { executeForkThread } from "./forkThreadCommand";
+export {
+  executeForkThread,
+  type ForkThreadOptions,
+} from "./forkThreadCommand";
 export {
   type ThreadForkContext,
   useThreadForkContext,

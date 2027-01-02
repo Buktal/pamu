@@ -43,7 +43,7 @@ pub fn discover_primary_binary(
     configured_binary: Option<&Path>,
     instance_path_env: Option<&OsStr>,
 ) -> AgentDiscoveryResult {
-    let process_path = env::var_os("PATH");
+    let process_path = pamu_platform::login_shell_env::effective_path_env();
     let combined_dirs: Vec<PathBuf> = instance_path_env
         .map(env::split_paths)
         .into_iter()

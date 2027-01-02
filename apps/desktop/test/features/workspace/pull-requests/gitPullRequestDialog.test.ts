@@ -27,6 +27,7 @@ function makePr(
   overrides: Partial<PullRequestSnapshot> = {},
 ): PullRequestSnapshot {
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 114,
@@ -230,9 +231,10 @@ describe("GitPullRequestDialogBody", () => {
         prepareResult: makePrepare({
           ready: false,
           unavailableReason: "unsupported_host",
-          forgeKind: "gitlab",
-          host: "gitlab.com",
-          compareUrl: "https://gitlab.com/org/repo/-/compare/main...feat",
+          forgeKind: "bitbucket",
+          host: "bitbucket.org",
+          compareUrl:
+            "https://bitbucket.org/org/repo/branches/compare/feat%0Dmain",
         }),
       }),
     );
@@ -485,5 +487,101 @@ describe("GitPullRequestDialogBody", () => {
     );
     expect(staleWithErrorHtml).toContain('data-testid="pr-prepare-error"');
     expect(staleWithErrorHtml).toContain("err-post-push");
+  });
+
+  test("renders GitLab glab blockers (including ported GITLAB_HOST), existing MR !N card, and MR creation success", async () => {
+    const glabNotInstalledHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+          unavailableReason: "glab_not_installed",
+        }),
+      }),
+    );
+    expect(glabNotInstalledHtml).toContain("glab --version");
+    expect(glabNotInstalledHtml).toContain('data-testid="pr-recheck-action"');
+
+    const glabPortedAuthHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          forgeKind: "gitlab",
+          host: "gitlab.corp.example:8443",
+          unavailableReason: "glab_unauthenticated",
+        }),
+      }),
+    );
+    expect(glabPortedAuthHtml).toContain(
+      "GITLAB_HOST=gitlab.corp.example:8443 glab auth login",
+    );
+    expect(glabPortedAuthHtml).toContain('data-testid="pr-recheck-action"');
+
+    const existingMrHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+          repositoryKey: "team/platform/api",
+          existingPullRequest: makePr({
+            forgeKind: "gitlab",
+            host: "gitlab.com",
+            repositoryKey: "team/platform/api",
+            number: 19,
+            url: "https://gitlab.com/team/platform/api/-/merge_requests/19",
+            title: "feat: GitLab MR continuation",
+          }),
+        }),
+      }),
+    );
+    expect(existingMrHtml).toContain('data-testid="pr-existing-card"');
+    expect(existingMrHtml).toContain("!19");
+    expect(existingMrHtml).not.toContain("#19");
+
+    const createdMrEnHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+          repositoryKey: "team/platform/api",
+        }),
+        createResult: {
+          outcome: "created",
+          pullRequest: makePr({
+            forgeKind: "gitlab",
+            host: "gitlab.com",
+            repositoryKey: "team/platform/api",
+            number: 27,
+            url: "https://gitlab.com/team/platform/api/-/merge_requests/27",
+          }),
+        },
+      }),
+    );
+    expect(createdMrEnHtml).toContain('data-testid="pr-create-success"');
+    expect(createdMrEnHtml).toContain("!27");
+    expect(createdMrEnHtml).toContain(
+      i18n.t("pullRequests.createSuccessCreatedMrTitle", { number: 27 }),
+    );
+
+    const glabErrorRecheckHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+        }),
+        createError: "glab unauthenticated",
+        createErrorCode: "pull_request_glab_unauthenticated",
+        createErrorId: "err-glab-auth",
+      }),
+    );
+    expect(glabErrorRecheckHtml).toContain(
+      'data-testid="pr-error-recheck-action"',
+    );
   });
 });

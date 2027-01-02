@@ -207,12 +207,52 @@ fn parse_codex_window_slot(
     })
 }
 
-/// Parses a Codex `account/rateLimits/updated` notification into passive `QuotaWindowSlot` entries.
-pub(crate) fn parse_codex_rate_limits(params: &Value) -> Vec<QuotaWindowSlot> {
-    let container = params
+/// Returns whether a Codex rate-limit snapshot belongs to the main `codex` quota bucket
+/// rather than a model-specific or feature-specific sub-limit.
+fn is_main_codex_rate_limit(container: &Value) -> bool {
+    let raw_id = container
+        .get("limitId")
+        .or_else(|| container.get("limit_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    raw_id.is_none_or(|id| id.eq_ignore_ascii_case("codex"))
+}
+
+/// Resolves the main Codex rate-limit snapshot object from `account/rateLimits/updated` or
+/// `account/rateLimits/read`, strictly ignoring non-main sub-limit buckets.
+fn select_main_codex_rate_limit_container(params: &Value) -> Option<&Value> {
+    let top_level = params
         .get("rateLimits")
-        .or_else(|| params.get("rate_limits"))
-        .unwrap_or(params);
+        .or_else(|| params.get("rate_limits"));
+    if let Some(container) = top_level.filter(|v| v.is_object())
+        && is_main_codex_rate_limit(container)
+    {
+        return Some(container);
+    }
+    let by_limit_id = params
+        .get("rateLimitsByLimitId")
+        .or_else(|| params.get("rate_limits_by_limit_id"))
+        .and_then(Value::as_object);
+    if let Some(map) = by_limit_id {
+        return map
+            .iter()
+            .find(|(key, _)| key.trim().eq_ignore_ascii_case("codex"))
+            .map(|(_, val)| val)
+            .filter(|val| val.is_object() && is_main_codex_rate_limit(val));
+    }
+    if top_level.is_none() && params.is_object() && is_main_codex_rate_limit(params) {
+        return Some(params);
+    }
+    None
+}
+
+/// Parses a Codex `account/rateLimits/updated` notification or `account/rateLimits/read` response
+/// into main `QuotaWindowSlot` entries, ignoring non-main sub-limits.
+pub(crate) fn parse_codex_rate_limits(params: &Value) -> Vec<QuotaWindowSlot> {
+    let Some(container) = select_main_codex_rate_limit_container(params) else {
+        return Vec::new();
+    };
     let mut windows = Vec::new();
     if let Some(primary) = container
         .get("primary")

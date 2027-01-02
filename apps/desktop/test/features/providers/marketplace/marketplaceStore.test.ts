@@ -671,6 +671,7 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     const resolvedAfterAdd = resolveConfiguredInstanceIds(goose, [
       ...configuredInstances,

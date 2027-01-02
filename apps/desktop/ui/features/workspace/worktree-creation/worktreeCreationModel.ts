@@ -39,6 +39,12 @@ export type HomeWorktreeSelection =
     }
   | {
       enabled: true;
+      mode: "pr";
+      /** Raw PR/MR reference (`#123`, `!45`, number, or GitHub PR / GitLab MR URL). */
+      prReference: string;
+    }
+  | {
+      enabled: true;
       mode: "existing";
       /** Selected managed worktree path to reuse, or `null` when none chosen yet. */
       worktreePath: string | null;
@@ -70,6 +76,7 @@ export interface PendingWorktreeCreationState {
   workspace: Workspace;
   startRef: string | null;
   branchName: string | null;
+  prReference?: string | null;
   promptText: string;
   richDraft: ComposerRichDraftPayload | null;
   hasDraft: boolean;
@@ -148,6 +155,56 @@ export function validateWorktreeCustomBranchName(
   return { ok: true, branchName: trimmed };
 }
 
+// Extracts a canonical positive decimal PR/MR identifier without leading zeros for compact badge display.
+function extractPositivePrDigits(raw: string): string | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const stripped = raw.replace(/^0+/, "");
+  return stripped.length > 0 ? stripped : null;
+}
+
+// Formats a concise trigger pill label (`PR #123` / `MR !45` / `#123`) for a PR/MR reference, falling back to raw text.
+export function formatPullRequestSelectionTriggerLabel(
+  raw: string,
+): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("#")) {
+    const num = extractPositivePrDigits(trimmed.slice(1));
+    return num ? `PR #${num}` : trimmed;
+  }
+  if (trimmed.startsWith("!")) {
+    const num = extractPositivePrDigits(trimmed.slice(1));
+    return num ? `MR !${num}` : trimmed;
+  }
+  const plain = extractPositivePrDigits(trimmed);
+  if (plain) return `#${plain}`;
+
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return trimmed;
+    const segments = url.pathname.split("/").filter(Boolean);
+    const glDashIdx = segments.findIndex(
+      (seg, idx) => seg === "-" && segments[idx + 1] === "merge_requests",
+    );
+    if (glDashIdx >= 2) {
+      const num = extractPositivePrDigits(segments[glDashIdx + 2] ?? "");
+      if (num) return `MR !${num}`;
+    }
+    if (segments.length >= 4 && segments[2] === "pull") {
+      const num = extractPositivePrDigits(segments[3] ?? "");
+      if (num) return `PR #${num}`;
+    }
+    const glLegacyIdx = segments.indexOf("merge_requests");
+    if (glLegacyIdx >= 2) {
+      const num = extractPositivePrDigits(segments[glLegacyIdx + 1] ?? "");
+      if (num) return `MR !${num}`;
+    }
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
 // Filters reconciled managed worktrees down to healthy entries that can safely host a new thread.
 export function filterReusableWorktrees(
   worktrees: readonly ManagedWorktreeInfo[],
@@ -166,7 +223,7 @@ export function buildThreadWorktreeStrategy(
   selection: HomeWorktreeSelection,
   operationId?: string | null,
 ): ThreadWorktreeStrategy {
-  if (!selection.enabled) {
+  if (!selection.enabled || selection.mode === "pr") {
     return { mode: "workspace_root" };
   }
   if (selection.mode === "existing") {

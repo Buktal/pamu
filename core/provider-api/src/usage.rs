@@ -37,8 +37,40 @@ pub const PRICING_CATALOG_TTL_SECS: u64 = 24 * 60 * 60;
 /// Cooldown window (60 seconds) after a failed remote pricing fetch before retrying.
 pub const PRICING_SYNC_COOLDOWN_SECS: u64 = 60;
 
-/// Request timeout (15 seconds) for fetching the remote model pricing catalog.
-pub const PRICING_FETCH_TIMEOUT_SECS: u64 = 15;
+/// Request timeout (60 seconds) for fetching the remote model pricing catalog.
+pub const PRICING_FETCH_TIMEOUT_SECS: u64 = 60;
+
+/// Default fixed-point billing multiplier in basis points (`10_000` bps = `1.0x`).
+pub const DEFAULT_COST_MULTIPLIER_BPS: u32 = 10_000;
+
+/// Minimum allowed fixed-point billing multiplier in basis points (`100` bps = `0.01x`).
+pub const MIN_COST_MULTIPLIER_BPS: u32 = 100;
+
+/// Maximum allowed fixed-point billing multiplier in basis points (`1_000_000` bps = `100.0x`).
+pub const MAX_COST_MULTIPLIER_BPS: u32 = 1_000_000;
+
+/// Maximum allowed manual per-1M-token rate in nanodollars (`$1,000,000 / 1M tokens`,
+/// exact in IEEE-754 numbers and overflow-free in `i128` multiplication).
+pub const MAX_CUSTOM_MODEL_RATE_NANODOLLARS_PER_MILLION: i64 = 1_000_000_000_000_000;
+
+/// Strips common trailing date (`-20250514`, `@20250514`), `:thinking`, or `-latest` suffixes.
+pub fn strip_model_version_suffix(model: &str) -> Option<&str> {
+    for suffix in [":thinking", "-latest"] {
+        if let Some(base) = model.strip_suffix(suffix) {
+            return Some(base);
+        }
+    }
+    if model.len() > 9 {
+        let split = model.len() - 9;
+        let bytes = model.as_bytes();
+        if (bytes[split] == b'-' || bytes[split] == b'@')
+            && bytes[split + 1..].iter().all(u8::is_ascii_digit)
+        {
+            return Some(&model[..split]);
+        }
+    }
+    None
+}
 
 /// Default open remote pricing catalog URL (overridable via `PAMU_PRICING_CATALOG_URL`).
 pub const DEFAULT_PRICING_CATALOG_URL: &str = "https://models.dev/api.json";

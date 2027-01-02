@@ -428,50 +428,74 @@ pub(crate) fn choose_worktree_branch_name(
     resolve_branch_name_against_existing(&existing, trimmed_custom, hex_stream)
 }
 
+/// Controls how a caller-requested branch name behaves when colliding with an existing ref.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BranchCollisionPolicy<'a> {
+    StrictCustom(Option<&'a str>),
+    PreferOrFallback(Option<&'a str>),
+}
+
+/// Shared ref-namespace collision resolver enforcing case-insensitive parent/child ref rules.
+pub(crate) fn allocate_collision_free_branch_name(
+    existing_branches: &[String],
+    policy: BranchCollisionPolicy<'_>,
+    fallback_prefix: &str,
+    hex_candidates: impl IntoIterator<Item = String>,
+) -> Result<(String, bool), RuntimeError> {
+    // Reserve lowercase variants so loose refs never collide on case-insensitive filesystems.
+    let branches: HashSet<String> = existing_branches.iter().map(|n| n.to_lowercase()).collect();
+    let mut blocked = branches.clone();
+    for branch in &branches {
+        let segs: Vec<&str> = branch.split('/').collect();
+        for idx in 1..segs.len() {
+            blocked.insert(segs[..idx].join("/"));
+        }
+    }
+    let collides = |name: &str| {
+        let lower = name.to_lowercase();
+        let segs: Vec<&str> = lower.split('/').collect();
+        blocked.contains(&lower) || (1..segs.len()).any(|i| branches.contains(&segs[..i].join("/")))
+    };
+
+    match policy {
+        BranchCollisionPolicy::StrictCustom(Some(custom)) if collides(custom) => {
+            return Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists));
+        }
+        BranchCollisionPolicy::StrictCustom(Some(custom)) => {
+            return Ok((custom.to_string(), false));
+        }
+        BranchCollisionPolicy::PreferOrFallback(Some(head)) => {
+            let trimmed = head.trim();
+            if !trimmed.is_empty() && !collides(trimmed) {
+                return Ok((trimmed.to_string(), false));
+            }
+        }
+        _ => {}
+    }
+
+    let sep = if branches.contains("pamu") { '-' } else { '/' };
+    for suffix in hex_candidates {
+        let candidate = format!("pamu{sep}{fallback_prefix}{suffix}");
+        if !collides(&candidate) {
+            return Ok((candidate, true));
+        }
+    }
+    Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists))
+}
+
 /// Pure ref-namespace collision resolver enforcing case-insensitive parent/child ref rules.
 pub(crate) fn resolve_branch_name_against_existing(
     existing_branches: &[String],
     custom_branch: Option<&str>,
     hex_candidates: impl IntoIterator<Item = String>,
 ) -> Result<String, RuntimeError> {
-    // Reserve lowercase variants so loose refs never collide on case-insensitive filesystems.
-    let branches: HashSet<String> = existing_branches
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect();
-    let mut blocked_names = branches.clone();
-    for branch in &branches {
-        let segments: Vec<&str> = branch.split('/').collect();
-        for idx in 1..segments.len() {
-            blocked_names.insert(segments[..idx].join("/"));
-        }
-    }
-
-    let has_parent_collision = |candidate: &str| {
-        let segments: Vec<&str> = candidate.split('/').collect();
-        (1..segments.len()).any(|idx| branches.contains(&segments[..idx].join("/").to_lowercase()))
-    };
-
-    if let Some(custom) = custom_branch {
-        let lower = custom.to_lowercase();
-        if blocked_names.contains(&lower) || has_parent_collision(custom) {
-            return Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists));
-        }
-        return Ok(custom.to_string());
-    }
-
-    let parent_pamu_blocked = branches.contains("pamu");
-    for suffix in hex_candidates {
-        let candidate = if parent_pamu_blocked {
-            format!("pamu-{suffix}")
-        } else {
-            format!("pamu/{suffix}")
-        };
-        if !blocked_names.contains(&candidate.to_lowercase()) && !has_parent_collision(&candidate) {
-            return Ok(candidate);
-        }
-    }
-    Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists))
+    allocate_collision_free_branch_name(
+        existing_branches,
+        BranchCollisionPolicy::StrictCustom(custom_branch),
+        "",
+        hex_candidates,
+    )
+    .map(|(branch, _)| branch)
 }
 
 /// Generates an 8-character lowercase hexadecimal identifier using OS randomness via UUID v4.

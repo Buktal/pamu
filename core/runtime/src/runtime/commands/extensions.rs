@@ -12,9 +12,11 @@ use crate::{
     ExecutionRoot, RuntimeError,
     extensions::{
         ExtensionProviderPolicy, ExternalMcpProber, GetWorkspaceExtensionsRequest,
-        ImportNativeMcpServerRequest, McpProbeResult, ProbeExternalMcpRequest,
-        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
-        WorkspaceExtensionsSnapshot,
+        ImportLocalSkillRequest, ImportLocalSkillResult, ImportNativeMcpServerRequest,
+        InstallRemoteSkillRequest, McpProbeResult, ProbeExternalMcpRequest,
+        SearchRemoteSkillsRequest, SearchRemoteSkillsResult, SetWorkspaceExtensionOverrideRequest,
+        SkillManageScope, SyncSkillRequest, UninstallSkillRequest, UninstallSkillResult,
+        WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
     },
 };
 
@@ -124,6 +126,117 @@ impl AgentRuntime {
             .extensions
             .prepare_native_mcp_import(request, policy.config_roots)
             .await
+    }
+
+    /// Imports a local skill folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs.
+    pub async fn import_local_skill(
+        &self,
+        request: ImportLocalSkillRequest,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = self
+            .resolve_skill_manage_root(
+                request.scope,
+                request.workspace_id,
+                request.worktree_path.clone(),
+            )
+            .await?;
+        let (policy, _) = self.resolve_extension_provider_policy(None);
+        self.inner
+            .extensions
+            .import_local_skill(request, resolved_root, policy.config_roots)
+            .await
+    }
+
+    /// Syncs an existing canonical `.agents/skills/<slug>` entry to all non-native CLIs.
+    pub async fn sync_skill(
+        &self,
+        request: SyncSkillRequest,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = self
+            .resolve_skill_manage_root(
+                request.scope,
+                request.workspace_id,
+                request.worktree_path.clone(),
+            )
+            .await?;
+        let (policy, _) = self.resolve_extension_provider_policy(None);
+        self.inner
+            .extensions
+            .sync_skill(request, resolved_root, policy.config_roots)
+            .await
+    }
+
+    /// Cleans up managed CLI sync targets and moves a canonical `.agents/skills/<slug>` directory to OS Trash.
+    pub async fn uninstall_skill(
+        &self,
+        request: UninstallSkillRequest,
+    ) -> Result<UninstallSkillResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = self
+            .resolve_skill_manage_root(
+                request.scope,
+                request.workspace_id,
+                request.worktree_path.clone(),
+            )
+            .await?;
+        let (policy, _) = self.resolve_extension_provider_policy(None);
+        self.inner
+            .extensions
+            .uninstall_skill(request, resolved_root, policy.config_roots)
+            .await
+    }
+
+    /// Searches the public skills directory (`skills.sh` or `PAMU_SKILLS_REGISTRY_URL`).
+    pub async fn search_remote_skills(
+        &self,
+        request: SearchRemoteSkillsRequest,
+    ) -> Result<SearchRemoteSkillsResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner.extensions.search_remote_skills(request).await
+    }
+
+    /// Downloads a public GitHub/GitLab repository archive and installs it into `.agents/skills`.
+    pub async fn install_remote_skill(
+        &self,
+        request: InstallRemoteSkillRequest,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = self
+            .resolve_skill_manage_root(
+                request.scope,
+                request.workspace_id,
+                request.worktree_path.clone(),
+            )
+            .await?;
+        let (policy, _) = self.resolve_extension_provider_policy(None);
+        self.inner
+            .extensions
+            .install_remote_skill(request, resolved_root, policy.config_roots)
+            .await
+    }
+
+    /// Resolves the optional workspace execution root required for workspace-scoped skill mutations.
+    async fn resolve_skill_manage_root(
+        &self,
+        scope: SkillManageScope,
+        workspace_id: Option<Uuid>,
+        worktree_path: Option<String>,
+    ) -> Result<Option<crate::workspace::ResolvedExecutionRoot>, RuntimeError> {
+        match scope {
+            SkillManageScope::UserGlobal => Ok(None),
+            SkillManageScope::Workspace => {
+                let id = workspace_id.ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::WorkspaceNotFound,
+                ))?;
+                let resolved = self
+                    .workspace_roots()
+                    .resolve_execution_root(ExecutionRoot::new(id, worktree_path))
+                    .await?;
+                Ok(Some(resolved))
+            }
+        }
     }
 
     /// Validates `workspace_id` + optional `worktree_path` and normalizes to the parent workspace ID.

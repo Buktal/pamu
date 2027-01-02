@@ -43,6 +43,8 @@ import {
   applyThemePreference,
   applyTypographyPreferences,
   normalizeCodeFontSize,
+  normalizeFontFamilyInput,
+  normalizeTerminalFontSize,
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
@@ -78,13 +80,23 @@ export interface SettingsStoreState {
   setAutoArchiveEnabled: (enabled: boolean) => Promise<boolean>;
   setAutoArchiveAfterDays: (days: AutoArchiveRetentionDays) => Promise<boolean>;
   setCloseToTray: (closeToTray: boolean) => Promise<boolean>;
+  setLaunchAtLogin: (launchAtLogin: boolean) => Promise<boolean>;
+  setStartMinimizedToTray: (startMinimizedToTray: boolean) => Promise<boolean>;
   setUiZoomPercent: (uiZoomPercent: number) => Promise<boolean>;
   adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
   resetUiZoom: () => Promise<boolean>;
   setUiFontSize: (uiFontSize: number) => Promise<boolean>;
+  setUiFontFamily: (uiFontFamily: string | null) => Promise<boolean>;
   setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
+  setCodeFontFamily: (codeFontFamily: string | null) => Promise<boolean>;
+  setCodeWordWrap: (codeWordWrap: boolean) => Promise<boolean>;
+  setTerminalFontSize: (terminalFontSize: number) => Promise<boolean>;
+  setTerminalFontFamily: (
+    terminalFontFamily: string | null,
+  ) => Promise<boolean>;
   setOutboundProxy: (
     outboundProxy: OutboundProxySettingsPatch,
+    options?: SettingsPatchOptions,
   ) => Promise<boolean>;
   setComposerSendKey: (composerSendKey: ComposerSendKey) => Promise<boolean>;
   setShortcutOverride: (
@@ -170,11 +182,17 @@ async function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+interface SettingsPatchOptions {
+  onError?: (error: unknown) => void;
+  suppressToast?: boolean;
+}
+
 // Applies a single settings patch optimistically inside an already-queued slot and restores prior state on error.
 async function runSettingsPatch(
   get: () => SettingsStoreState,
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
+  options?: SettingsPatchOptions,
 ): Promise<boolean> {
   const previous = get().settings;
   const optimistic = applySettingsPatch(previous, patch);
@@ -195,7 +213,10 @@ async function runSettingsPatch(
     applyThemePreference(previous.theme);
     applyTypographyPreferences(previous);
     set({ settings: previous });
-    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    options?.onError?.(error);
+    if (!options?.suppressToast) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    }
     return false;
   }
 }
@@ -205,8 +226,11 @@ function commitSettingsPatch(
   get: () => SettingsStoreState,
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
+  options?: SettingsPatchOptions,
 ): Promise<boolean> {
-  return enqueueSettingsMutation(() => runSettingsPatch(get, set, patch));
+  return enqueueSettingsMutation(() =>
+    runSettingsPatch(get, set, patch, options),
+  );
 }
 
 type SettingsStoreSet = StoreApi<SettingsStoreState>["setState"];
@@ -304,6 +328,34 @@ function commitCodeFontSize(
   return enqueueSettingsMutation(async () => {
     if (get().settings.codeFontSize === clamped) return true;
     return runSettingsPatch(get, set, { codeFontSize: clamped });
+  });
+}
+
+// Persists independent terminal font size inside the serialized mutex.
+function commitTerminalFontSize(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  terminalFontSize: number,
+): Promise<boolean> {
+  const clamped = normalizeTerminalFontSize(terminalFontSize);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings.terminalFontSize === clamped) return true;
+    return runSettingsPatch(get, set, { terminalFontSize: clamped });
+  });
+}
+
+// Normalizes and persists one optional custom font-family preference inside the serialized mutex.
+function commitFontFamily(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  key: "uiFontFamily" | "codeFontFamily" | "terminalFontFamily",
+  rawValue: string | null,
+): Promise<boolean> {
+  const normalized = normalizeFontFamilyInput(rawValue);
+  if (!normalized.valid) return Promise.resolve(false);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings[key] === normalized.value) return true;
+    return runSettingsPatch(get, set, { [key]: normalized.value });
   });
 }
 
@@ -489,6 +541,129 @@ async function openSettingsLogDir(): Promise<void> {
   }
 }
 
+// Builds provider-instance, workspace command-rule, and onboarding actions for `useSettingsStore`.
+function createProviderAndRuleSettingsActions(
+  set: SettingsStoreSet,
+  get: SettingsStoreGet,
+): Pick<
+  SettingsStoreState,
+  | "setDisabledUserSkills"
+  | "setWorkspaceReasoningEffort"
+  | "upsertWorkspaceCommandRule"
+  | "deleteWorkspaceCommandRule"
+  | "replaceWorkspaceCommandRules"
+  | "setProviderDefaultPermissionMode"
+  | "setProviderExecutionDefaults"
+  | "setDefaultProviderInstance"
+  | "createProviderInstance"
+  | "updateProviderInstance"
+  | "deleteProviderInstance"
+  | "completeOnboarding"
+> {
+  return {
+    setDisabledUserSkills: (disabledUserSkills) =>
+      commitSettingsPatch(get, set, { disabledUserSkills }),
+    setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>
+      commitSettingsPatch(get, set, {
+        workspaceReasoningEffort: {
+          scopeKey,
+          reasoningEffort: reasoningEffort?.trim() || null,
+        },
+      }),
+    upsertWorkspaceCommandRule: (workspacePath, rule) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "upsert", rule },
+        },
+      }),
+    deleteWorkspaceCommandRule: (workspacePath, ruleId) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "delete", ruleId },
+        },
+      }),
+    replaceWorkspaceCommandRules: (workspacePath, rules) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "replace", rules },
+        },
+      }),
+    setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
+      commitSettingsPatch(get, set, {
+        providerDefaults: { instanceId, lastPermissionMode: permissionMode },
+      }),
+    setProviderExecutionDefaults: (instanceId, defaults) =>
+      commitSettingsPatch(get, set, {
+        providerDefaults: {
+          instanceId,
+          ...(defaults.lastPermissionMode !== undefined
+            ? { lastPermissionMode: defaults.lastPermissionMode }
+            : {}),
+          ...(defaults.lastModelId !== undefined
+            ? { lastModelId: defaults.lastModelId }
+            : {}),
+          ...(defaults.lastReasoningEffort !== undefined
+            ? { lastReasoningEffort: defaults.lastReasoningEffort }
+            : {}),
+        },
+      }),
+    setDefaultProviderInstance: (instanceId) =>
+      commitDefaultProviderInstance(get, set, instanceId),
+    createProviderInstance: (input) => commitCreateProviderInstance(set, input),
+    updateProviderInstance: (input) => commitUpdateProviderInstance(set, input),
+    deleteProviderInstance: (instanceId) =>
+      commitDeleteProviderInstance(set, instanceId),
+    completeOnboarding: (defaultInstanceId) =>
+      commitSettingsPatch(get, set, {
+        onboardingDismissed: true,
+        ...(defaultInstanceId
+          ? { defaultProviderInstanceId: defaultInstanceId }
+          : {}),
+      }),
+  };
+}
+
+// Builds theme, zoom, font-size, font-family, and default code-wrap mutations for `useSettingsStore`.
+function createAppearanceSettingsActions(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+) {
+  return {
+    setTheme: async (theme: ThemePreference) => {
+      await commitSettingsPatch(get, set, { theme });
+    },
+    cycleTheme: () => cycleSettingsTheme(get, set),
+    setUiZoomPercent: (uiZoomPercent: number) => {
+      const clamped = clamp(
+        Math.round(uiZoomPercent),
+        MIN_UI_ZOOM_PERCENT,
+        MAX_UI_ZOOM_PERCENT,
+      );
+      return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
+    },
+    adjustUiZoom: (deltaPercent: number) =>
+      adjustSettingsUiZoom(get, set, deltaPercent),
+    resetUiZoom: () => resetSettingsUiZoom(get, set),
+    setUiFontSize: (uiFontSize: number) =>
+      commitUiFontSize(get, set, uiFontSize),
+    setUiFontFamily: (uiFontFamily: string | null) =>
+      commitFontFamily(get, set, "uiFontFamily", uiFontFamily),
+    setCodeFontSize: (codeFontSize: number) =>
+      commitCodeFontSize(get, set, codeFontSize),
+    setCodeFontFamily: (codeFontFamily: string | null) =>
+      commitFontFamily(get, set, "codeFontFamily", codeFontFamily),
+    setCodeWordWrap: (codeWordWrap: boolean) =>
+      commitSettingsPatch(get, set, { codeWordWrap }),
+    setTerminalFontSize: (terminalFontSize: number) =>
+      commitTerminalFontSize(get, set, terminalFontSize),
+    setTerminalFontFamily: (terminalFontFamily: string | null) =>
+      commitFontFamily(get, set, "terminalFontFamily", terminalFontFamily),
+  };
+}
+
 // Creates serialized local MCP settings mutations routed through the global settings mutex.
 function createLocalMcpSettingsActions(
   set: SettingsStoreSet,
@@ -517,10 +692,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   bootstrap: () => bootstrapHostSettings(get, set),
   reloadSettings: () => reloadHostSettings(set),
   ...createLocalMcpSettingsActions(set),
-  setTheme: async (theme) => {
-    await commitSettingsPatch(get, set, { theme });
-  },
-  cycleTheme: () => cycleSettingsTheme(get, set),
+  ...createAppearanceSettingsActions(get, set),
   setLanguage: async (language) => {
     await commitSettingsPatch(get, set, { language });
   },
@@ -538,20 +710,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { autoArchiveAfterDays }),
   setCloseToTray: (closeToTray) =>
     commitSettingsPatch(get, set, { closeToTray }),
-  setUiZoomPercent: (uiZoomPercent) => {
-    const clamped = clamp(
-      Math.round(uiZoomPercent),
-      MIN_UI_ZOOM_PERCENT,
-      MAX_UI_ZOOM_PERCENT,
-    );
-    return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
-  },
-  adjustUiZoom: (deltaPercent) => adjustSettingsUiZoom(get, set, deltaPercent),
-  resetUiZoom: () => resetSettingsUiZoom(get, set),
-  setUiFontSize: (uiFontSize) => commitUiFontSize(get, set, uiFontSize),
-  setCodeFontSize: (codeFontSize) => commitCodeFontSize(get, set, codeFontSize),
-  setOutboundProxy: (outboundProxy) =>
-    commitSettingsPatch(get, set, { outboundProxy }),
+  setLaunchAtLogin: (launchAtLogin) =>
+    commitSettingsPatch(get, set, { launchAtLogin }),
+  setStartMinimizedToTray: (startMinimizedToTray) =>
+    commitSettingsPatch(get, set, { startMinimizedToTray }),
+  setOutboundProxy: (outboundProxy, options) =>
+    commitSettingsPatch(get, set, { outboundProxy }, options),
   setComposerSendKey: (composerSendKey) =>
     commitSettingsPatch(get, set, { composerSendKey }),
   setShortcutOverride: (shortcutId, binding) =>
@@ -561,67 +725,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       composerSendKey: "enter",
       shortcutOverrides: {},
     }),
-  setDisabledUserSkills: (disabledUserSkills) =>
-    commitSettingsPatch(get, set, { disabledUserSkills }),
-  setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>
-    commitSettingsPatch(get, set, {
-      workspaceReasoningEffort: {
-        scopeKey,
-        reasoningEffort: reasoningEffort?.trim() || null,
-      },
-    }),
-  upsertWorkspaceCommandRule: (workspacePath, rule) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "upsert", rule },
-      },
-    }),
-  deleteWorkspaceCommandRule: (workspacePath, ruleId) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "delete", ruleId },
-      },
-    }),
-  replaceWorkspaceCommandRules: (workspacePath, rules) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "replace", rules },
-      },
-    }),
-  setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
-    commitSettingsPatch(get, set, {
-      providerDefaults: { instanceId, lastPermissionMode: permissionMode },
-    }),
-  setProviderExecutionDefaults: (instanceId, defaults) =>
-    commitSettingsPatch(get, set, {
-      providerDefaults: {
-        instanceId,
-        ...(defaults.lastPermissionMode !== undefined
-          ? { lastPermissionMode: defaults.lastPermissionMode }
-          : {}),
-        ...(defaults.lastModelId !== undefined
-          ? { lastModelId: defaults.lastModelId }
-          : {}),
-        ...(defaults.lastReasoningEffort !== undefined
-          ? { lastReasoningEffort: defaults.lastReasoningEffort }
-          : {}),
-      },
-    }),
-  setDefaultProviderInstance: (instanceId) =>
-    commitDefaultProviderInstance(get, set, instanceId),
-  createProviderInstance: (input) => commitCreateProviderInstance(set, input),
-  updateProviderInstance: (input) => commitUpdateProviderInstance(set, input),
-  deleteProviderInstance: (instanceId) =>
-    commitDeleteProviderInstance(set, instanceId),
-  completeOnboarding: (defaultInstanceId) =>
-    commitSettingsPatch(get, set, {
-      onboardingDismissed: true,
-      ...(defaultInstanceId
-        ? { defaultProviderInstanceId: defaultInstanceId }
-        : {}),
-    }),
+  ...createProviderAndRuleSettingsActions(set, get),
   openLogDir: () => openSettingsLogDir(),
 }));

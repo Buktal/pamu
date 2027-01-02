@@ -3,5 +3,3 @@
 
 mod create_and_delete;
 mod rebuild;
-
-pub(crate) use self::create_and_delete::AllocatedWorktree;

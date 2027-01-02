@@ -1,6 +1,8 @@
 //! Pre-flight pull-request readiness evaluation (`PullRequestService::prepare_pull_request`):
-//! checks remote host support, CLI/auth state, existing open PRs, branch push status,
-//! `pamu-merge-base` inheritance, `head == base` guards, and suggested title/body drafting.
+//! resolves multi-forge routing, checks CLI/auth state, detects existing open PRs/MRs,
+//! evaluates branch push status, `pamu-merge-base` inheritance, `head == base` guards, and draft fields.
+
+use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -10,13 +12,13 @@ use crate::{
 
 use super::{
     cache::PullRequestCacheKey,
-    provider::{ProviderAuthProbe, build_compare_url_for_head},
+    provider::{ProviderAuthProbe, PullRequestProvider, build_compare_url_for_head},
+    router::resolve_provider_for_repo,
     service::{PullRequestService, ThreadLinkSync},
     support::{
         PreparedBaseFields, PreparedOutcomeFields, build_prepared_outcome,
         build_suggested_pr_fields, check_probe_readiness, git_unavailable_message,
-        is_host_claimed_by_probe, is_known_unsupported_forge, map_provider_error,
-        resolve_pr_remotes, unavailable_prepare,
+        map_provider_error, resolve_pr_remotes, unavailable_prepare,
     },
     types::{
         PreparePullRequestRequest, PreparePullRequestResult, PullRequestLinkSource,
@@ -25,8 +27,8 @@ use super::{
 };
 
 impl PullRequestService {
-    /// Runs pre-flight checks for creating a pull request: CLI/auth readiness, existing open PR
-    /// detection, branch push state, `pamu-merge-base` inheritance, `head == base` detection, and defaults.
+    /// Runs pre-flight checks for creating a pull/merge request: multi-forge CLI/auth readiness,
+    /// existing open PR/MR detection, branch push state, `pamu-merge-base` inheritance, and defaults.
     pub async fn prepare_pull_request(
         &self,
         request: PreparePullRequestRequest,
@@ -99,6 +101,7 @@ impl PullRequestService {
             available_target_remotes: remotes.available_target_remotes,
             is_cross_repo_fork: remotes.is_cross_repo_fork,
             head_owner: remotes.head_owner,
+            head_repository_key: remotes.head_repository_key,
             head_branch,
             pushed_remote_branch: ctx.pushed_remote_branch,
             default_base,
@@ -113,26 +116,20 @@ impl PullRequestService {
         Ok(self.prepare_for_remote(request.thread_id, base).await)
     }
 
-    /// Probes forge support, CLI auth readiness, and existing open PR for `prepare_pull_request`.
+    /// Resolves forge provider, probes CLI auth readiness, and checks existing open PR/MR.
     async fn prepare_for_remote(
         &self,
         thread_id: Option<Uuid>,
         mut base: PreparedBaseFields,
     ) -> PreparePullRequestResult {
-        if is_known_unsupported_forge(base.repo.forge_kind) {
-            return build_prepared_outcome(
-                &base,
-                PreparedOutcomeFields::unavailable(
-                    PullRequestUnavailableReason::UnsupportedHost,
-                    PullRequestError::UnsupportedHost.summary(),
-                    None,
-                    None,
-                ),
-            );
-        }
-
-        let probe = match self.inner.provider.probe_auth(&base.repo.host).await {
-            Ok(probe) => probe,
+        let resolved = match resolve_provider_for_repo(
+            &self.inner.registry,
+            &self.inner.host_forges,
+            &base.repo,
+        )
+        .await
+        {
+            Ok(resolved) => resolved,
             Err(error) => {
                 let (reason, message) = map_provider_error(&error);
                 return build_prepared_outcome(
@@ -142,61 +139,63 @@ impl PullRequestService {
             }
         };
 
-        if base.repo.forge_kind == PullRequestForgeKind::Unknown {
-            if is_host_claimed_by_probe(&probe, &base.repo.host) {
-                base.repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
-                base.compare_url = build_compare_url_for_head(
-                    &base.repo,
-                    base.default_base.as_deref(),
-                    base.is_cross_repo_fork
-                        .then_some(base.head_owner.as_deref())
-                        .flatten(),
-                    base.pushed_remote_branch
-                        .as_deref()
-                        .unwrap_or(&base.head_branch),
-                );
-            } else {
-                return build_prepared_outcome(
-                    &base,
-                    PreparedOutcomeFields::unavailable(
-                        PullRequestUnavailableReason::UnsupportedHost,
-                        PullRequestError::UnsupportedHost.summary(),
-                        probe.version,
-                        probe.account,
-                    ),
-                );
-            }
+        if base.repo.forge_kind != resolved.forge_kind {
+            base.repo.forge_kind = resolved.forge_kind;
+            base.compare_url = build_compare_url_for_head(
+                &base.repo,
+                base.default_base.as_deref(),
+                base.is_cross_repo_fork
+                    .then_some(base.head_owner.as_deref())
+                    .flatten(),
+                base.pushed_remote_branch
+                    .as_deref()
+                    .unwrap_or(&base.head_branch),
+            );
         }
 
-        if let Some((reason, message)) = check_probe_readiness(&probe) {
+        let probe = match resolved.probe {
+            Some(probe) => probe,
+            None => match resolved.provider.probe_auth(&base.repo.host).await {
+                Ok(probe) => probe,
+                Err(error) => {
+                    let (reason, message) = map_provider_error(&error);
+                    return build_prepared_outcome(
+                        &base,
+                        PreparedOutcomeFields::unavailable(reason, message, None, None),
+                    );
+                }
+            },
+        };
+
+        if let Some((reason, message)) = check_probe_readiness(resolved.forge_kind, &probe) {
             return build_prepared_outcome(
                 &base,
                 PreparedOutcomeFields::unavailable(reason, message, probe.version, None),
             );
         }
 
-        self.finish_prepare_with_existing_pr(thread_id, base, probe)
+        self.finish_prepare_with_existing_pr(thread_id, base, resolved.provider, probe)
             .await
     }
 
-    /// Queries any existing open PR during `prepare_pull_request`, syncing cache and thread links when found.
+    /// Queries any existing open PR/MR during `prepare_pull_request`, syncing cache and thread links.
     async fn finish_prepare_with_existing_pr(
         &self,
         thread_id: Option<Uuid>,
         base: PreparedBaseFields,
+        provider: Arc<dyn PullRequestProvider>,
         probe: ProviderAuthProbe,
     ) -> PreparePullRequestResult {
         let lookup_head = base
             .pushed_remote_branch
             .as_deref()
             .unwrap_or(&base.head_branch);
-        let existing_pr = match self
-            .inner
-            .provider
+        let existing_pr = match provider
             .find_open_pull_request(
                 base.repo
                     .branch_ref(lookup_head)
                     .with_head_owner(base.head_owner.as_deref())
+                    .with_head_repository_key(base.head_repository_key.as_deref())
                     .with_is_cross_repository(base.is_cross_repo_fork),
             )
             .await
@@ -229,7 +228,7 @@ impl PullRequestService {
                 .cache
                 .lock()
                 .expect("lock poisoned")
-                .record_success(key, Some(pr.clone()), now_ms);
+                .record_success_with_forge(key, base.repo.forge_kind, Some(pr.clone()), now_ms);
             if let Some(tid) = thread_id {
                 self.sync_thread_link_best_effort(ThreadLinkSync {
                     thread_id: tid,

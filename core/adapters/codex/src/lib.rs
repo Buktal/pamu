@@ -26,7 +26,7 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderError, ProviderFuture, ProviderKind, ProviderSession,
-    ProviderStatus, ResolvedProviderLaunch, SessionContext, TextGenerationRequest,
+    ProviderStatus, QuotaWindowSlot, ResolvedProviderLaunch, SessionContext, TextGenerationRequest,
     TextGenerationResult,
 };
 
@@ -88,6 +88,15 @@ impl ProviderAdapter for CodexAdapter {
 
     fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
         Some(home::continuation_identity(launch))
+    }
+
+    /// Reads main Codex rate-limit windows via ephemeral `codex app-server` `account/rateLimits/read`
+    /// strictly on explicit user refresh (zero tokens, zero background polling).
+    fn refresh_quota_windows(
+        &self,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Option<Vec<QuotaWindowSlot>>> {
+        Box::pin(probe::refresh_quota_windows(launch))
     }
 
     /// Reports that Codex overrides native MCP declarations matching configured server names.

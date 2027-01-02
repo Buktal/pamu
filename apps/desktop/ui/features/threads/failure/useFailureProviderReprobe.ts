@@ -70,7 +70,9 @@ export function useFailureProviderReprobe(params: {
     setProbing(true);
     setProbeFeedback(null);
     try {
-      const status = await probeProviderInstance(instanceId);
+      const status = await probeProviderInstance(instanceId, {
+        refreshQuota: true,
+      });
       if (
         !mountedRef.current ||
         probeGenRef.current !== probeGen ||

@@ -14,15 +14,16 @@ pub use self::remote_url::{
     ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
     infer_forge_kind, parse_remote_repository, parse_remote_repository_async,
 };
+pub(crate) use self::remote_url::{format_url_host_authority, split_host_port};
 pub use self::ssh_alias::{
     SSH_CONFIG_RESOLVE_TIMEOUT_MS, SSH_HOST_ALIAS_CACHE_MAX_ENTRIES, resolve_ssh_alias_hostname,
 };
 pub use self::types::{
-    ActiveGitDeliverySummary, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind, GitPullStrategy,
-    GitPushBounds, GitPushBranchRequest, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-    GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult,
-    GitRemoteSyncStatus, PullRequestForgeKind,
+    ActiveGitDeliverySummary, CheckedOutPullRequestRef, GIT_PUSH_MAX_OUTPUT_BYTES,
+    GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind,
+    GitPullStrategy, GitPushBounds, GitPushBranchRequest, GitPushCommitSummary, GitPushFailureKind,
+    GitPushPreview, GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest,
+    GitRemoteSyncResult, GitRemoteSyncStatus, PullRequestForgeKind,
 };
 pub(crate) use self::types::{LocalPrGitContext, PushInvalidationTargets};
 

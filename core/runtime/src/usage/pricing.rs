@@ -1,11 +1,15 @@
-//! Dynamic remote model pricing catalog with 16 MiB streamed cap, 15s timeout,
+//! Dynamic remote model pricing catalog with 16 MiB streamed cap, 60s timeout, gzip compression,
 //! 24h TTL, 60s failure cooldown, atomic local disk cache, `i64` nanodollar per-1M-token rates,
-//! and strict three-state `CostConfidence` (`known > estimated > unknown`) resolution (ADR 0016).
+//! orthogonal per-model (`catalog`/`free`/`custom`) and per-instance fixed-point multiplier overrides,
+//! and strict three-state `CostConfidence` (`known`/`estimated`/`unknown`) resolution (ADR 0016).
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::RwLock,
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -14,9 +18,10 @@ use pamu_platform::{
     http::{BoundedHttpError, get_bounded_bytes, shared_http_client},
 };
 use pamu_provider_api::{
-    CostConfidence, DEFAULT_PRICING_CATALOG_URL, PRICING_CATALOG_MAX_BYTES,
-    PRICING_CATALOG_TTL_SECS, PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS,
-    PRICING_SYNC_COOLDOWN_SECS,
+    CostConfidence, CustomModelPricing, DEFAULT_COST_MULTIPLIER_BPS, DEFAULT_PRICING_CATALOG_URL,
+    InstancePricingPolicy, PRICING_CATALOG_MAX_BYTES, PRICING_CATALOG_TTL_SECS,
+    PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS, PRICING_SYNC_COOLDOWN_SECS,
+    strip_model_version_suffix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +36,9 @@ pub const MODEL_PRICING_CACHE_FILENAME: &str = "model-pricing.json";
 
 /// Scale multiplier converting USD per 1M tokens into integer nanodollars per 1M tokens (`10^9`).
 const USD_PER_MILLION_TO_NANODOLLARS_PER_MILLION: f64 = 1_000_000_000.0;
+
+/// Combined `i128` denominator for `(tokens * rate_per_million * multiplier_bps) / (10^6 * 10^4)`.
+const SCALED_RATE_DENOMINATOR: i128 = 1_000_000 * (DEFAULT_COST_MULTIPLIER_BPS as i128);
 
 /// Compact per-model pricing entry storing integer nanodollars per 1M tokens to prevent sub-nanocent truncation.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -126,6 +134,29 @@ impl PricingCatalogService {
     /// Returns a snapshot of the current pricing sync status.
     pub fn status(&self) -> PricingSyncStatus {
         self.state.read().expect("lock poisoned").status.clone()
+    }
+
+    /// Returns whether `model_id` warrants a TTL/cooldown-gated unpriced-model catalog refresh,
+    /// suppressing futile retries for explicitly `free`/`custom` models and local loopback endpoints.
+    pub fn should_refresh_for_unpriced_model_with_policy(
+        &self,
+        provider: &str,
+        model_id: &str,
+        policy: Option<&InstancePricingPolicy>,
+        now_ms: i64,
+    ) -> bool {
+        if let Some(pol) = policy {
+            if pol.is_loopback_endpoint {
+                return false;
+            }
+            if !matches!(
+                pol.resolve_model_pricing(model_id),
+                CustomModelPricing::Catalog
+            ) {
+                return false;
+            }
+        }
+        self.should_refresh_for_unpriced_model(provider, model_id, now_ms)
     }
 
     /// Returns whether `model_id` is absent from the loaded pricing catalog and a TTL/cooldown-gated
@@ -228,46 +259,213 @@ impl PricingCatalogService {
             }
         }
     }
-}
-
-impl PricingResolver for PricingCatalogService {
-    /// Resolves `known` (provider reported) > `estimated` (pricing catalog + cache savings) > `unknown`.
-    fn resolve_record_cost(
+    /// Resolves exact four-level pricing override priority using `i128` single-division arithmetic:
+    /// 1. `Free` -> `0` (`Estimated`), overriding any positive `reported_cost` (cache savings `0`).
+    /// 2. `Custom` -> `custom_rates * multiplier` (`Estimated`), overriding any positive `reported_cost`.
+    /// 3. `Catalog` with `multiplier != 1.0` -> `reported_cost * multiplier` if `reported_cost > 0`,
+    ///    else `catalog_rates * multiplier` (`Estimated`); unlisted without reported cost stays `Unknown`.
+    /// 4. `Catalog` with `multiplier == 1.0` -> `Known` (`reported_cost > 0`), `Estimated` (catalog),
+    ///    or `Unknown` (unlisted/offline, never faking `$0`).
+    pub fn resolve_record_cost_with_policy(
         &self,
         provider: &str,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
         reported_cost_nanodollars: Option<i64>,
+        policy: Option<&InstancePricingPolicy>,
     ) -> ResolvedRecordCost {
-        let guard = self.state.read().expect("lock poisoned");
-        let catalog_entry = model_id
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .and_then(|m| lookup_model_pricing(&guard.models, provider, m));
-        let cache_savings_nanodollars = catalog_entry
-            .map(|entry| compute_cache_savings_nanodollars(entry, tokens))
-            .unwrap_or(0);
-
-        if let Some(cost) = reported_cost_nanodollars
-            && cost > 0
-        {
-            return ResolvedRecordCost {
-                confidence: CostConfidence::Known,
-                cost_nanodollars: Some(cost),
-                cache_savings_nanodollars,
-            };
-        }
-
-        let Some(entry) = catalog_entry else {
-            return ResolvedRecordCost::unknown();
+        let multiplier_bps = policy.map_or(
+            DEFAULT_COST_MULTIPLIER_BPS,
+            InstancePricingPolicy::effective_multiplier_bps,
+        );
+        let trimmed_model = model_id.map(str::trim).filter(|m| !m.is_empty());
+        let model_pricing = match (policy, trimmed_model) {
+            (Some(pol), Some(model)) => pol.resolve_model_pricing(model),
+            _ => CustomModelPricing::Catalog,
         };
-        let estimated = compute_estimated_cost_nanodollars(entry, tokens);
-        ResolvedRecordCost {
-            confidence: CostConfidence::Estimated,
-            cost_nanodollars: Some(estimated),
-            cache_savings_nanodollars,
+
+        match model_pricing {
+            CustomModelPricing::Free => ResolvedRecordCost {
+                confidence: CostConfidence::Estimated,
+                cost_nanodollars: Some(0),
+                cache_savings_nanodollars: 0,
+            },
+            CustomModelPricing::Custom {
+                input_nanodollars_per_million,
+                output_nanodollars_per_million,
+                cache_read_nanodollars_per_million,
+                cache_write_nanodollars_per_million,
+            } => {
+                let entry = ModelPricingEntry {
+                    input_nanodollars_per_million,
+                    output_nanodollars_per_million,
+                    cache_read_nanodollars_per_million,
+                    cache_write_nanodollars_per_million,
+                    input_above_200k_nanodollars_per_million: None,
+                    output_above_200k_nanodollars_per_million: None,
+                };
+                ResolvedRecordCost {
+                    confidence: CostConfidence::Estimated,
+                    cost_nanodollars: Some(compute_estimated_cost_nanodollars_scaled(
+                        entry,
+                        tokens,
+                        multiplier_bps,
+                    )),
+                    cache_savings_nanodollars: compute_cache_savings_nanodollars_scaled(
+                        entry,
+                        tokens,
+                        multiplier_bps,
+                    ),
+                }
+            }
+            CustomModelPricing::Catalog => {
+                let guard = self.state.read().expect("lock poisoned");
+                let catalog_entry =
+                    trimmed_model.and_then(|m| lookup_model_pricing(&guard.models, provider, m));
+                let cache_savings_nanodollars = catalog_entry
+                    .map(|entry| {
+                        compute_cache_savings_nanodollars_scaled(entry, tokens, multiplier_bps)
+                    })
+                    .unwrap_or(0);
+                let has_custom_multiplier = multiplier_bps != DEFAULT_COST_MULTIPLIER_BPS;
+
+                if let Some(cost) = reported_cost_nanodollars
+                    && cost > 0
+                {
+                    return if has_custom_multiplier {
+                        ResolvedRecordCost {
+                            confidence: CostConfidence::Estimated,
+                            cost_nanodollars: Some(scale_nanodollars_by_bps(cost, multiplier_bps)),
+                            cache_savings_nanodollars,
+                        }
+                    } else {
+                        ResolvedRecordCost {
+                            confidence: CostConfidence::Known,
+                            cost_nanodollars: Some(cost),
+                            cache_savings_nanodollars,
+                        }
+                    };
+                }
+
+                let Some(entry) = catalog_entry else {
+                    return ResolvedRecordCost::unknown();
+                };
+                let estimated =
+                    compute_estimated_cost_nanodollars_scaled(entry, tokens, multiplier_bps);
+                ResolvedRecordCost {
+                    confidence: CostConfidence::Estimated,
+                    cost_nanodollars: Some(estimated),
+                    cache_savings_nanodollars,
+                }
+            }
         }
     }
+}
+
+/// Query-scoped `PricingResolver` combining `PricingCatalogService` with a point-in-time snapshot
+/// of per-instance pricing policies while tracking whether any non-loopback catalog-dependent or
+/// `Unknown` turn appeared.
+pub(crate) struct InstanceOverridePricingResolver {
+    catalog: Arc<PricingCatalogService>,
+    policies: HashMap<String, InstancePricingPolicy>,
+    saw_refreshable_unknown: AtomicBool,
+    saw_catalog_dependent_record: AtomicBool,
+}
+
+impl InstanceOverridePricingResolver {
+    /// Creates a query-scoped resolver bound to `catalog` and a snapshot of instance policies.
+    pub(crate) fn new(
+        catalog: Arc<PricingCatalogService>,
+        policies: HashMap<String, InstancePricingPolicy>,
+    ) -> Self {
+        Self {
+            catalog,
+            policies,
+            saw_refreshable_unknown: AtomicBool::new(false),
+            saw_catalog_dependent_record: AtomicBool::new(false),
+        }
+    }
+
+    /// Returns whether any resolved record belonged to a non-loopback endpoint using `Catalog` pricing.
+    pub(crate) fn saw_catalog_dependent_record(&self) -> bool {
+        self.saw_catalog_dependent_record.load(Ordering::Acquire)
+    }
+}
+
+impl PricingResolver for InstanceOverridePricingResolver {
+    /// Resolves per-record cost applying the matching `instance_id`'s pricing policy when present.
+    fn resolve_record_cost(
+        &self,
+        provider: &str,
+        instance_id: Option<&str>,
+        model_id: Option<&str>,
+        tokens: &UsageTokenBuckets,
+        reported_cost_nanodollars: Option<i64>,
+    ) -> ResolvedRecordCost {
+        let policy = instance_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| self.policies.get(id));
+        let is_loopback = policy.is_some_and(|pol| pol.is_loopback_endpoint);
+        let trimmed_model = model_id.map(str::trim).filter(|m| !m.is_empty());
+        let model_pricing = match (policy, trimmed_model) {
+            (Some(pol), Some(model)) => pol.resolve_model_pricing(model),
+            _ => CustomModelPricing::Catalog,
+        };
+        if !is_loopback && matches!(model_pricing, CustomModelPricing::Catalog) {
+            self.saw_catalog_dependent_record
+                .store(true, Ordering::Release);
+        }
+        let resolved = self.catalog.resolve_record_cost_with_policy(
+            provider,
+            model_id,
+            tokens,
+            reported_cost_nanodollars,
+            policy,
+        );
+        if resolved.confidence == CostConfidence::Unknown && !is_loopback {
+            self.saw_refreshable_unknown.store(true, Ordering::Release);
+        }
+        resolved
+    }
+
+    /// Returns whether any resolved record remained `Unknown` on a non-loopback endpoint.
+    fn saw_refreshable_unknown(&self) -> bool {
+        self.saw_refreshable_unknown.load(Ordering::Acquire)
+    }
+}
+
+impl PricingResolver for PricingCatalogService {
+    /// Resolves baseline `known` (reported) > `estimated` (catalog + cache savings) > `unknown`.
+    fn resolve_record_cost(
+        &self,
+        provider: &str,
+        _instance_id: Option<&str>,
+        model_id: Option<&str>,
+        tokens: &UsageTokenBuckets,
+        reported_cost_nanodollars: Option<i64>,
+    ) -> ResolvedRecordCost {
+        self.resolve_record_cost_with_policy(
+            provider,
+            model_id,
+            tokens,
+            reported_cost_nanodollars,
+            None,
+        )
+    }
+}
+
+/// Scales a positive nanodollar amount by fixed-point basis points (`10_000` = `1.0x`) via `i128`.
+pub(super) fn scale_nanodollars_by_bps(nanodollars: i64, multiplier_bps: u32) -> i64 {
+    if nanodollars <= 0 {
+        return 0;
+    }
+    if multiplier_bps == DEFAULT_COST_MULTIPLIER_BPS {
+        return nanodollars;
+    }
+    let scaled = i128::from(nanodollars).saturating_mul(i128::from(multiplier_bps))
+        / i128::from(DEFAULT_COST_MULTIPLIER_BPS);
+    scaled.clamp(0, i128::from(i64::MAX)) as i64
 }
 
 /// Returns `(above_200k, effective_input_rate)` aligned across cost estimation and cache savings.
@@ -287,8 +485,13 @@ fn effective_input_rate(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) ->
     (above_200k, input_rate)
 }
 
-/// Computes estimated integer nanodollars via `i128` accumulation of `(tokens * rate_per_million) / 1_000_000`.
-fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
+/// Computes scaled integer nanodollars in one `i128` division:
+/// `(tokens * rate_per_million * multiplier_bps) / (1_000_000 * 10_000)`.
+fn compute_estimated_cost_nanodollars_scaled(
+    entry: ModelPricingEntry,
+    tokens: &UsageTokenBuckets,
+    multiplier_bps: u32,
+) -> i64 {
     let (above_200k, input_rate) = effective_input_rate(entry, tokens);
     let output_rate = if above_200k {
         entry
@@ -305,17 +508,24 @@ fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTo
         .unwrap_or(input_rate);
 
     let output_and_reasoning = tokens.output_tokens.saturating_add(tokens.reasoning_tokens);
-    let numerator = i128::from(tokens.input_tokens) * i128::from(input_rate)
-        + i128::from(output_and_reasoning) * i128::from(output_rate)
-        + i128::from(tokens.cache_read_tokens) * i128::from(cache_read_rate)
-        + i128::from(tokens.cache_write_tokens) * i128::from(cache_write_rate);
-    (numerator / 1_000_000).clamp(0, i128::from(i64::MAX)) as i64
+    let numerator = i128::from(tokens.input_tokens)
+        .saturating_mul(i128::from(input_rate))
+        .saturating_add(i128::from(output_and_reasoning).saturating_mul(i128::from(output_rate)))
+        .saturating_add(
+            i128::from(tokens.cache_read_tokens).saturating_mul(i128::from(cache_read_rate)),
+        )
+        .saturating_add(
+            i128::from(tokens.cache_write_tokens).saturating_mul(i128::from(cache_write_rate)),
+        );
+    let scaled = numerator.saturating_mul(i128::from(multiplier_bps)) / SCALED_RATE_DENOMINATOR;
+    scaled.clamp(0, i128::from(i64::MAX)) as i64
 }
 
-/// Computes honest prompt-cache savings in integer nanodollars when cache reads are discounted below input rate.
-pub(super) fn compute_cache_savings_nanodollars(
+/// Computes scaled prompt-cache savings in integer nanodollars when cache reads are discounted below input rate.
+pub(super) fn compute_cache_savings_nanodollars_scaled(
     entry: ModelPricingEntry,
     tokens: &UsageTokenBuckets,
+    multiplier_bps: u32,
 ) -> i64 {
     if tokens.cache_read_tokens == 0 {
         return 0;
@@ -328,7 +538,10 @@ pub(super) fn compute_cache_savings_nanodollars(
     if diff <= 0 {
         return 0;
     }
-    let savings = (i128::from(tokens.cache_read_tokens) * i128::from(diff)) / 1_000_000;
+    let savings = i128::from(tokens.cache_read_tokens)
+        .saturating_mul(i128::from(diff))
+        .saturating_mul(i128::from(multiplier_bps))
+        / SCALED_RATE_DENOMINATOR;
     savings.clamp(0, i128::from(i64::MAX)) as i64
 }
 
@@ -351,7 +564,7 @@ fn load_cached_pricing(path: &Path, max_bytes: usize) -> Option<CachedPricingFil
     (!parsed.models.is_empty()).then_some(parsed)
 }
 
-/// Streams the remote JSON catalog enforcing `max_bytes` (`16 MiB`) and total `timeout` (`15s`).
+/// Streams the remote JSON catalog enforcing `max_bytes` (`16 MiB`) and total `timeout` (`60s`).
 async fn fetch_and_parse_catalog(
     url: &str,
     max_bytes: usize,
@@ -432,24 +645,6 @@ fn lookup_model_pricing(
         }
         if let Some(entry) = lookup_with_vendors(base, vendors, include_gemini_alias) {
             return Some(entry);
-        }
-    }
-    None
-}
-
-/// Strips common trailing date (`-20250514`, `@20250514`), `:thinking`, or `-latest` suffixes.
-fn strip_model_version_suffix(model: &str) -> Option<&str> {
-    for suffix in [":thinking", "-latest"] {
-        if let Some(base) = model.strip_suffix(suffix) {
-            return Some(base);
-        }
-    }
-    if model.len() > 9 {
-        let split = model.len() - 9;
-        let sep = model.as_bytes()[split];
-        let tail = &model[split + 1..];
-        if (sep == b'-' || sep == b'@') && tail.bytes().all(|b| b.is_ascii_digit()) {
-            return Some(&model[..split]);
         }
     }
     None

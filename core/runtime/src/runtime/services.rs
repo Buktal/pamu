@@ -11,7 +11,7 @@ use crate::{
     git::{GitBinaryPolicy, GitService, cli::GitCli, locks::GitLockCoordinator},
     git_delivery::{ActiveGitDeliveryRegistry, GitPushBounds},
     model::ExitBlockerSource,
-    pull_requests::{PullRequestProvider, PullRequestService},
+    pull_requests::{PullRequestProviderRegistry, PullRequestService},
     scheduled_tasks::{ScheduledTaskPolicy, ScheduledTaskService},
     terminal::{TerminalManager, TerminalPolicy},
     text_generation::TextGenerationService,
@@ -162,7 +162,7 @@ fn wire_git_runtime_hooks(
 pub(super) fn assemble_runtime_services(
     runtime: AgentRuntime,
     options: RuntimeServicesOptions,
-    pull_request_provider: Arc<dyn PullRequestProvider>,
+    pull_request_registry: PullRequestProviderRegistry,
     mut extra_exit_blockers: Vec<Arc<dyn ExitBlockerSource>>,
     override_checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
 ) -> RuntimeServices {
@@ -186,7 +186,7 @@ pub(super) fn assemble_runtime_services(
         Arc::clone(&shared_git_locks),
     );
     let pull_requests =
-        PullRequestService::new(runtime.clone(), git.clone(), pull_request_provider);
+        PullRequestService::with_registry(runtime.clone(), git.clone(), pull_request_registry);
     let text_generation = TextGenerationService::new(
         runtime.clone(),
         workspace_roots.clone(),

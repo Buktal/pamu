@@ -95,9 +95,16 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             worktrees_directory: Some(r"C:\Users\Alice\Worktrees".to_string()),
             previous_worktrees_directories: vec![r"C:\Users\Alice\OldWorktrees".to_string()],
             close_to_tray: true,
+            launch_at_login: true,
+            start_minimized_to_tray: true,
             ui_zoom_percent: 110,
             ui_font_size: 14,
+            ui_font_family: None,
             code_font_size: 13,
+            code_font_family: None,
+            code_word_wrap: false,
+            terminal_font_size: 13,
+            terminal_font_family: None,
             preferred_external_editor: Some(r"C:\Users\Alice\Editors\code.cmd".to_string()),
             outbound_proxy_mode: crate::host_contracts::OutboundProxyMode::Custom,
             outbound_proxy_custom_url: Some(
@@ -105,6 +112,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             ),
             outbound_proxy_no_proxy: Some("localhost,127.0.0.1".to_string()),
             outbound_proxy_has_password: false,
+            outbound_proxy_custom_ca_cert_path: Some(r"C:\Users\Alice\certs\corp-root.pem".to_string()),
             disabled_user_skills: vec!["legacy-skill".to_string()],
             provider_instance_count: 5,
             external_mcp_server_count: 2,
@@ -295,9 +303,15 @@ fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     let settings_out: Value = serde_json::from_str(&entries["settings.redacted.json"]).unwrap();
     assert_eq!(settings_out["autoCheckUpdates"], true);
     assert_eq!(settings_out["closeToTray"], true);
+    assert_eq!(settings_out["launchAtLogin"], true);
+    assert_eq!(settings_out["startMinimizedToTray"], true);
     assert_eq!(settings_out["uiZoomPercent"], 110);
     assert_eq!(settings_out["outboundProxyMode"], "custom");
     assert_eq!(settings_out["outboundProxyNoProxy"], "localhost,127.0.0.1");
+    assert_eq!(
+        settings_out["outboundProxyCustomCaCertPath"],
+        r"~\certs\corp-root.pem"
+    );
     assert_eq!(settings_out["externalMcpServerCount"], 2);
     assert_eq!(
         settings_out["disabledUserSkills"],

@@ -253,6 +253,7 @@ impl SessionHandle {
             PtyLaunchCommand {
                 program: shell.to_string(),
                 args: interactive_shell_args(shell, cfg!(windows)),
+                extra_env: Vec::new(),
                 temp_script: None,
             },
             emit_state_event,

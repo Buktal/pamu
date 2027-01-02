@@ -10,11 +10,12 @@ use pamu_agent_runtime::{
     host_contracts::{
         AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, ComposerSendKey, DesktopSettings,
         LanguagePreference, LocalMcpSettings, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE,
-        MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
-        MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
-        MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings,
-        SettingsRecoveryKind, SettingsRecoveryNotice, ShortcutBindingOverride, ThemePreference,
-        WindowState, WorkspaceCommandRule,
+        MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_TERMINAL_FONT_SIZE,
+        MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+        MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
+        MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings, SettingsRecoveryKind,
+        SettingsRecoveryNotice, ShortcutBindingOverride, ThemePreference, WindowState,
+        WorkspaceCommandRule, normalize_and_validate_font_family,
     },
     is_valid_terminal_shell, is_valid_worktrees_directory,
 };
@@ -229,8 +230,42 @@ fn apply_shell_preferences(
     if let Some(v) = decode_field::<bool>(map, "closeToTray", tracker) {
         settings.close_to_tray = v;
     }
+    if let Some(v) = decode_field::<bool>(map, "launchAtLogin", tracker) {
+        settings.launch_at_login = v;
+    }
+    if let Some(v) = decode_field::<bool>(map, "startMinimizedToTray", tracker) {
+        settings.start_minimized_to_tray = v;
+    }
     if let Some(send_key) = decode_field::<ComposerSendKey>(map, "composerSendKey", tracker) {
         settings.composer_send_key = send_key;
+    }
+}
+
+/// Reads one optional custom font-family field, dropping invalid types, blank strings, or disallowed chars.
+fn decode_optional_font_family(
+    map: &Map<String, Value>,
+    key: &str,
+    tracker: &mut RecoveryTracker,
+) -> Option<String> {
+    let raw = map.get(key)?;
+    if raw.is_null() {
+        return None;
+    }
+    let Some(text) = raw.as_str() else {
+        tracker.drop_key(key);
+        return None;
+    };
+    match normalize_and_validate_font_family(Some(text)) {
+        Ok(Some(normalized)) => {
+            if normalized != text {
+                tracker.drop_key(key);
+            }
+            Some(normalized)
+        }
+        _ => {
+            tracker.drop_key(key);
+            None
+        }
     }
 }
 
@@ -256,6 +291,7 @@ fn apply_appearance_and_proxy(
         settings.ui_font_size,
         tracker,
     );
+    settings.ui_font_family = decode_optional_font_family(map, "uiFontFamily", tracker);
     settings.code_font_size = decode_clamped_u16(
         map,
         "codeFontSize",
@@ -264,6 +300,19 @@ fn apply_appearance_and_proxy(
         settings.code_font_size,
         tracker,
     );
+    settings.code_font_family = decode_optional_font_family(map, "codeFontFamily", tracker);
+    if let Some(code_word_wrap) = decode_field::<bool>(map, "codeWordWrap", tracker) {
+        settings.code_word_wrap = code_word_wrap;
+    }
+    settings.terminal_font_size = decode_clamped_u16(
+        map,
+        "terminalFontSize",
+        MIN_TERMINAL_FONT_SIZE,
+        MAX_TERMINAL_FONT_SIZE,
+        settings.terminal_font_size,
+        tracker,
+    );
+    settings.terminal_font_family = decode_optional_font_family(map, "terminalFontFamily", tracker);
     if let Some(editor) = decode_field::<Option<String>>(map, "preferredExternalEditor", tracker) {
         let valid = editor.as_deref().is_none_or(|raw| {
             let trimmed = raw.trim();

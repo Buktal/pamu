@@ -102,6 +102,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "remote-server-pass-999".into(),
@@ -188,6 +189,7 @@ mod instances_tests {
                 })),
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-first-key-1234567890".into(),
                 }),
@@ -213,6 +215,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -232,6 +235,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Clear),
                 server_password: None,
             },
@@ -286,6 +290,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: api_secret.into(),
                 }),
@@ -312,6 +317,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: pw_secret.into(),
@@ -339,6 +345,7 @@ mod instances_tests {
                     }),
                     hidden_models: Vec::new(),
                     favorite_models: Vec::new(),
+                    cost_multiplier_bps: None,
                     api_key: None,
                     server_password: None,
                 },
@@ -365,6 +372,7 @@ mod instances_tests {
                 config: ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIzaOverflowShouldNeverPersist".into(),
                 }),
@@ -460,6 +468,7 @@ mod instances_tests {
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "secret-srv-pass-222".into(),
@@ -484,6 +493,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "secret-agy-key-333".into(),
                 }),
@@ -608,6 +618,7 @@ mod instances_tests {
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "pw-e2e-secret-999".into(),
@@ -703,7 +714,7 @@ mod instances_tests {
             CommandFailureCode::ProviderAuthFailed
         );
 
-        let probe_err = runtime.probe_instance(&oc.id).await.unwrap_err();
+        let probe_err = runtime.probe_instance(&oc.id, false).await.unwrap_err();
         assert_eq!(
             HostCommandError::from(probe_err).envelope().code,
             CommandFailureCode::ProviderAuthFailed
@@ -746,6 +757,7 @@ mod instances_tests {
                 })),
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-new-key-after-loss".into(),
                 }),
@@ -821,6 +833,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-primary-key-5".into(),
                 }),
@@ -878,6 +891,7 @@ mod instances_tests {
                 config: None,
                 hidden_models: None,
                 favorite_models: None,
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -928,6 +942,7 @@ mod instances_tests {
                 }),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-rollback-5".into(),
                 }),
@@ -941,6 +956,142 @@ mod instances_tests {
             "all 5 minted refs from failed create_instance must be rolled back"
         );
         fs::remove_dir(&settings_path).unwrap();
+    }
+
+    /// Verifies `cost_multiplier_bps` persistence, `double_option` preserve/clear semantics,
+    /// `100..=1_000_000` validation boundary rejection, and secret-free `DesktopInstanceResolver`
+    /// pricing policy projection.
+    #[test]
+    fn cost_multiplier_and_pricing_policy_validate_and_resolve_without_vault_access() {
+        use pamu_provider_api::{CustomModelConfig, CustomModelPricing};
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+        let resolver = DesktopInstanceResolver::new_ready(
+            dir.path().to_path_buf(),
+            settings.clone(),
+            secrets.clone(),
+        );
+
+        // Out-of-range multipliers (< 100 or > 1_000_000) are rejected at the instance boundary.
+        for bad_bps in [0, 99, 1_000_001] {
+            let err = create_instance(
+                &settings,
+                &secrets,
+                CreateProviderInstanceInput {
+                    id: Some(format!("bad-mult-{bad_bps}")),
+                    provider_kind: ProviderKind::Claude,
+                    display_name: "Bad Multiplier".into(),
+                    accent_color: None,
+                    enabled: true,
+                    environment: Vec::new(),
+                    config: ProviderConfig::Claude(Default::default()),
+                    hidden_models: Vec::new(),
+                    favorite_models: Vec::new(),
+                    cost_multiplier_bps: Some(bad_bps),
+                    api_key: None,
+                    server_password: None,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err.code, CommandFailureCode::ProviderInstanceInvalid);
+        }
+
+        // Valid creation persists multiplier, custom pricing, and loopback endpoint env.
+        let (created, _) = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("claude-relay-20".into()),
+                provider_kind: ProviderKind::Claude,
+                display_name: "Relay 20%".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![ProviderEnvVarPatch {
+                    name: "ANTHROPIC_BASE_URL".into(),
+                    sensitive: false,
+                    value: Some("http://127.0.0.1:8080/anthropic".into()),
+                    secret: None,
+                }],
+                config: ProviderConfig::Claude(pamu_provider_api::ClaudeInstanceConfig {
+                    binary_path: None,
+                    home_path: None,
+                    custom_models: vec![CustomModelConfig {
+                        id: "free-channel-model".into(),
+                        pricing: CustomModelPricing::Free,
+                        ..Default::default()
+                    }],
+                }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
+                cost_multiplier_bps: Some(2_000),
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(created.cost_multiplier_bps, Some(2_000));
+
+        let policy = resolver
+            .resolve_pricing_policy("claude-relay-20")
+            .expect("policy resolved");
+        assert_eq!(policy.cost_multiplier_bps, Some(2_000));
+        assert!(policy.is_loopback_endpoint);
+        assert_eq!(
+            policy.resolve_model_pricing("free-channel-model"),
+            CustomModelPricing::Free
+        );
+        assert!(
+            resolver
+                .list_pricing_policies()
+                .contains_key("claude-relay-20")
+        );
+
+        // Partial update with `cost_multiplier_bps: None` preserves existing `Some(2_000)`.
+        let (kept, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude-relay-20".into(),
+                display_name: Some("Relay 20% Renamed".into()),
+                accent_color: None,
+                enabled: None,
+                environment: None,
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                cost_multiplier_bps: None,
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(kept.cost_multiplier_bps, Some(2_000));
+
+        // Explicit `Some(None)` clears `cost_multiplier_bps` back to `None` (`1.0x`).
+        let (cleared, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude-relay-20".into(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: None,
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                cost_multiplier_bps: Some(None),
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(cleared.cost_multiplier_bps, None);
     }
 }
 
@@ -1062,5 +1213,367 @@ mod codex_auth_watcher_tests {
         fs::remove_file(&auth_file).unwrap();
         assert_eq!(tracker.poll_changes(&targets), vec!["codex-work"]);
         assert!(tracker.poll_changes(&targets).is_empty());
+    }
+}
+
+mod connection_test_tests {
+    use std::{fs, sync::Arc};
+
+    use pamu_agent_runtime::CommandFailureCode;
+    use pamu_provider_api::{
+        DryRunApiCredential, ProviderConnectionAuthMode, ProviderConnectionTestStatus,
+        ProviderEnvVarPatch, ProviderKind, SecretFieldPatch, TestProviderConnectionInput,
+        UpdateProviderInstanceInput,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::super::{connection_test::test_provider_connection, instances::update_instance};
+    use crate::host_store::{
+        secrets::{InstanceSecretStore, SECRETS_FILE_NAME},
+        settings::{SETTINGS_FILE_NAME, SettingsStore},
+        tests::InMemoryMasterKeyProvider,
+    };
+
+    /// Spawns a tiny single-response loopback HTTP/1.1 mock server returning `status_line` + `body`.
+    async fn spawn_one_shot_http(
+        status_line: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            let _ = socket.shutdown().await;
+            req
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    /// Proves dry-run connection testing never mutates `settings.json` or `secrets.enc`
+    /// across inline draft success, failure (`401`/`404`/`405`/SSRF), and stored `sec_*` refs,
+    /// while redacting plaintext keys and enforcing `sec_*` instance ownership.
+    #[tokio::test]
+    async fn dry_run_never_mutates_settings_or_secrets_and_enforces_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone(),
+        ));
+
+        // Seed a saved Claude instance with an existing working API key and Base URL.
+        let (saved_claude, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude".into(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: Some(vec![
+                    ProviderEnvVarPatch {
+                        name: "ANTHROPIC_API_KEY".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "sk-saved-working-key-111".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "ANTHROPIC_BASE_URL".into(),
+                        sensitive: false,
+                        value: Some("https://saved.working.example".into()),
+                        secret: None,
+                    },
+                ]),
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                cost_multiplier_bps: None,
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        let saved_secret_ref = saved_claude.owned_secret_refs()[0].clone();
+
+        let settings_before = fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+        let secrets_before = fs::read(dir.path().join(SECRETS_FILE_NAME)).unwrap();
+
+        // 1. Inline unsaved API key + unsaved Base URL -> Connected + TTFB, zero disk mutation.
+        let (ok_url, ok_req) =
+            spawn_one_shot_http("200 OK", r#"{"data":[{"id":"claude-sonnet-4-6"}]}"#).await;
+        let inline_input = TestProviderConnectionInput {
+            provider_kind: ProviderKind::Claude,
+            instance_id: Some("claude".into()),
+            auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+            api_key_env: Some("ANTHROPIC_API_KEY".into()),
+            base_url: Some(ok_url),
+            credential: DryRunApiCredential::Inline {
+                api_key: "sk-unsaved-draft-secret-999".into(),
+            },
+        };
+        let debug_repr = format!("{inline_input:?}");
+        assert!(debug_repr.contains("[REDACTED]"));
+        assert!(!debug_repr.contains("sk-unsaved-draft-secret-999"));
+
+        let ok_result =
+            test_provider_connection(Arc::clone(&settings), Arc::clone(&secrets), inline_input)
+                .await
+                .unwrap();
+        assert_eq!(ok_result.status, ProviderConnectionTestStatus::Connected);
+        assert_eq!(ok_result.http_status, Some(200));
+        assert_eq!(ok_result.model_count, Some(1));
+        assert!(ok_result.latency_ms.is_some());
+        let ok_json = serde_json::to_string(&ok_result).unwrap();
+        assert!(!ok_json.contains("sk-unsaved-draft-secret-999"));
+        assert!(
+            ok_req
+                .await
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-unsaved-draft-secret-999")
+        );
+
+        // 2. Stored `sec_*` ref + unsaved modified Base URL -> reads stored secret read-only.
+        let (stored_url, stored_req) =
+            spawn_one_shot_http("200 OK", r#"{"data":[{"id":"claude-opus-4-6"}]}"#).await;
+        let stored_result = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Claude,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+                api_key_env: Some("ANTHROPIC_API_KEY".into()),
+                base_url: Some(stored_url),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stored_result.status,
+            ProviderConnectionTestStatus::Connected
+        );
+        assert!(
+            stored_req
+                .await
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-saved-working-key-111")
+        );
+
+        // 3. Failure paths (401 Unauthorized, SSRF InvalidBaseUrl, missing key) -> zero disk mutation.
+        let (unauth_url, _) = spawn_one_shot_http("401 Unauthorized", "{}").await;
+        let unauth_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some(unauth_url),
+                credential: DryRunApiCredential::Inline {
+                    api_key: "sk-bad-draft-key".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            unauth_res.status,
+            ProviderConnectionTestStatus::Unauthorized
+        );
+        assert_eq!(unauth_res.http_status, Some(401));
+
+        let ssrf_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("http://169.254.169.254/v1".into()),
+                credential: DryRunApiCredential::Inline {
+                    api_key: "sk-draft-key".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ssrf_res.status,
+            ProviderConnectionTestStatus::InvalidBaseUrl
+        );
+
+        // 4. Cross-instance `sec_*` secret ref and provider_kind mismatch must both be rejected.
+        let cross_err = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("https://api.openai.com/v1".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(cross_err.code, CommandFailureCode::ProviderInstanceInvalid);
+
+        let mismatch_kind_err = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("https://api.openai.com/v1".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            mismatch_kind_err.code,
+            CommandFailureCode::ProviderInstanceInvalid
+        );
+
+        // 5. Assert settings.json and secrets.enc bytes are 100% unchanged after all dry-run calls.
+        assert_eq!(
+            fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            settings_before,
+            "dry-run connection test must never modify settings.json"
+        );
+        assert_eq!(
+            fs::read(dir.path().join(SECRETS_FILE_NAME)).unwrap(),
+            secrets_before,
+            "dry-run connection test must never modify secrets.enc"
+        );
+
+        // 6. Unreadable vault on StoredSecret surfaces CredentialVaultUnreadable cleanly.
+        keyring.clear_key();
+        let cold_secrets = Arc::new(InstanceSecretStore::with_key_provider(dir.path(), keyring));
+        let vault_err = test_provider_connection(
+            Arc::clone(&settings),
+            cold_secrets,
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Claude,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+                api_key_env: Some("ANTHROPIC_API_KEY".into()),
+                base_url: Some("https://api.anthropic.com".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref,
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            vault_err.code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+    }
+
+    /// Verifies dry-run connection testing allows an empty API key strictly for loopback Ollama
+    /// OpenAI-compatible endpoints (sending no Authorization header), while still requiring an
+    /// API key for non-Ollama loopback, LAN/remote Ollama, and non-OpenAI auth modes.
+    #[tokio::test]
+    async fn dry_run_allows_keyless_loopback_ollama_only_and_omits_auth_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+
+        let (ollama_base, ollama_req) =
+            spawn_one_shot_http("200 OK", r#"{"object":"list","data":[{"id":"llama3:8b"}]}"#).await;
+        let ok_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some(format!("{ollama_base}/ollama/v1")),
+                credential: DryRunApiCredential::Inline {
+                    api_key: String::new(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_res.status, ProviderConnectionTestStatus::Connected);
+        assert_eq!(ok_res.model_count, Some(1));
+        let raw_req = ollama_req.await.unwrap().to_ascii_lowercase();
+        assert!(
+            !raw_req.contains("authorization:"),
+            "keyless loopback Ollama dry-run must omit Authorization header, got: {raw_req}"
+        );
+
+        // Non-Ollama loopback, LAN Ollama, and non-OpenAI auth mode still require an API key.
+        for (auth_mode, base_url) in [
+            (
+                ProviderConnectionAuthMode::OpenAiBearer,
+                "http://127.0.0.1:8080/v1",
+            ),
+            (
+                ProviderConnectionAuthMode::OpenAiBearer,
+                "http://192.168.1.10:11434/v1",
+            ),
+            (
+                ProviderConnectionAuthMode::AnthropicApiKey,
+                "http://127.0.0.1:11434/v1",
+            ),
+        ] {
+            let res = test_provider_connection(
+                Arc::clone(&settings),
+                Arc::clone(&secrets),
+                TestProviderConnectionInput {
+                    provider_kind: ProviderKind::Codex,
+                    instance_id: Some("codex".into()),
+                    auth_mode,
+                    api_key_env: Some("OPENAI_API_KEY".into()),
+                    base_url: Some(base_url.into()),
+                    credential: DryRunApiCredential::Inline {
+                        api_key: String::new(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                res.status,
+                ProviderConnectionTestStatus::MissingApiKey,
+                "expected MissingApiKey for ({auth_mode:?}, {base_url})"
+            );
+        }
     }
 }

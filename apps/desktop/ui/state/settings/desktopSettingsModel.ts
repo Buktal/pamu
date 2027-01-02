@@ -9,6 +9,7 @@ import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   DEFAULT_CODE_FONT_SIZE,
+  DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_UI_FONT_SIZE,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
@@ -28,6 +29,7 @@ import {
   DEFAULT_PROVIDER_ACCENT_COLOR,
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
+import { normalizeFontFamilyInput } from "@/lib/theme";
 
 /** Supported fixed auto-archive retention durations (in days). */
 export type AutoArchiveRetentionDays =
@@ -61,6 +63,7 @@ export function createDefaultBuiltinInstances(): Record<
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
   }
   return instances;
@@ -83,9 +86,16 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   previousWorktreesDirectories: [],
   externalMcpServers: {},
   closeToTray: false,
+  launchAtLogin: false,
+  startMinimizedToTray: false,
   uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
   uiFontSize: DEFAULT_UI_FONT_SIZE,
+  uiFontFamily: null,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
+  codeFontFamily: null,
+  codeWordWrap: false,
+  terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+  terminalFontFamily: null,
   preferredExternalEditor: null,
   outboundProxy: {
     mode: "system",
@@ -93,6 +103,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     noProxy: null,
     username: null,
     passwordSecretRef: null,
+    customCaCertPath: null,
   },
   disabledUserSkills: [],
   workspaceReasoningEfforts: {},
@@ -257,14 +268,85 @@ function patchWorkspaceCommandRules(
   return nextMap;
 }
 
-// Applies a full-replace outbound proxy patch while preserving three-state password semantics.
+// Applies per-instance sticky execution defaults while clamping persisted `full_access` back to `ask`.
+function patchProviderInstanceDefaults(
+  current: DesktopSettings["providerInstances"],
+  defaultsPatch: DesktopSettingsPatch["providerDefaults"],
+): Record<string, ProviderInstanceConfig> {
+  const providerInstances: Record<string, ProviderInstanceConfig> = {
+    ...current,
+  };
+  if (!defaultsPatch) return providerInstances;
+  const key = defaultsPatch.instanceId.trim();
+  const existing = key ? providerInstances[key] : undefined;
+  if (!existing) return providerInstances;
+  providerInstances[key] = {
+    ...existing,
+    ...(defaultsPatch.lastPermissionMode !== undefined
+      ? {
+          lastPermissionMode:
+            defaultsPatch.lastPermissionMode === "full_access"
+              ? "ask"
+              : defaultsPatch.lastPermissionMode,
+        }
+      : {}),
+    ...(defaultsPatch.lastModelId !== undefined
+      ? { lastModelId: defaultsPatch.lastModelId?.trim() || null }
+      : {}),
+    ...(defaultsPatch.lastReasoningEffort !== undefined
+      ? {
+          lastReasoningEffort:
+            defaultsPatch.lastReasoningEffort?.trim() || null,
+        }
+      : {}),
+  };
+  return providerInstances;
+}
+
+// Resolves an optional custom font-family patch update against the current persisted value.
+function patchOptionalFontFamily(
+  current: string | null,
+  patched: string | null | undefined,
+): string | null {
+  if (patched === undefined) return current;
+  const normalized = normalizeFontFamilyInput(patched);
+  return normalized.valid ? normalized.value : current;
+}
+
+// Applies optimistic appearance and typography patch updates cleanly.
+function patchAppearanceSettings(
+  current: DesktopSettings,
+  patch: DesktopSettingsPatch,
+) {
+  return {
+    uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
+    uiFontSize: patch.uiFontSize ?? current.uiFontSize,
+    uiFontFamily: patchOptionalFontFamily(
+      current.uiFontFamily,
+      patch.uiFontFamily,
+    ),
+    codeFontSize: patch.codeFontSize ?? current.codeFontSize,
+    codeFontFamily: patchOptionalFontFamily(
+      current.codeFontFamily,
+      patch.codeFontFamily,
+    ),
+    codeWordWrap: patch.codeWordWrap ?? current.codeWordWrap,
+    terminalFontSize: patch.terminalFontSize ?? current.terminalFontSize,
+    terminalFontFamily: patchOptionalFontFamily(
+      current.terminalFontFamily,
+      patch.terminalFontFamily,
+    ),
+  };
+}
+
+// Applies an outbound proxy patch while preserving three-state password and custom CA semantics.
 function applyOutboundProxyPatch(
   current: DesktopSettings["outboundProxy"],
   patch: DesktopSettingsPatch["outboundProxy"],
 ): DesktopSettings["outboundProxy"] {
   if (!patch) return current;
   return {
-    mode: patch.mode,
+    mode: patch.mode ?? current.mode,
     customUrl: patch.customUrl?.trim() || null,
     noProxy: patch.noProxy?.trim() || null,
     username: patch.username?.trim() || null,
@@ -272,6 +354,12 @@ function applyOutboundProxyPatch(
       patch.password === null || patch.password === ""
         ? null
         : current.passwordSecretRef,
+    customCaCertPath:
+      patch.customCaCertPath !== undefined
+        ? patch.customCaCertPath !== null
+          ? normalizePathInput(patch.customCaCertPath)
+          : null
+        : current.customCaCertPath,
   };
 }
 
@@ -280,37 +368,10 @@ export function applySettingsPatch(
   current: DesktopSettings,
   patch: DesktopSettingsPatch,
 ): DesktopSettings {
-  const providerInstances: Record<string, ProviderInstanceConfig> = {
-    ...current.providerInstances,
-  };
-  if (patch.providerDefaults) {
-    const key = patch.providerDefaults.instanceId.trim();
-    const existing = key ? providerInstances[key] : undefined;
-    if (existing) {
-      providerInstances[key] = {
-        ...existing,
-        ...(patch.providerDefaults.lastPermissionMode !== undefined
-          ? {
-              lastPermissionMode:
-                patch.providerDefaults.lastPermissionMode === "full_access"
-                  ? "ask"
-                  : patch.providerDefaults.lastPermissionMode,
-            }
-          : {}),
-        ...(patch.providerDefaults.lastModelId !== undefined
-          ? {
-              lastModelId: patch.providerDefaults.lastModelId?.trim() || null,
-            }
-          : {}),
-        ...(patch.providerDefaults.lastReasoningEffort !== undefined
-          ? {
-              lastReasoningEffort:
-                patch.providerDefaults.lastReasoningEffort?.trim() || null,
-            }
-          : {}),
-      };
-    }
-  }
+  const providerInstances = patchProviderInstanceDefaults(
+    current.providerInstances,
+    patch.providerDefaults,
+  );
   const workspaceReasoningEfforts = patchWorkspaceReasoningEfforts(
     current.workspaceReasoningEfforts,
     patch.workspaceReasoningEffort,
@@ -351,9 +412,10 @@ export function applySettingsPatch(
     previousWorktreesDirectories,
     providerInstances,
     closeToTray: patch.closeToTray ?? current.closeToTray,
-    uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
-    uiFontSize: patch.uiFontSize ?? current.uiFontSize,
-    codeFontSize: patch.codeFontSize ?? current.codeFontSize,
+    launchAtLogin: patch.launchAtLogin ?? current.launchAtLogin,
+    startMinimizedToTray:
+      patch.startMinimizedToTray ?? current.startMinimizedToTray,
+    ...patchAppearanceSettings(current, patch),
     preferredExternalEditor:
       patch.preferredExternalEditor !== undefined
         ? patch.preferredExternalEditor !== null

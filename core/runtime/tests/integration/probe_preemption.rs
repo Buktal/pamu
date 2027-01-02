@@ -222,7 +222,7 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
 
     // 1. Start a slow background probe for `acp_demo`.
     let rt_probe = runtime.clone();
-    let probe_task = tokio::spawn(async move { rt_probe.probe_instance("acp_demo").await });
+    let probe_task = tokio::spawn(async move { rt_probe.probe_instance("acp_demo", false).await });
     adapter.probe_started.notified().await;
 
     // 2. Trigger foreground session startup on `acp_demo`: must immediately preempt the background probe!
@@ -254,7 +254,7 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
     // 3. While foreground connect is still in flight, a second background probe is immediately suppressed without spawning.
     let calls_before = adapter.probe_calls.load(Ordering::SeqCst);
     let suppressed = runtime
-        .probe_instance("acp_demo")
+        .probe_instance("acp_demo", false)
         .await
         .expect("suppressed status");
     assert_eq!(adapter.probe_calls.load(Ordering::SeqCst), calls_before);

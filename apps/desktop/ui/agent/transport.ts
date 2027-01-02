@@ -13,6 +13,8 @@ import type {
   BranchPullRequestStatusRequest,
   BulkCleanupManagedWorktreesRequest,
   BulkCleanupManagedWorktreesResult,
+  CheckoutPullRequestWorktreeRequest,
+  CheckoutPullRequestWorktreeResult,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
@@ -38,6 +40,7 @@ import type {
   GeneratedPullRequestDraft,
   GeneratePullRequestDraftRequest,
   GetWorkspaceExtensionsRequest,
+  GitBranchDiffFilesResult,
   GitBranchListResult,
   GitBranchMutationResult,
   GitChangedEvent,
@@ -57,8 +60,11 @@ import type {
   GitRemoteSyncResult,
   GitStatusSnapshot,
   HistoryPageDirection,
+  ImportLocalSkillRequest,
+  ImportLocalSkillResult,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
+  InstallRemoteSkillRequest,
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
@@ -98,6 +104,8 @@ import type {
   ScheduledTask,
   ScheduledTaskRun,
   ScheduledTasksChangedEvent,
+  SearchRemoteSkillsRequest,
+  SearchRemoteSkillsResult,
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
@@ -105,6 +113,7 @@ import type {
   SteerTurnInput,
   SteerTurnResult,
   StreamMessage,
+  SyncSkillRequest,
   TerminalSessionInfo,
   TerminalSnapshot,
   TerminalStreamEvent,
@@ -125,6 +134,8 @@ import type {
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
+  UninstallSkillRequest,
+  UninstallSkillResult,
   UpdateScheduledTaskInput,
   UpdateThreadFollowupInput,
   UpsertThreadDraftInput,
@@ -180,7 +191,10 @@ export interface TerminalAttachmentHandle {
 /** Transport seam satisfied by the Tauri IPC adapter and scoped per-test transport stubs. */
 export interface AgentTransport {
   listProviders(): Promise<ProviderDescription[]>;
-  probeProviderInstance(instanceId: string): Promise<ProviderStatus>;
+  probeProviderInstance(
+    instanceId: string,
+    options?: { refreshQuota?: boolean },
+  ): Promise<ProviderStatus>;
   listProviderCatalog(params: {
     instanceId: string;
     workspacePath?: string | null;
@@ -401,6 +415,10 @@ export interface AgentTransport {
     workspaceId: string,
     worktreePath?: string | null,
   ): Promise<GitStatusSnapshot>;
+  getGitBranchDiffFiles(
+    workspaceId: string,
+    worktreePath?: string | null,
+  ): Promise<GitBranchDiffFilesResult>;
   getGitDiff(params: {
     workspaceId: string;
     path: string;
@@ -508,6 +526,9 @@ export interface AgentTransport {
   getPullRequestCheckLog(
     request: PullRequestCheckLogRequest,
   ): Promise<PullRequestCheckLogResult>;
+  checkoutPullRequestWorktree(
+    request: CheckoutPullRequestWorktreeRequest,
+  ): Promise<CheckoutPullRequestWorktreeResult>;
   listManagedWorktrees(
     workspaceId: string,
     options?: {
@@ -598,6 +619,17 @@ export interface AgentTransport {
     request: SetWorkspaceExtensionOverrideRequest,
   ): Promise<WorkspaceExtensionOverride>;
   probeExternalMcp(request: ProbeExternalMcpRequest): Promise<McpProbeResult>;
+  importLocalSkill(
+    request: ImportLocalSkillRequest,
+  ): Promise<ImportLocalSkillResult>;
+  syncSkill(request: SyncSkillRequest): Promise<ImportLocalSkillResult>;
+  uninstallSkill(request: UninstallSkillRequest): Promise<UninstallSkillResult>;
+  searchRemoteSkills(
+    request: SearchRemoteSkillsRequest,
+  ): Promise<SearchRemoteSkillsResult>;
+  installRemoteSkill(
+    request: InstallRemoteSkillRequest,
+  ): Promise<ImportLocalSkillResult>;
   getUsageDashboard(
     query?: UsageDashboardQuery,
   ): Promise<UsageDashboardSnapshot>;

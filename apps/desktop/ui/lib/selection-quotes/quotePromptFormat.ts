@@ -80,7 +80,7 @@ export const WebElementQuoteMetaSchema = z.object({
 
 export type WebElementQuoteMeta = z.infer<typeof WebElementQuoteMetaSchema>;
 
-export const DIFF_COMMENT_SIDES = ["additions", "deletions"] as const;
+export const DIFF_COMMENT_SIDES = ["additions", "deletions", "file"] as const;
 
 export const DiffCommentQuoteMetaSchema = z.object({
   side: z.enum(DIFF_COMMENT_SIDES),
@@ -214,10 +214,10 @@ export function selectionQuoteDedupeKey(
       "\0",
     );
   }
-  if (quote.sourceKind === "diff" && quote.diffComment) {
+  if (quote.diffComment) {
     const dc = quote.diffComment;
     return [
-      "diff",
+      quote.sourceKind,
       quote.path ?? "",
       dc.side,
       dc.startLine,

@@ -5,6 +5,8 @@ use std::num::NonZeroUsize;
 
 use lru::LruCache;
 
+use crate::git_delivery::PullRequestForgeKind;
+
 use super::types::{
     PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestSnapshot, PullRequestUnavailableReason,
 };
@@ -16,7 +18,7 @@ pub const PR_FAILURE_BACKOFF_BASE_MS: i64 = 60_000;
 pub const PR_FAILURE_BACKOFF_MAX_MS: i64 = 15 * 60_000;
 
 /// Fixed short cache TTL (10 seconds) for local platform CLI unauthenticated/missing failures so
-/// installing or signing into `gh` recovers promptly without entering exponential backoff.
+/// installing or signing into `gh` or `glab` recovers promptly without entering exponential backoff.
 pub const PR_CLI_UNAVAILABLE_TTL_MS: i64 = 10_000;
 
 /// Canonical lookup key identifying one branch's pull-request status cache entry,
@@ -75,15 +77,32 @@ pub enum PullRequestCacheLookup {
 #[derive(Clone, Debug)]
 enum CacheEntry {
     Success {
+        forge_kind: PullRequestForgeKind,
         snapshot: Option<Box<PullRequestSnapshot>>,
         expires_at_ms: i64,
     },
     Failure {
+        forge_kind: PullRequestForgeKind,
         consecutive_failures: u32,
         retry_after_at_ms: i64,
         reason: PullRequestUnavailableReason,
         message: String,
     },
+}
+
+/// Internal lookup outcome carrying the cached entry's resolved `PullRequestForgeKind`.
+pub(super) enum PullRequestCacheEntryLookup {
+    Hit {
+        forge_kind: PullRequestForgeKind,
+        snapshot: Option<Box<PullRequestSnapshot>>,
+    },
+    Backoff {
+        forge_kind: PullRequestForgeKind,
+        reason: PullRequestUnavailableReason,
+        message: String,
+        retry_after_ms: i64,
+    },
+    Miss,
 }
 
 /// Computes exponential backoff duration (`60s -> 120s -> 240s -> 480s -> 900s`) for consecutive failures.
@@ -131,17 +150,47 @@ impl PullRequestCache {
 
     /// Looks up `key` at `now_ms`, returning a fresh hit, active failure backoff, or cache miss.
     pub fn lookup(&mut self, key: &PullRequestCacheKey, now_ms: i64) -> PullRequestCacheLookup {
+        match self.lookup_with_forge(key, now_ms) {
+            PullRequestCacheEntryLookup::Hit { snapshot, .. } => {
+                PullRequestCacheLookup::Hit(snapshot)
+            }
+            PullRequestCacheEntryLookup::Backoff {
+                reason,
+                message,
+                retry_after_ms,
+                ..
+            } => PullRequestCacheLookup::Backoff {
+                reason,
+                message,
+                retry_after_ms,
+            },
+            PullRequestCacheEntryLookup::Miss => PullRequestCacheLookup::Miss,
+        }
+    }
+
+    /// Looks up `key` at `now_ms`, preserving the resolved `PullRequestForgeKind` recorded for the entry.
+    pub(super) fn lookup_with_forge(
+        &mut self,
+        key: &PullRequestCacheKey,
+        now_ms: i64,
+    ) -> PullRequestCacheEntryLookup {
         let outcome = match self.entries.peek(key) {
             Some(CacheEntry::Success {
+                forge_kind,
                 snapshot,
                 expires_at_ms,
-            }) if now_ms < *expires_at_ms => Some(PullRequestCacheLookup::Hit(snapshot.clone())),
+            }) if now_ms < *expires_at_ms => Some(PullRequestCacheEntryLookup::Hit {
+                forge_kind: *forge_kind,
+                snapshot: snapshot.clone(),
+            }),
             Some(CacheEntry::Failure {
+                forge_kind,
                 retry_after_at_ms,
                 reason,
                 message,
                 ..
-            }) if now_ms < *retry_after_at_ms => Some(PullRequestCacheLookup::Backoff {
+            }) if now_ms < *retry_after_at_ms => Some(PullRequestCacheEntryLookup::Backoff {
+                forge_kind: *forge_kind,
                 reason: *reason,
                 message: message.clone(),
                 retry_after_ms: (*retry_after_at_ms - now_ms).max(1),
@@ -152,7 +201,7 @@ impl PullRequestCache {
             self.entries.get(key);
             return hit;
         }
-        PullRequestCacheLookup::Miss
+        PullRequestCacheEntryLookup::Miss
     }
 
     /// Records a successful lookup result for `key`, clearing any failure streak and enforcing LRU eviction.
@@ -162,9 +211,25 @@ impl PullRequestCache {
         snapshot: Option<PullRequestSnapshot>,
         now_ms: i64,
     ) {
+        let forge_kind = snapshot
+            .as_ref()
+            .map(|pr| pr.forge_kind)
+            .unwrap_or(PullRequestForgeKind::Unknown);
+        self.record_success_with_forge(key, forge_kind, snapshot, now_ms);
+    }
+
+    /// Records a successful lookup result together with its resolved `PullRequestForgeKind`.
+    pub(super) fn record_success_with_forge(
+        &mut self,
+        key: PullRequestCacheKey,
+        forge_kind: PullRequestForgeKind,
+        snapshot: Option<PullRequestSnapshot>,
+        now_ms: i64,
+    ) {
         self.entries.put(
             key,
             CacheEntry::Success {
+                forge_kind,
                 snapshot: snapshot.map(Box::new),
                 expires_at_ms: now_ms.saturating_add(self.ttl_ms),
             },
@@ -172,10 +237,24 @@ impl PullRequestCache {
     }
 
     /// Records a failed lookup for `key`, applying a fixed short TTL for local CLI auth/install
-    /// failures (`GhUnauthenticated`/`GhNotInstalled`) and exponential backoff (`60s -> 15m`) otherwise.
+    /// failures (`GhUnauthenticated`/`GhNotInstalled`/`GlabUnauthenticated`/`GlabNotInstalled`)
+    /// and exponential backoff (`60s -> 15m`) otherwise.
     pub fn record_failure(
         &mut self,
         key: PullRequestCacheKey,
+        reason: PullRequestUnavailableReason,
+        message: String,
+        now_ms: i64,
+    ) -> i64 {
+        self.record_failure_with_forge(key, PullRequestForgeKind::Unknown, reason, message, now_ms)
+    }
+
+    /// Records a failed lookup together with its resolved `PullRequestForgeKind`, applying a fixed
+    /// short TTL for local CLI auth/install failures and exponential backoff (`60s -> 15m`) otherwise.
+    pub(super) fn record_failure_with_forge(
+        &mut self,
+        key: PullRequestCacheKey,
+        forge_kind: PullRequestForgeKind,
         reason: PullRequestUnavailableReason,
         message: String,
         now_ms: i64,
@@ -184,6 +263,8 @@ impl PullRequestCache {
             reason,
             PullRequestUnavailableReason::GhUnauthenticated
                 | PullRequestUnavailableReason::GhNotInstalled
+                | PullRequestUnavailableReason::GlabUnauthenticated
+                | PullRequestUnavailableReason::GlabNotInstalled
         ) {
             (0, PR_CLI_UNAVAILABLE_TTL_MS)
         } else {
@@ -199,6 +280,7 @@ impl PullRequestCache {
         self.entries.put(
             key,
             CacheEntry::Failure {
+                forge_kind,
                 consecutive_failures,
                 retry_after_at_ms: now_ms.saturating_add(backoff_ms),
                 reason,

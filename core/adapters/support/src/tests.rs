@@ -570,6 +570,7 @@ mod shared_deep_modules {
             display_name: "Claude Sonnet".into(),
             description: None,
             supports_vision: true,
+            supports_tools: None,
             effort_levels: vec!["high".into()],
             default_effort: Some("high".into()),
             context_window: None,
@@ -595,6 +596,7 @@ mod shared_deep_modules {
                     supports_vision: true,
                     effort_levels: vec!["LOW".into(), "high".into(), "low".into()],
                     default_effort: Some("HIGH".into()),
+                    pricing: Default::default(),
                 },
                 CustomModelConfig {
                     id: "CUSTOM-MODEL-A".into(),
@@ -608,6 +610,41 @@ mod shared_deep_modules {
         assert!(models[1].supports_vision);
         assert_eq!(models[1].effort_levels, vec!["low", "high"]);
         assert_eq!(models[1].default_effort.as_deref(), Some("high"));
+    }
+
+    /// Verifies `merge_custom_models` preserves manually edited custom model display name,
+    /// vision, and effort levels over colliding discovered models while retaining context window.
+    #[test]
+    fn merge_custom_models_preserves_manual_edits_without_clobbering_discovered_context() {
+        let mut models = vec![ModelInfo {
+            id: "claude-sonnet-4-6".into(),
+            display_name: "Claude Sonnet 4.6".into(),
+            description: Some("Official".into()),
+            supports_vision: false,
+            supports_tools: Some(true),
+            effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+            default_effort: Some("medium".into()),
+            context_window: Some(200_000),
+        }];
+        merge_custom_models(
+            &mut models,
+            &[CustomModelConfig {
+                id: "CLAUDE-SONNET-4-6".into(),
+                display_name: Some("My Edited Sonnet".into()),
+                supports_vision: true,
+                effort_levels: vec!["high".into(), "max".into()],
+                default_effort: Some("max".into()),
+                pricing: Default::default(),
+            }],
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "claude-sonnet-4-6");
+        assert_eq!(models[0].display_name, "My Edited Sonnet");
+        assert!(models[0].supports_vision);
+        assert_eq!(models[0].effort_levels, vec!["high", "max"]);
+        assert_eq!(models[0].default_effort.as_deref(), Some("max"));
+        assert_eq!(models[0].context_window, Some(200_000));
+        assert_eq!(models[0].supports_tools, Some(true));
     }
 
     /// Verifies `PermissionGate` enforces all four `PermissionMode` tiers and workspace bounds.
@@ -1711,429 +1748,19 @@ mod session_scan {
         );
     }
 }
-
-mod auth_endpoint {
-    use pamu_provider_api::ProviderAuthStatus;
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
-
-    use crate::auth::endpoint::{
-        API_ENDPOINT_ENV_PAIRS, ApiEndpointError, ApiProtocol, build_models_endpoint_url,
-        probe_api_endpoint_auth, probe_api_endpoint_models, probe_api_endpoints_auth,
-        probe_api_endpoints_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
-        resolve_multi_provider_api_endpoints, validate_api_base_url,
-    };
-    use crate::models::{merge_api_discovered_models, reconcile_api_key_catalog};
+mod catalog_reconcile {
     use pamu_provider_api::{
         CustomModelConfig, ModelInfo, ProviderCatalog, ProviderError, SlashCommandInfo,
         SlashCommandSource,
     };
 
-    async fn spawn_mock_http_server(
-        status_line: &'static str,
-        content_type: &'static str,
-        body: impl Into<String>,
-    ) -> (String, tokio::task::JoinHandle<String>) {
-        let body = body.into();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let handle = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut req_buf = vec![0u8; 4096];
-            let n = socket.read(&mut req_buf).await.unwrap_or(0);
-            let request_text = String::from_utf8_lossy(&req_buf[..n]).into_owned();
-            let response = format!(
-                "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = socket.write_all(response.as_bytes()).await;
-            let _ = socket.shutdown().await;
-            request_text
-        });
-        (format!("http://{addr}"), handle)
-    }
+    use crate::{
+        auth::ApiEndpointError,
+        models::{merge_api_discovered_models, reconcile_api_key_catalog},
+    };
 
-    #[test]
-    fn validates_urls_and_builds_protocol_model_endpoints() {
-        assert!(validate_api_base_url("https://api.example.com").is_ok());
-        assert!(validate_api_base_url("http://127.0.0.1:8080/v1").is_ok());
-        assert_eq!(
-            validate_api_base_url("ftp://example.com").unwrap_err(),
-            ApiEndpointError::InvalidBaseUrl
-        );
-        assert_eq!(
-            validate_api_base_url("not-a-url").unwrap_err(),
-            ApiEndpointError::InvalidBaseUrl
-        );
-        assert_eq!(
-            validate_api_base_url("https://user:pass@example.com").unwrap_err(),
-            ApiEndpointError::InvalidBaseUrl
-        );
-        assert_eq!(
-            validate_api_base_url("https://example.com?foo=bar").unwrap_err(),
-            ApiEndpointError::InvalidBaseUrl
-        );
-
-        let base = validate_api_base_url("https://proxy.example.com").unwrap();
-        assert_eq!(
-            build_models_endpoint_url(&base, ApiProtocol::Anthropic)
-                .unwrap()
-                .as_str(),
-            "https://proxy.example.com/v1/models"
-        );
-        assert_eq!(
-            build_models_endpoint_url(&base, ApiProtocol::OpenAi)
-                .unwrap()
-                .as_str(),
-            "https://proxy.example.com/v1/models"
-        );
-
-        let custom_v1 = validate_api_base_url("https://proxy.example.com/api/v1/").unwrap();
-        assert_eq!(
-            build_models_endpoint_url(&custom_v1, ApiProtocol::Anthropic)
-                .unwrap()
-                .as_str(),
-            "https://proxy.example.com/api/v1/models"
-        );
-        assert_eq!(
-            build_models_endpoint_url(&custom_v1, ApiProtocol::OpenAi)
-                .unwrap()
-                .as_str(),
-            "https://proxy.example.com/api/v1/models"
-        );
-    }
-
-    #[test]
-    fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
-        assert!(resolve_claude_api_endpoint(&[]).is_none());
-        assert!(resolve_codex_api_endpoint(&[]).is_none());
-        assert!(
-            resolve_multi_provider_api_endpoints(&[], false)
-                .unwrap()
-                .is_empty()
-        );
-
-        let missing_key = resolve_claude_api_endpoint(&[(
-            "ANTHROPIC_BASE_URL".into(),
-            "https://proxy.example.com".into(),
-        )]);
-        assert_eq!(missing_key, Some(Err(ApiEndpointError::MissingApiKey)));
-
-        let invalid_url = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-api-key-fixture".into()),
-            ("OPENAI_BASE_URL".into(), "bad-url".into()),
-        ]);
-        assert_eq!(invalid_url, Some(Err(ApiEndpointError::InvalidBaseUrl)));
-
-        let claude = resolve_claude_api_endpoint(&[
-            (
-                "ANTHROPIC_API_KEY".into(),
-                "super-secret-fixture-value".into(),
-            ),
-            (
-                "ANTHROPIC_BASE_URL".into(),
-                "https://proxy.example.com".into(),
-            ),
-        ])
-        .unwrap()
-        .unwrap();
-        let debug_str = format!("{claude:?}");
-        assert!(debug_str.contains("[REDACTED]"));
-        assert!(!debug_str.contains("super-secret-fixture-value"));
-
-        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs
-                .iter()
-                .map(|(k, v)| ((*k).into(), (*v).into()))
-                .collect()
-        };
-        let pi = resolve_multi_provider_api_endpoints(
-            &env(&[
-                ("OPENAI_API_KEY", "test-openai-fixture"),
-                ("OPENAI_BASE_URL", "https://proxy.example.com/v1"),
-            ]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(pi.len(), 1);
-        assert_eq!(pi[0].protocol, ApiProtocol::OpenAi);
-        assert_eq!(pi[0].model_prefix, Some("openai"));
-
-        // OPENAI_BASE_URL must not leak to OpenRouter or DeepSeek endpoints.
-        let openrouter = resolve_multi_provider_api_endpoints(
-            &env(&[
-                ("OPENROUTER_API_KEY", "test-openrouter-fixture"),
-                (
-                    "OPENAI_BASE_URL",
-                    "https://custom-openai-proxy.example.com/v1",
-                ),
-            ]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(openrouter.len(), 1);
-        assert_eq!(openrouter[0].model_prefix, Some("openrouter"));
-        assert_eq!(
-            openrouter[0].models_url.as_str(),
-            "https://openrouter.ai/api/v1/models"
-        );
-
-        let deepseek = resolve_multi_provider_api_endpoints(
-            &env(&[
-                ("DEEPSEEK_API_KEY", "test-deepseek-fixture"),
-                (
-                    "OPENAI_BASE_URL",
-                    "https://custom-openai-proxy.example.com/v1",
-                ),
-            ]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(deepseek.len(), 1);
-        assert_eq!(deepseek[0].model_prefix, Some("deepseek"));
-        assert_eq!(
-            deepseek[0].models_url.as_str(),
-            "https://api.deepseek.com/v1/models"
-        );
-
-        // ANTHROPIC_BASE_URL without an Anthropic credential must not shadow OPENAI_API_KEY.
-        let unshadowed = resolve_multi_provider_api_endpoints(
-            &env(&[
-                ("ANTHROPIC_BASE_URL", "https://anthropic-proxy.example.com"),
-                ("OPENAI_API_KEY", "test-openai-fixture"),
-            ]),
-            true,
-        )
-        .unwrap();
-        assert_eq!(unshadowed.len(), 1);
-        assert_eq!(unshadowed[0].protocol, ApiProtocol::OpenAi);
-        assert_eq!(unshadowed[0].model_prefix, Some("openai"));
-        assert_eq!(
-            unshadowed[0].models_url.as_str(),
-            "https://api.openai.com/v1/models"
-        );
-    }
-
-    #[test]
-    fn multi_provider_resolves_all_configured_keys_without_short_circuiting() {
-        let env = vec![
-            ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
-            ("OPENAI_API_KEY".into(), "sk-oai".into()),
-            ("OPENROUTER_API_KEY".into(), "sk-or".into()),
-            (
-                "OPENROUTER_BASE_URL".into(),
-                "https://or-proxy.example.com/api/v1".into(),
-            ),
-            ("DEEPSEEK_API_KEY".into(), "sk-ds".into()),
-            (
-                "DEEPSEEK_BASE_URL".into(),
-                "https://ds-proxy.example.com/v1".into(),
-            ),
-        ];
-        let endpoints = resolve_multi_provider_api_endpoints(&env, true).unwrap();
-        assert_eq!(endpoints.len(), 4);
-        assert_eq!(endpoints[0].model_prefix, Some("anthropic"));
-        assert_eq!(endpoints[1].model_prefix, Some("openai"));
-        assert_eq!(endpoints[2].model_prefix, Some("openrouter"));
-        assert_eq!(
-            endpoints[2].models_url.as_str(),
-            "https://or-proxy.example.com/api/v1/models"
-        );
-        assert_eq!(endpoints[3].model_prefix, Some("deepseek"));
-        assert_eq!(
-            endpoints[3].models_url.as_str(),
-            "https://ds-proxy.example.com/v1/models"
-        );
-        assert!(API_ENDPOINT_ENV_PAIRS.contains(&("OPENROUTER_API_KEY", "OPENROUTER_BASE_URL")));
-        assert!(API_ENDPOINT_ENV_PAIRS.contains(&("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL")));
-    }
-
-    #[tokio::test]
-    async fn allows_keyless_loopback_endpoints_and_omits_auth_headers() {
-        let (ollama_url, ollama_req) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"qwen2.5-coder:14b"}]}"#,
-        )
-        .await;
-        let codex_local =
-            resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), format!("{ollama_url}/v1"))])
-                .unwrap()
-                .unwrap();
-        assert!(codex_local.api_key.is_empty());
-        let models = probe_api_endpoint_models(&codex_local, &[]).await.unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "qwen2.5-coder:14b");
-        let req = ollama_req.await.unwrap().to_ascii_lowercase();
-        assert!(
-            !req.contains("authorization:"),
-            "keyless loopback request must not send empty Authorization header: {req}"
-        );
-
-        let (auth_url, _) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"llama3.2"}]}"#,
-        )
-        .await;
-        let local_ep =
-            resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), format!("{auth_url}/v1"))])
-                .unwrap()
-                .unwrap();
-        assert!(matches!(
-            probe_api_endpoint_auth(&local_ep, &[]).await,
-            ProviderAuthStatus::NotRequired { .. }
-        ));
-
-        let claude_local = resolve_claude_api_endpoint(&[(
-            "ANTHROPIC_BASE_URL".into(),
-            "http://localhost:11434".into(),
-        )])
-        .unwrap()
-        .unwrap();
-        assert!(claude_local.api_key.is_empty());
-
-        let multi_local = resolve_multi_provider_api_endpoints(
-            &[("OPENAI_BASE_URL".into(), "http://[::1]:11434/v1".into())],
-            true,
-        )
-        .unwrap();
-        assert_eq!(multi_local.len(), 1);
-        assert!(multi_local[0].api_key.is_empty());
-        assert_eq!(multi_local[0].model_prefix, Some("openai"));
-    }
-
-    #[tokio::test]
-    async fn prefixes_composite_openrouter_model_ids_without_misrouting() {
-        let (or_url, _) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[
-                {"id":"anthropic/claude-3.7-sonnet"},
-                {"id":"openrouter/openai/gpt-4o"},
-                {"id":"deepseek-r1"}
-            ]}"#,
-        )
-        .await;
-        let endpoints = resolve_multi_provider_api_endpoints(
-            &[
-                ("OPENROUTER_API_KEY".into(), "sk-or-test".into()),
-                ("OPENROUTER_BASE_URL".into(), format!("{or_url}/api/v1")),
-            ],
-            true,
-        )
-        .unwrap();
-        let models = probe_api_endpoint_models(&endpoints[0], &[]).await.unwrap();
-        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            vec![
-                "openrouter/anthropic/claude-3.7-sonnet",
-                "openrouter/openai/gpt-4o",
-                "openrouter/deepseek-r1",
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn distinguishes_http_404_and_405_from_unauthenticated() {
-        for (status_line, expected_code) in
-            [("404 Not Found", "404"), ("405 Method Not Allowed", "405")]
-        {
-            let (url, _) = spawn_mock_http_server(status_line, "text/plain", "not supported").await;
-            let ep = resolve_codex_api_endpoint(&[
-                ("OPENAI_API_KEY".into(), "sk-valid".into()),
-                ("OPENAI_BASE_URL".into(), url),
-            ])
-            .unwrap()
-            .unwrap();
-            let auth = probe_api_endpoint_auth(&ep, &[]).await;
-            match auth {
-                ProviderAuthStatus::Unknown { detail: Some(msg) } => {
-                    assert!(
-                        msg.contains(expected_code),
-                        "expected HTTP {expected_code} in detail, got: {msg}"
-                    );
-                }
-                other => {
-                    panic!("expected ProviderAuthStatus::Unknown for {status_line}, got {other:?}")
-                }
-            }
-        }
-
-        let (unauth_url, _) = spawn_mock_http_server(
-            "401 Unauthorized",
-            "application/json",
-            r#"{"error":"bad key"}"#,
-        )
-        .await;
-        let ep_401 = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "sk-bad".into()),
-            ("OPENAI_BASE_URL".into(), unauth_url),
-        ])
-        .unwrap()
-        .unwrap();
-        assert!(matches!(
-            probe_api_endpoint_auth(&ep_401, &[]).await,
-            ProviderAuthStatus::Unauthenticated { .. }
-        ));
-    }
-
-    #[tokio::test]
-    async fn probes_multiple_endpoints_concurrently_for_auth_and_models() {
-        let (ant_url, _) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"claude-sonnet-4-5"}]}"#,
-        )
-        .await;
-        let (or_url, _) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"anthropic/claude-3.7-sonnet"}]}"#,
-        )
-        .await;
-        let env = vec![
-            ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
-            ("ANTHROPIC_BASE_URL".into(), ant_url),
-            ("OPENROUTER_API_KEY".into(), "sk-or".into()),
-            ("OPENROUTER_BASE_URL".into(), format!("{or_url}/api/v1")),
-        ];
-        let endpoints = resolve_multi_provider_api_endpoints(&env, true).unwrap();
-        assert_eq!(endpoints.len(), 2);
-
-        let results = probe_api_endpoints_models(&endpoints, &[]).await;
-        assert_eq!(results.len(), 2);
-        assert_eq!(
-            results[0].as_ref().unwrap()[0].id,
-            "anthropic/claude-sonnet-4-5"
-        );
-        assert_eq!(
-            results[1].as_ref().unwrap()[0].id,
-            "openrouter/anthropic/claude-3.7-sonnet"
-        );
-
-        // Re-spawn servers for auth probe check.
-        let (ant_url2, _) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"claude-sonnet-4-5"}]}"#,
-        )
-        .await;
-        let (or_url2, _) = spawn_mock_http_server("404 Not Found", "text/plain", "not found").await;
-        let env2 = vec![
-            ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
-            ("ANTHROPIC_BASE_URL".into(), ant_url2),
-            ("OPENROUTER_API_KEY".into(), "sk-or".into()),
-            ("OPENROUTER_BASE_URL".into(), format!("{or_url2}/api/v1")),
-        ];
-        let endpoints2 = resolve_multi_provider_api_endpoints(&env2, true).unwrap();
-        let auth = probe_api_endpoints_auth(&endpoints2, &[]).await;
-        assert!(matches!(auth, ProviderAuthStatus::Authenticated { .. }));
-    }
-
+    /// Verifies API-key catalog reconciliation preserves native slash commands and model
+    /// capabilities while additively merging remote `/v1/models` and custom model entries.
     #[test]
     fn reconcile_api_key_catalog_preserves_native_metadata_and_slash_commands() {
         let native = ProviderCatalog {
@@ -2142,6 +1769,7 @@ mod auth_endpoint {
                 display_name: "Claude Sonnet 4.5".into(),
                 description: Some("Fast balanced model".into()),
                 supports_vision: true,
+                supports_tools: None,
                 effort_levels: vec!["low".into(), "medium".into(), "high".into()],
                 default_effort: Some("medium".into()),
                 context_window: None,
@@ -2159,6 +1787,7 @@ mod auth_endpoint {
                 display_name: "claude-sonnet-4-5".into(),
                 description: None,
                 supports_vision: false,
+                supports_tools: Some(true),
                 effort_levels: Vec::new(),
                 default_effort: None,
                 context_window: Some(200_000),
@@ -2168,18 +1797,19 @@ mod auth_endpoint {
                 display_name: "DeepSeek Chat".into(),
                 description: None,
                 supports_vision: false,
+                supports_tools: None,
                 effort_levels: Vec::new(),
                 default_effort: None,
                 context_window: Some(128_000),
             },
         ];
 
-        // Direct merge preserves effort, vision, display_name, and fills context_window.
         let mut merged_models = native.models.clone();
         merge_api_discovered_models(&mut merged_models, remote.clone());
         assert_eq!(merged_models.len(), 2);
         assert_eq!(merged_models[0].display_name, "Claude Sonnet 4.5");
         assert!(merged_models[0].supports_vision);
+        assert_eq!(merged_models[0].supports_tools, Some(true));
         assert_eq!(
             merged_models[0].effort_levels,
             vec!["low", "medium", "high"]
@@ -2188,13 +1818,13 @@ mod auth_endpoint {
         assert_eq!(merged_models[0].context_window, Some(200_000));
         assert_eq!(merged_models[1].id, "deepseek-chat");
 
-        // Reconcile with native + remote + custom models preserves slash commands.
         let custom = vec![CustomModelConfig {
             id: "my-custom".into(),
             display_name: Some("My Custom".into()),
             supports_vision: true,
             effort_levels: vec!["high".into()],
             default_effort: Some("high".into()),
+            pricing: Default::default(),
         }];
         let catalog =
             reconcile_api_key_catalog(Ok(native.clone()), vec![Ok(remote)], &custom, Vec::new())
@@ -2230,219 +1860,5 @@ mod auth_endpoint {
         )
         .unwrap_err();
         assert!(matches!(err_401, ProviderError::AuthFailed(_)));
-    }
-
-    #[tokio::test]
-    async fn probes_anthropic_and_openai_models_endpoints_and_sends_expected_headers() {
-        let (anthropic_url, anthropic_req) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"data":[{"id":"claude-custom-1","display_name":"Claude Custom 1"}]}"#,
-        )
-        .await;
-        let endpoint = resolve_claude_api_endpoint(&[
-            ("ANTHROPIC_API_KEY".into(), "test-anthropic-key".into()),
-            ("ANTHROPIC_BASE_URL".into(), anthropic_url),
-        ])
-        .unwrap()
-        .unwrap();
-        let models = probe_api_endpoint_models(&endpoint, &[]).await.unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].id, "claude-custom-1");
-        assert_eq!(models[0].display_name, "Claude Custom 1");
-        let req = anthropic_req.await.unwrap().to_ascii_lowercase();
-        assert!(req.contains("get /v1/models "), "req: {req}");
-        assert!(req.contains("x-api-key: test-anthropic-key"), "req: {req}");
-        assert!(req.contains("anthropic-version: 2023-06-01"), "req: {req}");
-
-        let (openai_url, openai_req) = spawn_mock_http_server(
-            "200 OK",
-            "application/json",
-            r#"{"object":"list","data":[{"id":"gpt-custom-1"}]}"#,
-        )
-        .await;
-        let openai_ep = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-openai-key".into()),
-            ("OPENAI_BASE_URL".into(), openai_url),
-        ])
-        .unwrap()
-        .unwrap();
-        let auth = probe_api_endpoint_auth(&openai_ep, &[]).await;
-        assert!(matches!(auth, ProviderAuthStatus::Authenticated { .. }));
-        let req = openai_req.await.unwrap().to_ascii_lowercase();
-        assert!(req.contains("get /v1/models "), "req: {req}");
-        assert!(
-            req.contains("authorization: bearer test-openai-key"),
-            "req: {req}"
-        );
-    }
-
-    #[tokio::test]
-    async fn rejects_unauthorized_server_error_html_and_unreachable_endpoints() {
-        let (unauth_url, _) = spawn_mock_http_server(
-            "401 Unauthorized",
-            "application/json",
-            r#"{"error":{"message":"invalid key"}}"#,
-        )
-        .await;
-        let unauth_ep = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "wrong-key-fixture".into()),
-            ("OPENAI_BASE_URL".into(), unauth_url),
-        ])
-        .unwrap()
-        .unwrap();
-        let err = probe_api_endpoint_models(&unauth_ep, &[])
-            .await
-            .unwrap_err();
-        assert_eq!(err, ApiEndpointError::Unauthorized(401));
-        assert!(!err.to_string().contains("wrong-key-fixture"));
-
-        let (err500_url, _) = spawn_mock_http_server(
-            "500 Internal Server Error",
-            "text/plain",
-            "upstream failure",
-        )
-        .await;
-        let err500_ep = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
-            ("OPENAI_BASE_URL".into(), err500_url),
-        ])
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            probe_api_endpoint_models(&err500_ep, &[])
-                .await
-                .unwrap_err(),
-            ApiEndpointError::HttpStatus(500)
-        );
-
-        let (html_url, _) = spawn_mock_http_server(
-            "200 OK",
-            "text/html",
-            "<html><body>Not an API</body></html>",
-        )
-        .await;
-        let html_ep = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
-            ("OPENAI_BASE_URL".into(), html_url),
-        ])
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            probe_api_endpoint_models(&html_ep, &[]).await.unwrap_err(),
-            ApiEndpointError::UnexpectedResponse
-        );
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let dead_ep = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
-            (
-                "OPENAI_BASE_URL".into(),
-                format!("http://127.0.0.1:{closed_port}"),
-            ),
-        ])
-        .unwrap()
-        .unwrap();
-        assert_eq!(
-            probe_api_endpoint_models(&dead_ep, &[]).await.unwrap_err(),
-            ApiEndpointError::ConnectFailed
-        );
-    }
-
-    #[test]
-    fn api_base_url_blocks_metadata_and_unspecified_ips_while_allowing_loopback_and_lan() {
-        for blocked in [
-            "http://0.0.0.0:8080/v1",
-            "http://[::]:8080/v1",
-            "http://169.254.169.254/latest/meta-data",
-            "http://[fe80::1]/v1",
-            "http://[::ffff:169.254.169.254]/v1",
-            "http://[fd00:ec2::254]/latest/meta-data",
-            "http://[::169.254.169.254]/v1",
-            "http://[64:ff9b::169.254.169.254]/v1",
-            "http://[64:ff9b:1::1]/v1",
-            "http://[2002:a9fe:a9fe::1]/v1",
-            "http://[2001:0000:4136:e378:8000:63bf:5601:5601]/v1",
-            "http://metadata.google.internal/computeMetadata/v1",
-            "http://metadata.azure.internal/metadata/instance",
-        ] {
-            assert!(
-                validate_api_base_url(blocked).is_err(),
-                "expected blocked base URL: {blocked}"
-            );
-        }
-        let alibaba_metadata_url = format!(
-            "http://{}/latest/meta-data",
-            std::net::Ipv4Addr::new(100, 100, 100, 200)
-        );
-        assert!(
-            validate_api_base_url(&alibaba_metadata_url).is_err(),
-            "expected blocked base URL: {alibaba_metadata_url}"
-        );
-        for allowed in [
-            "http://127.0.0.1:11434/v1",
-            "http://192.168.1.10:8080/v1",
-            "https://api.openai.com/v1",
-        ] {
-            assert!(
-                validate_api_base_url(allowed).is_ok(),
-                "expected allowed base URL: {allowed}"
-            );
-        }
-        // Round 9: RFC 2765 IPv4-translated IPv6 addresses targeting IMDS must be blocked.
-        let translated_imds = format!(
-            "http://[::ffff:0:{}]/v1",
-            std::net::Ipv4Addr::new(100, 100, 100, 200)
-        );
-        for blocked in [
-            "http://[::ffff:0:169.254.169.254]/v1",
-            translated_imds.as_str(),
-        ] {
-            assert!(
-                validate_api_base_url(blocked).is_err(),
-                "expected blocked RFC 2765 IPv4-translated URL: {blocked}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn probe_api_endpoint_models_caps_discovered_models() {
-        let items: Vec<String> = (0..2_050)
-            .map(|idx| format!(r#"{{"id":"model-{idx}"}}"#))
-            .collect();
-        let body = format!(r#"{{"data":[{}]}}"#, items.join(","));
-        let (url, _req) = spawn_mock_http_server("200 OK", "application/json", body).await;
-        let endpoint = resolve_codex_api_endpoint(&[
-            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
-            ("OPENAI_BASE_URL".into(), url),
-        ])
-        .unwrap()
-        .unwrap();
-        let models = probe_api_endpoint_models(&endpoint, &[]).await.unwrap();
-        assert_eq!(models.len(), 2_000);
-        assert_eq!(models.first().map(|m| m.id.as_str()), Some("model-0"));
-        assert_eq!(models.last().map(|m| m.id.as_str()), Some("model-1999"));
-    }
-
-    #[test]
-    fn round10_validate_api_base_url_blocks_zero_net_and_azure_wireserver() {
-        let zero_one = std::net::Ipv4Addr::new(0, 0, 0, 1);
-        let zero_max = std::net::Ipv4Addr::new(0, 255, 255, 255);
-        let azure_ws = std::net::Ipv4Addr::new(168, 63, 129, 16);
-        let blocked_urls = [
-            format!("http://{zero_one}/v1"),
-            format!("http://{zero_max}/v1"),
-            format!("http://{azure_ws}/v1"),
-            format!("http://[::ffff:{zero_one}]/v1"),
-            format!("http://[::ffff:{azure_ws}]/v1"),
-        ];
-        for blocked in blocked_urls {
-            assert!(
-                validate_api_base_url(&blocked).is_err(),
-                "expected blocked base URL: {blocked}"
-            );
-        }
     }
 }

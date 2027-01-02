@@ -594,6 +594,7 @@ async function executeLoadReviewThreads(
   request = (async (): Promise<PullRequestReviewThreadsResult | null> => {
     try {
       const result = await listPullRequestReviewThreads({
+        forgeKind: pr.forgeKind,
         host: pr.host,
         repositoryKey: pr.repositoryKey,
         prNumber: pr.number,
@@ -663,6 +664,7 @@ async function executeLoadCheckLog(
         return null;
       }
       const result = await getPullRequestCheckLog({
+        forgeKind: pr.forgeKind,
         host: pr.host,
         repositoryKey: pr.repositoryKey,
         prNumber: pr.number,

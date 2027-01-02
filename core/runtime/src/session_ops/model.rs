@@ -134,6 +134,8 @@ pub struct ForkThreadRequest {
     #[serde(default)]
     pub target: ForkThreadTarget,
     #[serde(default)]
+    pub carry_uncommitted_changes: bool,
+    #[serde(default)]
     pub worktree_start_head: Option<WorktreeStartHead>,
     #[serde(default)]
     pub worktree_branch_name: Option<String>,

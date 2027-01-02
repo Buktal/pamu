@@ -42,6 +42,8 @@ import {
   splitChangePath,
 } from "@/features/workspace/git";
 import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
+import type { DiffLineComment } from "@/lib/diff-comments";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import { GitDiffViewerHeader } from "./GitDiffViewerHeader";
 
 export interface GitDiffViewerPaneProps {
@@ -55,9 +57,16 @@ export interface GitDiffViewerPaneProps {
   wrapLines: boolean;
   mutating: boolean;
   readOnly?: boolean;
+  allowLineComments?: boolean;
   commitShortOid?: string | null;
+  baseRef?: string | null;
   submittingDiffReview?: boolean;
+  canSendDiffReviewNow?: boolean;
   onSubmitDiffReview?: () => void;
+  onAddDiffReviewToDraft?: () => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -304,9 +313,16 @@ export function GitDiffViewerPane({
   wrapLines,
   mutating,
   readOnly = false,
+  allowLineComments,
   commitShortOid = null,
+  baseRef = null,
   submittingDiffReview = false,
+  canSendDiffReviewNow = true,
   onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -339,8 +355,14 @@ export function GitDiffViewerPane({
   );
   const activeFileDiffs =
     classified?.kind === "code_diff" ? classified.fileDiffs : null;
+  const commentsAllowed = allowLineComments ?? !readOnly;
   const lineCommentsEnabled = Boolean(
-    !readOnly && rootKey && entry && !loading && !error && activeFileDiffs,
+    commentsAllowed &&
+      rootKey &&
+      entry &&
+      !loading &&
+      !error &&
+      activeFileDiffs,
   );
   const diffComments = useDiffLineComments({
     rootKey,
@@ -350,6 +372,9 @@ export function GitDiffViewerPane({
     paneRef,
     submitting: submittingDiffReview,
     onSubmitReview: onSubmitDiffReview,
+    onQuoteSelection: onQuoteLineSelection,
+    onAddCommentToDraft: onAddSingleCommentToDraft,
+    onSendCommentNow: onSendSingleCommentNow,
   });
   const renderAnnotation = useCallback(
     (annotation: DiffLineAnnotation<CodeViewDiffAnnotation>) =>
@@ -358,12 +383,20 @@ export function GitDiffViewerPane({
         onCancel: diffComments.handleCancelComposer,
         onEdit: diffComments.handleEditComment,
         onDelete: diffComments.handleDeleteComment,
+        onQuoteSelection: diffComments.handleQuoteSelection,
+        onAddToDraft: diffComments.handleAddCommentToDraft,
+        onSendNow: diffComments.handleSendCommentNow,
+        canSendNow: canSendDiffReviewNow,
       }),
     [
+      canSendDiffReviewNow,
+      diffComments.handleAddCommentToDraft,
       diffComments.handleCancelComposer,
       diffComments.handleDeleteComment,
       diffComments.handleEditComment,
+      diffComments.handleQuoteSelection,
       diffComments.handleSaveComment,
+      diffComments.handleSendCommentNow,
     ],
   );
 
@@ -379,23 +412,31 @@ export function GitDiffViewerPane({
           data-testid="git-diff-empty-selection"
           icon={<FileDiff className="size-4" />}
           title={t(
-            readOnly ? "git.historySelectFileTitle" : "git.diffSelectFileTitle",
+            scope === "branch_vs_base"
+              ? "git.branchDiffSelectFileTitle"
+              : readOnly
+                ? "git.historySelectFileTitle"
+                : "git.diffSelectFileTitle",
           )}
           description={t(
-            readOnly
-              ? "git.historySelectFileDescription"
-              : "git.diffSelectFileDescription",
+            scope === "branch_vs_base"
+              ? "git.branchDiffSelectFileDescription"
+              : readOnly
+                ? "git.historySelectFileDescription"
+                : "git.diffSelectFileDescription",
           )}
           className="min-h-0 flex-1"
         />
-        {!readOnly && onSubmitDiffReview && (
+        {commentsAllowed && (onSubmitDiffReview || onAddDiffReviewToDraft) && (
           <DiffReviewBar
             totalCount={diffComments.totalCommentCount}
             fileCount={diffComments.fileCount}
             outdatedCount={diffComments.outdatedCount}
             submitting={submittingDiffReview}
+            canSendNow={Boolean(onSubmitDiffReview) && canSendDiffReviewNow}
             onClear={diffComments.handleClearAll}
-            onSubmit={onSubmitDiffReview}
+            onAddToDraft={onAddDiffReviewToDraft}
+            onSubmit={onSubmitDiffReview ?? (() => {})}
           />
         )}
       </section>
@@ -435,6 +476,7 @@ export function GitDiffViewerPane({
         mutating={mutating}
         readOnly={readOnly}
         commitShortOid={commitShortOid}
+        baseRef={baseRef}
         onDiffStyleChange={onDiffStyleChange}
         onToggleWrapLines={onToggleWrapLines}
         onToggleStageEntry={onToggleStageEntry}
@@ -463,14 +505,16 @@ export function GitDiffViewerPane({
           onRetryDiff={onRetryDiff}
         />
       </div>
-      {!readOnly && onSubmitDiffReview && (
+      {commentsAllowed && (onSubmitDiffReview || onAddDiffReviewToDraft) && (
         <DiffReviewBar
           totalCount={diffComments.totalCommentCount}
           fileCount={diffComments.fileCount}
           outdatedCount={diffComments.outdatedCount}
           submitting={submittingDiffReview}
+          canSendNow={Boolean(onSubmitDiffReview) && canSendDiffReviewNow}
           onClear={diffComments.handleClearAll}
-          onSubmit={onSubmitDiffReview}
+          onAddToDraft={onAddDiffReviewToDraft}
+          onSubmit={onSubmitDiffReview ?? (() => {})}
         />
       )}
     </section>

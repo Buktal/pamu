@@ -9,10 +9,12 @@ import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
   type CommandFailureEnvelope,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
+  HOST_WAKE_EVENT,
   events as ipcEvents,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
@@ -23,6 +25,7 @@ import {
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
 } from "@pamu/contracts";
 import { Channel, isTauri } from "@tauri-apps/api/core";
@@ -85,10 +88,12 @@ export interface TauriBridge {
 const HOST_EVENT_BINDING_KEYS = {
   [ANTIGRAVITY_AUTH_EVENT]: "pamuAntigravityAuthEvent",
   [BROWSER_PREVIEW_EVENT]: "pamuBrowserPreviewEvent",
+  [DEEP_LINK_RECEIVED_EVENT]: "pamuDeepLinkReceived",
   [EXIT_PROMPT_DISMISSED_EVENT]: "pamuExitPromptDismissed",
   [EXIT_PROMPT_EVENT]: "pamuExitRequested",
   [EXIT_SETTLING_EVENT]: "pamuExitSettling",
   [GIT_CHANGED_EVENT]: "pamuGitChanged",
+  [HOST_WAKE_EVENT]: "pamuHostWake",
   [MENU_ACTION_EVENT]: "pamuMenuAction",
   [NOTIFICATION_CLICKED_EVENT]: "pamuNotificationClicked",
   [PROVIDER_AUTH_CHANGED_EVENT]: "pamuProviderAuthChanged",
@@ -98,6 +103,7 @@ const HOST_EVENT_BINDING_KEYS = {
   [THREADS_AUTO_ARCHIVED_EVENT]: "pamuThreadsAutoArchived",
   [UPDATER_STATE_EVENT]: "pamuUpdaterState",
   [WORKSPACE_DIRS_CHANGED_EVENT]: "pamuWorkspaceDirsChanged",
+  [WORKSPACE_LAUNCH_REQUESTED_EVENT]: "pamuWorkspaceLaunchRequested",
   [WORKTREE_CREATION_PROGRESS_EVENT]: "pamuWorktreeCreationProgress",
 } as const satisfies Record<string, keyof typeof ipcEvents>;
 

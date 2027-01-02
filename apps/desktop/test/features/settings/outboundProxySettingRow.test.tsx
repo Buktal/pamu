@@ -40,7 +40,7 @@ function installHookDomContainer(): {
     body: { nodeType: 1, tagName: "BODY" },
     documentElement: {
       classList: { toggle() {} },
-      style: { colorScheme: "", setProperty() {} },
+      style: { colorScheme: "", setProperty() {}, removeProperty() {} },
     },
     activeElement: null,
     defaultView: null as unknown,
@@ -234,6 +234,7 @@ describe("OutboundProxySettingRow controller & credential URL parsing", () => {
           noProxy: null,
           username: null,
           passwordSecretRef: null,
+          customCaCertPath: null,
         },
       },
     });
