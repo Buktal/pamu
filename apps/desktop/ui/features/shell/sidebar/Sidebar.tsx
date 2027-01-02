@@ -5,29 +5,16 @@
 
 import type {
   DeleteThreadOptions,
-  ForkThreadTarget,
   HostPlatform,
   ShortcutBindingOverride,
   Thread,
-  ThreadExportFormat,
   Workspace,
   WorkspaceRemovePreview,
 } from "@pamu/contracts";
 import { Clock, MessageCirclePlus, Search } from "lucide-react";
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useMemo,
-  useState,
-} from "react";
+import { lazy, type ReactNode, Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  previewBatchThreadDelete,
-  previewThreadDelete,
-  previewWorkspaceRemove,
-} from "@/agent/client";
+import { previewBatchThreadDelete, previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
@@ -44,28 +31,16 @@ import {
 import type { BatchDeleteTarget } from "@/components/thread-dialogs/BatchThreadDeleteDialog";
 import { useProviderInstances } from "@/features/providers/status";
 import { useScheduledTasksSubscription } from "@/features/schedules";
-import {
-  archiveThreadWithUndoToast,
-  resolveActiveLogFilePath,
-} from "@/features/shell/thread-menu";
+import { resolveActiveLogFilePath } from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { useThreadExport } from "@/features/threads/export";
-import { executeForkThread } from "@/features/threads/fork";
 import {
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
-import {
-  deleteWorkspaceThread,
-  removeWorkspaceFromList,
-  renameWorkspaceThread,
-  reorderWorkspaceList,
-  toggleThreadPinned,
-} from "@/features/workspace/workspaceCommands";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
-  appToast,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
@@ -83,6 +58,12 @@ import {
 import { SidebarWorkspaceList } from "./SidebarWorkspaceList";
 import { ThreadTagEditorDialog } from "./ThreadTagEditorDialog";
 import { useSidebarFiltersAndSelection } from "./useSidebarFiltersAndSelection";
+import {
+  requestRemoveWorkspace,
+  useSidebarRowMutations,
+} from "./useSidebarRowMutations";
+
+export { requestRemoveWorkspace };
 
 const BatchThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/BatchThreadDeleteDialog").then((m) => ({
@@ -356,30 +337,6 @@ function SidebarDialogs({
   );
 }
 
-// Removes empty workspaces immediately and stages a confirmation dialog when records would cascade.
-export async function requestRemoveWorkspace(
-  workspace: Workspace,
-  onStageConfirm: (target: {
-    workspace: Workspace;
-    preview: WorkspaceRemovePreview;
-  }) => void,
-): Promise<void> {
-  try {
-    const preview = await previewWorkspaceRemove(workspace.id);
-    if (
-      preview.activeThreadCount === 0 &&
-      preview.archivedThreadCount === 0 &&
-      preview.scheduledTaskCount === 0
-    ) {
-      await removeWorkspaceFromList(workspace.id);
-      return;
-    }
-    onStageConfirm({ workspace, preview });
-  } catch (error) {
-    appToast.errorFromUnknown(error, "errors.removeWorkspaceFailed");
-  }
-}
-
 // Formats the platform-aware keyboard shortcut labels displayed across sidebar controls.
 function formatSidebarShortcuts(
   platform: HostPlatform,
@@ -401,118 +358,6 @@ function formatSidebarShortcuts(
       platform,
       overrides,
     ),
-  };
-}
-
-// Bundles single-thread and workspace mutation callbacks for the sidebar tree.
-function useSidebarRowMutations(
-  startNewThread: (workspaceId?: string) => void,
-  runExport: (thread: Thread, format: ThreadExportFormat) => Promise<unknown>,
-) {
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
-  const [forkingThreadId, setForkingThreadId] = useState<string | null>(null);
-  const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(
-    null,
-  );
-  const [pendingRemoveWorkspace, setPendingRemoveWorkspace] = useState<{
-    workspace: Workspace;
-    preview: WorkspaceRemovePreview;
-  } | null>(null);
-
-  const handleRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
-    void requestRemoveWorkspace(workspace, setPendingRemoveWorkspace);
-  }, []);
-
-  const handleConfirmRemoveWorkspace = useCallback(
-    async (workspace: Workspace): Promise<boolean> =>
-      removeWorkspaceFromList(workspace.id),
-    [],
-  );
-
-  const toggleWorkspaceCollapsed = useCallback((workspaceId: string) => {
-    setCollapsedIds((prev) => ({
-      ...prev,
-      [workspaceId]: !prev[workspaceId],
-    }));
-  }, []);
-
-  const handleQuickNewThread = useCallback(
-    (workspace: Workspace) => {
-      setCollapsedIds((prev) =>
-        prev[workspace.id] ? { ...prev, [workspace.id]: false } : prev,
-      );
-      startNewThread(workspace.id);
-    },
-    [startNewThread],
-  );
-
-  const handleReorderWorkspaces = useCallback((nextIds: string[]) => {
-    void reorderWorkspaceList(nextIds);
-  }, []);
-
-  const handleRenameThread = useCallback(
-    async (thread: Thread, title: string): Promise<boolean> =>
-      (await renameWorkspaceThread(thread.id, title)) !== null,
-    [],
-  );
-
-  const handleForkThread = useCallback(
-    async (thread: Thread, target: ForkThreadTarget): Promise<void> => {
-      if (forkingThreadId !== null) return;
-      setForkingThreadId(thread.id);
-      try {
-        await executeForkThread({ sourceThreadId: thread.id, target });
-      } finally {
-        setForkingThreadId((current) =>
-          current === thread.id ? null : current,
-        );
-      }
-    },
-    [forkingThreadId],
-  );
-
-  const handleTogglePinThread = useCallback(
-    async (thread: Thread, pinned: boolean): Promise<void> => {
-      await toggleThreadPinned(thread.id, pinned);
-    },
-    [],
-  );
-
-  const handleArchiveThread = useCallback(async (thread: Thread) => {
-    await archiveThreadWithUndoToast(thread);
-  }, []);
-
-  const handleExportThread = useCallback(
-    (thread: Thread, format: ThreadExportFormat) => {
-      void runExport(thread, format);
-    },
-    [runExport],
-  );
-
-  const handleConfirmDeleteThread = useCallback(
-    async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> =>
-      (await deleteWorkspaceThread(thread, { options })) !== null,
-    [],
-  );
-
-  return {
-    collapsedIds,
-    forkingThreadId,
-    pendingDeleteThread,
-    setPendingDeleteThread,
-    pendingRemoveWorkspace,
-    setPendingRemoveWorkspace,
-    handleRequestRemoveWorkspace,
-    handleConfirmRemoveWorkspace,
-    toggleWorkspaceCollapsed,
-    handleQuickNewThread,
-    handleReorderWorkspaces,
-    handleRenameThread,
-    handleForkThread,
-    handleTogglePinThread,
-    handleArchiveThread,
-    handleExportThread,
-    handleConfirmDeleteThread,
   };
 }
 

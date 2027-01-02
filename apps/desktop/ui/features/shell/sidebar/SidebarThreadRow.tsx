@@ -453,13 +453,13 @@ function SidebarThreadTagChips({ tags }: { tags: readonly string[] }) {
       {visible.map((tag) => (
         <span
           key={tag}
-          className="inline-flex h-4 max-w-24 items-center truncate rounded bg-sidebar-accent/80 px-1.5 text-[10px] font-medium text-muted-foreground"
+          className="inline-flex h-4 max-w-24 items-center truncate rounded bg-sidebar-accent/80 px-1.5 text-xs font-medium text-muted-foreground"
         >
           #{tag}
         </span>
       ))}
       {overflowCount > 0 && (
-        <span className="inline-flex h-4 items-center rounded bg-sidebar-accent/60 px-1 text-[10px] font-medium tabular-nums text-subtle-foreground">
+        <span className="inline-flex h-4 items-center rounded bg-sidebar-accent/60 px-1 text-xs font-medium tabular-nums text-subtle-foreground">
           +{overflowCount}
         </span>
       )}

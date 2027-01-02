@@ -429,12 +429,12 @@ impl Store {
     pub fn thread(&self, id: Uuid) -> Result<Thread, RuntimeError> {
         let sql = format!("{THREAD_SELECT} WHERE t.id = ?");
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        let mut thread = stmt
-            .query_row([id], read_thread)
-            .optional()?
-            .ok_or(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ThreadNotFound,
-            ))?;
+        let mut thread =
+            stmt.query_row([id], read_thread)
+                .optional()?
+                .ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ThreadNotFound,
+                ))?;
         thread.tags = self.load_tags_for_thread(id)?;
         Ok(thread)
     }

@@ -1226,7 +1226,9 @@ async fn thread_tags_batch_archive_and_active_batch_delete_work_end_to_end() {
         .unwrap_err();
     assert!(matches!(
         err,
-        pamu_agent_runtime::RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::InvalidThreadTag)
+        pamu_agent_runtime::RuntimeError::Core(
+            pamu_agent_runtime::RuntimeCoreError::InvalidThreadTag
+        )
     ));
 
     // Remove one tag case-insensitively on t1 only.

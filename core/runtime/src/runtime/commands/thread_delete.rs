@@ -184,8 +184,14 @@ impl AgentRuntime {
         &self,
         thread_ids: Vec<Uuid>,
         archived_only: bool,
-    ) -> Result<(Vec<Uuid>, Vec<Uuid>, std::collections::HashMap<Uuid, Option<Uuid>>), RuntimeError>
-    {
+    ) -> Result<
+        (
+            Vec<Uuid>,
+            Vec<Uuid>,
+            std::collections::HashMap<Uuid, Option<Uuid>>,
+        ),
+        RuntimeError,
+    > {
         let mut seen = HashSet::new();
         let unique_ids: Vec<Uuid> = thread_ids
             .into_iter()

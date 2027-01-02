@@ -30,7 +30,9 @@ pub(crate) fn normalize_and_validate_tag(raw: &str) -> Result<(String, String), 
 }
 
 /// Deduplicates a list of raw tags case-insensitively while validating each non-empty entry.
-pub(crate) fn normalize_tag_list(raw_tags: &[String]) -> Result<Vec<(String, String)>, RuntimeError> {
+pub(crate) fn normalize_tag_list(
+    raw_tags: &[String],
+) -> Result<Vec<(String, String)>, RuntimeError> {
     let mut seen = HashSet::new();
     let mut normalized = Vec::with_capacity(raw_tags.len());
     for raw in raw_tags {
@@ -61,7 +63,10 @@ pub(crate) fn normalize_remove_tag_keys(raw_tags: &[String]) -> Vec<String> {
 
 impl Store {
     /// Loads ordered display tags for a single thread.
-    pub(crate) fn load_tags_for_thread(&self, thread_id: Uuid) -> Result<Vec<String>, RuntimeError> {
+    pub(crate) fn load_tags_for_thread(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<Vec<String>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
             "SELECT tag
                FROM thread_tags
@@ -75,7 +80,10 @@ impl Store {
     }
 
     /// Populates `tags` on a slice of `Thread` records in a single SQLite query.
-    pub(crate) fn attach_tags_to_threads(&self, threads: &mut [Thread]) -> Result<(), RuntimeError> {
+    pub(crate) fn attach_tags_to_threads(
+        &self,
+        threads: &mut [Thread],
+    ) -> Result<(), RuntimeError> {
         if threads.is_empty() {
             return Ok(());
         }
@@ -128,10 +136,8 @@ impl Store {
                 continue;
             }
             for tag_key in remove_tag_keys {
-                tx.prepare_cached(
-                    "DELETE FROM thread_tags WHERE thread_id = ?1 AND tag_key = ?2",
-                )?
-                .execute(params![thread_id, tag_key])?;
+                tx.prepare_cached("DELETE FROM thread_tags WHERE thread_id = ?1 AND tag_key = ?2")?
+                    .execute(params![thread_id, tag_key])?;
             }
             if !add_tags.is_empty() {
                 let mut current_count: usize = tx

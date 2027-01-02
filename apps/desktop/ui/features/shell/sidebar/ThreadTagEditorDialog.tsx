@@ -281,7 +281,7 @@ export function ThreadTagEditorDialog({
                     <Hash className="size-3 text-muted-foreground" />
                     <span>{tag.label}</span>
                     {tag.state === "some" && (
-                      <span className="text-[10px] text-subtle-foreground">
+                      <span className="text-xs text-subtle-foreground">
                         ({t("sidebar.tagPartialBadge")})
                       </span>
                     )}

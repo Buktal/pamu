@@ -92,7 +92,7 @@ export function SidebarFilterStrip({
                 aria-pressed={active}
                 onClick={() => onToggleTag(tag.key)}
                 className={cn(
-                  "inline-flex h-5 max-w-36 items-center gap-1 rounded-md border px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex h-5 max-w-36 items-center gap-1 rounded-md border px-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "border-primary/40 bg-primary/15 text-foreground"
                     : "border-border/70 bg-transparent text-muted-foreground hover:border-border hover:bg-sidebar-accent hover:text-foreground",
@@ -100,7 +100,7 @@ export function SidebarFilterStrip({
               >
                 <Hash className="size-2.5 shrink-0 opacity-70" />
                 <span className="truncate">{tag.label}</span>
-                <span className="shrink-0 text-[10px] tabular-nums opacity-70">
+                <span className="shrink-0 text-xs tabular-nums opacity-70">
                   {tag.count}
                 </span>
               </Pressable>
