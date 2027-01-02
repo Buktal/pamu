@@ -24,10 +24,11 @@ import {
 } from "@/lib/clipboard";
 import { useCanAppendImageToComposer } from "@/state";
 import { copyLightboxImageToClipboard } from "./annotationExport";
-import type { AnnotationTool, NaturalImageSize } from "./annotationGeometry";
+import type { AnnotationTool } from "./annotationGeometry";
 import { ImageAnnotationSvgOverlay } from "./ImageAnnotationSvgOverlay";
 import { ImageAnnotationToolbar } from "./ImageAnnotationToolbar";
 import { useImageAnnotationEditor } from "./useImageAnnotationEditor";
+import { useLightboxImageDimensions } from "./useImageZoomPan";
 import { ZoomableDialogShell } from "./ZoomableDialogShell";
 
 export interface ImageLightboxDialogProps {
@@ -63,7 +64,11 @@ export function ImageLightboxDialog({
   const { t } = useTranslation();
   const imgRef = useRef<HTMLImageElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [dims, setDims] = useState<NaturalImageSize | null>(null);
+  const { dims, bindImageRef, handleImageLoad } = useLightboxImageDimensions(
+    open,
+    src,
+    imgRef,
+  );
   const [imageCopied, setImageCopied] = useState(false);
   const copyControllerRef = useRef<CopyFeedbackController | null>(null);
   const copyActionRef = useRef<() => Promise<boolean>>(async () => false);
@@ -107,7 +112,6 @@ export function ImageLightboxDialog({
 
   useEffect(() => {
     void src;
-    setDims(null);
     setImageCopied(false);
   }, [src]);
 
@@ -255,16 +259,12 @@ export function ImageLightboxDialog({
           className="relative inline-flex max-h-full max-w-full items-center justify-center rounded-xs border border-border-subtle touch-none"
         >
           <img
-            ref={imgRef}
+            ref={bindImageRef}
             src={src}
             alt={displayTitle}
+            referrerPolicy="no-referrer"
             draggable={false}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setDims({ width: img.naturalWidth, height: img.naturalHeight });
-              }
-            }}
+            onLoad={(e) => handleImageLoad(e.currentTarget)}
             className="max-h-full max-w-full rounded-xs object-contain"
           />
           <ImageAnnotationSvgOverlay

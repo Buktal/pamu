@@ -17,6 +17,45 @@ mod windows_host {
 
     const SUBCLASS_ID: usize = 1;
 
+    /// Raw Win32 `OSVERSIONINFOW` layout populated by `ntdll!RtlGetVersion`.
+    #[repr(C)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+
+    #[expect(
+        unsafe_code,
+        reason = "ntdll!RtlGetVersion is imported via Win32 FFI for true un-manifested OS build numbers"
+    )]
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(version_info: *mut OsVersionInfoW) -> i32;
+    }
+
+    /// Queries the true un-manifested Windows OS build number via `ntdll!RtlGetVersion`.
+    #[expect(
+        unsafe_code,
+        reason = "ntdll!RtlGetVersion is the documented Win32 FFI for true un-manifested OS build numbers"
+    )]
+    pub fn windows_build_number() -> Option<u32> {
+        let mut info = OsVersionInfoW {
+            dw_os_version_info_size: std::mem::size_of::<OsVersionInfoW>() as u32,
+            dw_major_version: 0,
+            dw_minor_version: 0,
+            dw_build_number: 0,
+            dw_platform_id: 0,
+            sz_csd_version: [0; 128],
+        };
+        // SAFETY: `info` is properly initialized with its exact byte size and valid for writes.
+        let status = unsafe { RtlGetVersion(&mut info) };
+        (status == 0 && info.dw_build_number > 0).then_some(info.dw_build_number)
+    }
+
     /// Owns the host callback until the native window is destroyed.
     struct SessionEndContext {
         on_session_end: Arc<dyn Fn() + Send + Sync>,
@@ -110,7 +149,13 @@ mod windows_host {
 }
 
 #[cfg(windows)]
-pub use windows_host::{attach_window_session_end, show_fatal_error_dialog};
+pub use windows_host::{attach_window_session_end, show_fatal_error_dialog, windows_build_number};
+
+#[cfg(not(windows))]
+/// Returns `None` on non-Windows platforms where ConPTY build numbers do not apply.
+pub fn windows_build_number() -> Option<u32> {
+    None
+}
 
 #[cfg(unix)]
 mod unix_host {

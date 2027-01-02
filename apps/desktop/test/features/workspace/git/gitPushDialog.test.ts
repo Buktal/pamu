@@ -230,12 +230,16 @@ describe("GitPushDialogBody", () => {
     );
   });
 
-  test("shows in-flight progress banner and Cancel Push button while pushing", async () => {
+  test("shows in-flight progress banner, Run in background button, and Cancel Push button while pushing", async () => {
     const pushingHtml = await renderDialog(
       "en-US",
       makeProps({ pushing: true, cancellingPush: false }),
     );
     expect(pushingHtml).toContain('data-testid="git-push-in-progress"');
+    expect(extractButtonTag(pushingHtml, "git-push-background")).not.toContain(
+      'disabled=""',
+    );
+    expect(pushingHtml).toContain(i18n.t("git.pushRunInBackgroundAction"));
     expect(
       extractButtonTag(pushingHtml, "git-push-cancel-active"),
     ).not.toContain('disabled=""');

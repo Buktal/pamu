@@ -9,20 +9,23 @@ use pamu_provider_api::{
 use tauri::State;
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
+    commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
+    host_store::{settings::SettingsStore, transaction::run_serialized_host_mutation},
     providers::instances::{
         ProviderInstanceStoreError, create_instance, delete_instance, set_default_instance,
         update_instance,
     },
 };
 
-/// Runs a blocking provider store operation on Tokio's blocking pool and maps failures uniformly.
+/// Runs a serialized blocking provider store mutation on Tokio's blocking pool and maps failures uniformly.
 async fn run_blocking_provider_op<T: Send + 'static>(
+    settings: &Arc<SettingsStore>,
     summary: &'static str,
     op: impl FnOnce() -> Result<T, ProviderInstanceStoreError> + Send + 'static,
 ) -> HostResult<T> {
-    run_blocking_command(
+    run_serialized_host_mutation(
+        settings,
         CommandFailureCode::IoError,
         stage::PROVIDER,
         summary,
@@ -45,9 +48,11 @@ pub async fn shell_create_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (created, effects) = run_blocking_provider_op("创建 Provider 实例失败", move || {
-        create_instance(&settings, &secrets, input)
-    })
+    let (created, effects) = run_blocking_provider_op(
+        &services.settings,
+        "创建 Provider 实例失败",
+        move || create_instance(&settings, &secrets, input),
+    )
     .await?;
     effects.apply(services).await;
     Ok(created)
@@ -63,9 +68,11 @@ pub async fn shell_update_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (updated, effects) = run_blocking_provider_op("更新 Provider 实例失败", move || {
-        update_instance(&settings, &secrets, input)
-    })
+    let (updated, effects) = run_blocking_provider_op(
+        &services.settings,
+        "更新 Provider 实例失败",
+        move || update_instance(&settings, &secrets, input),
+    )
     .await?;
     effects.apply(services).await;
     Ok(updated)
@@ -81,9 +88,11 @@ pub async fn shell_delete_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let effects = run_blocking_provider_op("删除 Provider 实例失败", move || {
-        delete_instance(&settings, &secrets, &instance_id)
-    })
+    let effects = run_blocking_provider_op(
+        &services.settings,
+        "删除 Provider 实例失败",
+        move || delete_instance(&settings, &secrets, &instance_id),
+    )
     .await?;
     effects.apply(services).await;
     Ok(())
@@ -98,11 +107,12 @@ pub async fn shell_set_default_provider_instance(
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
-    let (updated, effects) =
-        run_blocking_provider_op("设置默认 Provider 实例失败", move || {
-            set_default_instance(&settings, instance_id)
-        })
-        .await?;
+    let (updated, effects) = run_blocking_provider_op(
+        &services.settings,
+        "设置默认 Provider 实例失败",
+        move || set_default_instance(&settings, instance_id),
+    )
+    .await?;
     effects.apply(services).await;
     Ok(updated)
 }

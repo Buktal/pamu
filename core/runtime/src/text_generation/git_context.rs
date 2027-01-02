@@ -13,7 +13,9 @@ use crate::{
     RuntimeError,
     error::{GitError, PullRequestError, RuntimeCoreError},
     git::{
-        cli::{GitCli, GitRunOptions},
+        cli::{
+            GitCli, GitOutput, GitRunOptions, decode_utf8_prefix_tolerant, map_git_command_error,
+        },
         types::GitUnavailableReason,
     },
     workspace::{ExecutionRoot, WorkspaceRoots},
@@ -72,15 +74,17 @@ pub(super) struct PullRequestGenerationContext {
     pub pr_template: Option<String>,
 }
 
-/// Truncates `text` cleanly on a UTF-8 boundary at `max_bytes`, appending a truncation marker when cut.
+/// Shared suffix appended whenever Git context text or stdout is clamped to a byte cap.
+const TRUNCATION_MARKER: &str = "\n[truncated]";
+
+/// Truncates `text` cleanly on a UTF-8 boundary at `max_bytes`, appending `TRUNCATION_MARKER` when cut.
 pub(super) fn truncate_with_marker(text: &str, max_bytes: usize) -> String {
-    const MARKER: &str = "\n[...truncated]";
     if text.len() <= max_bytes {
         return text.to_string();
     }
-    let budget = max_bytes.saturating_sub(MARKER.len());
+    let budget = max_bytes.saturating_sub(TRUNCATION_MARKER.len());
     let end = text.floor_char_boundary(budget);
-    format!("{}{MARKER}", &text[..end])
+    format!("{}{TRUNCATION_MARKER}", &text[..end])
 }
 
 /// Maps `GitUnavailableReason` into a typed `RuntimeError::Git`.
@@ -93,37 +97,117 @@ fn map_unavailable(reason: GitUnavailableReason) -> RuntimeError {
     }
 }
 
-/// Runs one cancellable, bounded `git` subcommand in `repo_root` and returns trimmed lossy stdout.
-async fn run_git_text(
-    cli: &GitCli,
-    repo_root: &Path,
-    args: &[&str],
+/// Decodes a truncated stdout prefix on a valid UTF-8 boundary and appends `TRUNCATION_MARKER`
+/// within `max_bytes` so downstream clamping preserves the truncation marker.
+fn decode_truncated_git_output(bytes: &[u8], max_bytes: usize) -> String {
+    let decoded = decode_utf8_prefix_tolerant(bytes);
+    let trimmed = decoded.trim_end();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let budget = max_bytes.saturating_sub(TRUNCATION_MARKER.len());
+    let end = trimmed.floor_char_boundary(budget.min(trimmed.len()));
+    format!("{}{TRUNCATION_MARKER}", &trimmed[..end])
+}
+
+/// Decodes a NUL-delimited truncated stdout prefix, dropping any partial trailing record.
+fn decode_truncated_nul_output(bytes: &[u8]) -> String {
+    let end = bytes.iter().rposition(|&b| b == 0).unwrap_or(0);
+    decode_utf8_prefix_tolerant(&bytes[..end])
+}
+
+/// Evaluates a required `git` command outcome, preserving truncated prefixes for clean/overflowed
+/// executions while surfacing cancellation, timeouts, and real non-zero exit codes as failures.
+pub(super) fn decode_required_git_output(
+    label: &str,
+    out: &GitOutput,
     max_bytes: usize,
-    cancel: &CancellationToken,
-) -> Result<Option<String>, RuntimeError> {
-    let out = cli
-        .run_with_options_cancellable_async(
-            GitRunOptions {
-                cwd: repo_root,
-                args,
-                stdin: None,
-                extra_env: &[],
-                timeout: Some(GIT_CONTEXT_QUERY_TIMEOUT),
-                max_stdout_bytes: max_bytes.saturating_add(4096),
-                truncate_prefix_bytes: Some(max_bytes),
-            },
-            Some(cancel),
-        )
-        .await?;
+) -> Result<String, RuntimeError> {
     if out.cancelled {
         return Err(RuntimeError::Core(
             RuntimeCoreError::TextGenerationCancelled,
         ));
     }
-    if !out.succeeded() {
+    if out.timed_out {
+        return Err(map_git_command_error(label, out));
+    }
+    if out.succeeded() {
+        return Ok(out.stdout_lossy());
+    }
+    if out.truncated && matches!(out.exit_code, None | Some(0)) {
+        return Ok(decode_truncated_git_output(&out.stdout, max_bytes));
+    }
+    Err(map_git_command_error(label, out))
+}
+
+/// Runs one cancellable, bounded `git` subcommand in `repo_root` with capture cap `max_bytes + 4 KiB`.
+async fn execute_bounded_git(
+    cli: &GitCli,
+    repo_root: &Path,
+    args: &[&str],
+    max_bytes: usize,
+    cancel: &CancellationToken,
+) -> Result<GitOutput, RuntimeError> {
+    cli.run_with_options_cancellable_async(
+        GitRunOptions {
+            cwd: repo_root,
+            args,
+            stdin: None,
+            extra_env: &[],
+            timeout: Some(GIT_CONTEXT_QUERY_TIMEOUT),
+            max_stdout_bytes: max_bytes.saturating_add(4096),
+            truncate_prefix_bytes: Some(max_bytes),
+        },
+        Some(cancel),
+    )
+    .await
+}
+
+/// Runs an optional `git` metadata probe, returning `None` on non-zero exit or timeout while
+/// retaining valid truncated UTF-8 prefixes when stdout hits the capture cap.
+async fn run_git_text_optional(
+    cli: &GitCli,
+    repo_root: &Path,
+    args: &[&str],
+    max_bytes: usize,
+    cancel: &CancellationToken,
+    nul_delimited: bool,
+) -> Result<Option<String>, RuntimeError> {
+    let out = execute_bounded_git(cli, repo_root, args, max_bytes, cancel).await?;
+    if out.cancelled {
+        return Err(RuntimeError::Core(
+            RuntimeCoreError::TextGenerationCancelled,
+        ));
+    }
+    if out.timed_out {
         return Ok(None);
     }
-    Ok(Some(out.stdout_lossy()))
+    if out.succeeded() {
+        return Ok(Some(out.stdout_lossy()));
+    }
+    if out.truncated && matches!(out.exit_code, None | Some(0)) {
+        let decoded = if nul_delimited {
+            decode_truncated_nul_output(&out.stdout)
+        } else {
+            decode_truncated_git_output(&out.stdout, max_bytes)
+        };
+        return Ok((!decoded.is_empty()).then_some(decoded));
+    }
+    Ok(None)
+}
+
+/// Runs a required `git` diff/stat/log command, preserving truncated UTF-8 prefixes marked with
+/// `[truncated]` while surfacing real non-zero exit codes as `RuntimeError::Git`.
+async fn run_git_text_required(
+    cli: &GitCli,
+    repo_root: &Path,
+    label: &str,
+    args: &[&str],
+    max_bytes: usize,
+    cancel: &CancellationToken,
+) -> Result<String, RuntimeError> {
+    let out = execute_bounded_git(cli, repo_root, args, max_bytes, cancel).await?;
+    decode_required_git_output(label, &out, max_bytes)
 }
 
 /// Builds a bounded unified diff snippet covering up to `MAX_UNTRACKED_FILES_PREVIEW` untracked files.
@@ -132,12 +216,13 @@ async fn collect_untracked_previews(
     repo_root: &Path,
     cancel: &CancellationToken,
 ) -> Result<String, RuntimeError> {
-    let Some(raw) = run_git_text(
+    let Some(raw) = run_git_text_optional(
         cli,
         repo_root,
         &["ls-files", "--others", "--exclude-standard", "-z"],
         64 * 1024,
         cancel,
+        true,
     )
     .await?
     else {
@@ -205,18 +290,26 @@ pub(super) async fn collect_commit_context(
         .map_err(map_unavailable)?;
     let root = &repo.repo_root;
 
-    let branch = run_git_text(cli, root, &["symbolic-ref", "--short", "HEAD"], 512, cancel)
-        .await?
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let branch = run_git_text_optional(
+        cli,
+        root,
+        &["symbolic-ref", "--short", "HEAD"],
+        512,
+        cancel,
+        false,
+    )
+    .await?
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty());
 
     let limit_arg = GIT_AI_RECENT_SUBJECTS_LIMIT.to_string();
-    let recent_subjects = run_git_text(
+    let recent_subjects = run_git_text_optional(
         cli,
         root,
         &["log", "-n", &limit_arg, "--format=%s"],
         4096,
         cancel,
+        false,
     )
     .await?
     .map(|raw| {
@@ -229,10 +322,17 @@ pub(super) async fn collect_commit_context(
     .unwrap_or_default();
 
     let amend_previous_message = if request.amend {
-        run_git_text(cli, root, &["log", "-1", "--format=%B"], 4096, cancel)
-            .await?
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        run_git_text_optional(
+            cli,
+            root,
+            &["log", "-1", "--format=%B"],
+            4096,
+            cancel,
+            false,
+        )
+        .await?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
     } else {
         None
     };
@@ -258,6 +358,42 @@ pub(super) async fn collect_commit_context(
     })
 }
 
+/// Collects one diff/show scope's `--stat` summary and lockfile-filtered unified patch.
+async fn collect_diff_scope(
+    cli: &GitCli,
+    root: &Path,
+    stat_label: &str,
+    stat_args: &[&str],
+    patch_label: &str,
+    patch_base_args: &[&str],
+    cancel: &CancellationToken,
+) -> Result<(Option<String>, Option<String>), RuntimeError> {
+    let stat = run_git_text_required(
+        cli,
+        root,
+        stat_label,
+        stat_args,
+        GIT_AI_STAT_MAX_BYTES,
+        cancel,
+    )
+    .await?;
+    let mut patch_args = patch_base_args.to_vec();
+    patch_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
+    let patch = run_git_text_required(
+        cli,
+        root,
+        patch_label,
+        &patch_args,
+        GIT_AI_DIFF_MAX_BYTES,
+        cancel,
+    )
+    .await?;
+    Ok((
+        (!stat.trim().is_empty()).then_some(stat),
+        (!patch.trim().is_empty()).then_some(patch),
+    ))
+}
+
 /// Collects raw `--stat` and lockfile-filtered unified patch for normal or amend commit scopes.
 async fn collect_commit_diffs(
     cli: &GitCli,
@@ -269,94 +405,70 @@ async fn collect_commit_diffs(
     let mut patch_parts = Vec::new();
 
     if request.amend {
-        if let Some(head_stat) = run_git_text(
+        let (stat, patch) = collect_diff_scope(
             cli,
             root,
+            "git show --stat HEAD",
             &["show", "--stat", "--format=", "HEAD"],
-            GIT_AI_STAT_MAX_BYTES,
+            "git show HEAD",
+            &[
+                "show",
+                "--format=",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "HEAD",
+                "--",
+                ".",
+            ],
             cancel,
         )
-        .await?
-            && !head_stat.trim().is_empty()
-        {
-            stat_parts.push(head_stat);
-        }
-        let mut show_args = vec![
-            "show",
-            "--format=",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "HEAD",
-            "--",
-            ".",
-        ];
-        show_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-        if let Some(head_patch) =
-            run_git_text(cli, root, &show_args, GIT_AI_DIFF_MAX_BYTES, cancel).await?
-            && !head_patch.trim().is_empty()
-        {
-            patch_parts.push(head_patch);
-        }
+        .await?;
+        stat_parts.extend(stat);
+        patch_parts.extend(patch);
     }
 
-    let mut staged_patch_args = vec![
-        "diff",
-        "--cached",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--",
-        ".",
-    ];
-    staged_patch_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-    if let Some(s) = run_git_text(
+    let (staged_stat, staged_patch) = collect_diff_scope(
         cli,
         root,
+        "git diff --cached --stat",
         &["diff", "--cached", "--stat"],
-        GIT_AI_STAT_MAX_BYTES,
-        cancel,
-    )
-    .await?
-        && !s.trim().is_empty()
-    {
-        stat_parts.push(s);
-    }
-    if let Some(p) =
-        run_git_text(cli, root, &staged_patch_args, GIT_AI_DIFF_MAX_BYTES, cancel).await?
-        && !p.trim().is_empty()
-    {
-        patch_parts.push(p);
-    }
-
-    if request.include_unstaged {
-        if let Some(s) = run_git_text(
-            cli,
-            root,
-            &["diff", "--stat"],
-            GIT_AI_STAT_MAX_BYTES,
-            cancel,
-        )
-        .await?
-            && !s.trim().is_empty()
-        {
-            stat_parts.push(s);
-        }
-        let mut unstaged_args = vec![
+        "git diff --cached",
+        &[
             "diff",
+            "--cached",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
             "--",
             ".",
-        ];
-        unstaged_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-        if let Some(p) =
-            run_git_text(cli, root, &unstaged_args, GIT_AI_DIFF_MAX_BYTES, cancel).await?
-            && !p.trim().is_empty()
-        {
-            patch_parts.push(p);
-        }
+        ],
+        cancel,
+    )
+    .await?;
+    stat_parts.extend(staged_stat);
+    patch_parts.extend(staged_patch);
+
+    if request.include_unstaged {
+        let (unstaged_stat, unstaged_patch) = collect_diff_scope(
+            cli,
+            root,
+            "git diff --stat",
+            &["diff", "--stat"],
+            "git diff",
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--",
+                ".",
+            ],
+            cancel,
+        )
+        .await?;
+        stat_parts.extend(unstaged_stat);
+        patch_parts.extend(unstaged_patch);
     }
     Ok((stat_parts.join("\n"), patch_parts.join("\n")))
 }
@@ -392,7 +504,7 @@ async fn resolve_pr_base_ref(
         None => "origin",
     };
     let remote_ref = format!("{remote}/{base_branch}");
-    if run_git_text(
+    if run_git_text_optional(
         cli,
         root,
         &[
@@ -404,6 +516,7 @@ async fn resolve_pr_base_ref(
         ],
         256,
         cancel,
+        false,
     )
     .await?
     .is_some()
@@ -458,11 +571,18 @@ pub(super) async fn collect_pr_context(
         .map_err(map_unavailable)?;
     let root = &repo.repo_root;
 
-    let head_branch = run_git_text(cli, root, &["symbolic-ref", "--short", "HEAD"], 512, cancel)
-        .await?
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or(RuntimeError::Git(GitError::DetachedHead))?;
+    let head_branch = run_git_text_optional(
+        cli,
+        root,
+        &["symbolic-ref", "--short", "HEAD"],
+        512,
+        cancel,
+        false,
+    )
+    .await?
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+    .ok_or(RuntimeError::Git(GitError::DetachedHead))?;
 
     let base_ref = resolve_pr_base_ref(
         cli,
@@ -475,25 +595,25 @@ pub(super) async fn collect_pr_context(
     let log_range = format!("{base_ref}..HEAD");
     let diff_range = format!("{base_ref}...HEAD");
 
-    let commit_log = run_git_text(
+    let commit_log = run_git_text_required(
         cli,
         root,
+        "git log",
         &["log", "--format=%h %s%n%b", "--end-of-options", &log_range],
         GIT_AI_COMMIT_LOG_MAX_BYTES,
         cancel,
     )
-    .await?
-    .unwrap_or_default();
+    .await?;
 
-    let diff_stat = run_git_text(
+    let diff_stat = run_git_text_required(
         cli,
         root,
+        "git diff --stat",
         &["diff", "--stat", "--end-of-options", &diff_range],
         GIT_AI_STAT_MAX_BYTES,
         cancel,
     )
-    .await?
-    .unwrap_or_default();
+    .await?;
 
     let mut diff_args = vec![
         "diff",
@@ -506,9 +626,15 @@ pub(super) async fn collect_pr_context(
         ".",
     ];
     diff_args.extend_from_slice(LOCKFILE_EXCLUDE_PATHSPECS);
-    let diff_patch = run_git_text(cli, root, &diff_args, GIT_AI_DIFF_MAX_BYTES, cancel)
-        .await?
-        .unwrap_or_default();
+    let diff_patch = run_git_text_required(
+        cli,
+        root,
+        "git diff",
+        &diff_args,
+        GIT_AI_DIFF_MAX_BYTES,
+        cancel,
+    )
+    .await?;
 
     if commit_log.trim().is_empty() && diff_stat.trim().is_empty() && diff_patch.trim().is_empty() {
         return Err(RuntimeError::Git(GitError::CommandFailed(

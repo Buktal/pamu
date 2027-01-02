@@ -1655,3 +1655,56 @@ fn text_gen_block_key_prefers_opencode_v2_message_and_ordinal_before_fallbacks()
     );
     assert_eq!(crate::text_gen::text_gen_block_key(&json!({})), "default");
 }
+
+/// Verifies OpenCode local API Key mode probes all configured multi-provider endpoints without
+/// short-circuiting and prefixes composite model IDs (`openrouter/anthropic/claude-3.7-sonnet`).
+#[tokio::test]
+async fn opencode_api_key_catalog_prefixes_composite_ids_and_merges_multiple_endpoints() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn spawn_models_server(body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0_u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://127.0.0.1:{}", addr.port())
+    }
+
+    let openrouter_url =
+        spawn_models_server(r#"{"data":[{"id":"anthropic/claude-3.7-sonnet"}]}"#).await;
+    let deepseek_url = spawn_models_server(r#"{"data":[{"id":"deepseek-reasoner"}]}"#).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut launch = pamu_provider_api::ResolvedProviderLaunch::new("opencode");
+    launch.spec.executable_path = Some(dir.path().join("missing-opencode-bin"));
+    launch.runtime.environment = vec![
+        ("OPENROUTER_API_KEY".into(), "sk-or-test".into()),
+        ("OPENROUTER_BASE_URL".into(), openrouter_url),
+        ("DEEPSEEK_API_KEY".into(), "sk-ds-test".into()),
+        ("DEEPSEEK_BASE_URL".into(), deepseek_url),
+    ];
+
+    let servers = std::sync::Arc::new(crate::local_server::LocalServers::default());
+    let catalog = crate::catalog::run_list_catalog(&servers, dir.path().to_path_buf(), launch)
+        .await
+        .expect("multi-provider OpenCode API Key catalog must succeed");
+    let ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+    assert!(
+        ids.contains(&"openrouter/anthropic/claude-3.7-sonnet"),
+        "OpenCode must prefix composite OpenRouter model IDs, got: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"deepseek/deepseek-reasoner"),
+        "OpenCode must also probe secondary DeepSeek endpoint, got: {ids:?}"
+    );
+}

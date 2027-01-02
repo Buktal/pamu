@@ -587,7 +587,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           id="pr-title-input"
           data-testid="pr-title-input"
           value={props.title}
-          disabled={props.disabled || Boolean(props.generatingDraft)}
+          disabled={props.disabled}
           placeholder={t("pullRequests.titlePlaceholder")}
           onKeyDown={handleKeyDown}
           onChange={(event) => props.onTitleChange(event.target.value)}
@@ -603,7 +603,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           id="pr-body-input"
           data-testid="pr-body-input"
           value={props.body}
-          disabled={props.disabled || Boolean(props.generatingDraft)}
+          disabled={props.disabled}
           placeholder={t("pullRequests.bodyPlaceholder")}
           onKeyDown={handleKeyDown}
           onChange={(event) => props.onBodyChange(event.target.value)}

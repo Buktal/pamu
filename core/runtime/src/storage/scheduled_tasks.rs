@@ -447,18 +447,50 @@ impl Store {
         Ok(deleted > 0)
     }
 
-    /// Returns the earliest pending `next_run_at` timestamp among enabled tasks, or `None`.
-    pub(crate) fn earliest_scheduled_task_due_at(&self) -> Result<Option<i64>, RuntimeError> {
-        let due: Option<i64> = self.connection.query_row(
-            "SELECT MIN(next_run_at) FROM scheduled_tasks
-             WHERE is_enabled = 1 AND next_run_at IS NOT NULL",
-            [],
-            |row| row.get(0),
-        )?;
-        Ok(due)
+    /// Returns whether a scheduled task row with `task_id` still exists in SQLite.
+    pub(crate) fn scheduled_task_exists(&self, task_id: Uuid) -> Result<bool, RuntimeError> {
+        let found: Option<Uuid> = self
+            .connection
+            .prepare_cached("SELECT id FROM scheduled_tasks WHERE id = ?1")?
+            .query_row([task_id], |r| r.get(0))
+            .optional()?;
+        Ok(found.is_some())
     }
 
-    /// Lists all enabled scheduled tasks whose `next_run_at` is at or before `now_ms`.
+    /// Returns the earliest pending `next_run_at` among enabled non-running tasks, excluding `excluded_ids`.
+    /// Uses `IS NOT 'running'` so never-run tasks (`last_run_status IS NULL`) remain eligible.
+    pub(crate) fn earliest_scheduled_task_due_at_excluding(
+        &self,
+        excluded_ids: &[Uuid],
+    ) -> Result<Option<i64>, RuntimeError> {
+        if excluded_ids.is_empty() {
+            let due: Option<i64> = self.connection.query_row(
+                "SELECT MIN(next_run_at) FROM scheduled_tasks
+                 WHERE is_enabled = 1 AND next_run_at IS NOT NULL
+                   AND last_run_status IS NOT 'running'",
+                [],
+                |row| row.get(0),
+            )?;
+            return Ok(due);
+        }
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id, next_run_at FROM scheduled_tasks
+             WHERE is_enabled = 1 AND next_run_at IS NOT NULL
+               AND last_run_status IS NOT 'running'
+             ORDER BY next_run_at ASC, id ASC",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: Uuid = row.get(0)?;
+            if !excluded_ids.contains(&id) {
+                return Ok(Some(row.get(1)?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lists all enabled non-running scheduled tasks whose `next_run_at` is at or before `now_ms`.
+    /// Uses `IS NOT 'running'` so never-run tasks (`last_run_status IS NULL`) remain eligible.
     pub(crate) fn list_due_scheduled_tasks(
         &self,
         now_ms: i64,
@@ -466,6 +498,7 @@ impl Store {
         let sql = format!(
             "{SCHEDULED_TASK_SELECT}
              WHERE s.is_enabled = 1 AND s.next_run_at IS NOT NULL AND s.next_run_at <= ?1
+               AND s.last_run_status IS NOT 'running'
              ORDER BY s.next_run_at ASC, s.id ASC"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
@@ -502,6 +535,16 @@ impl Store {
         policy: ScheduledTaskPolicy,
     ) -> Result<(), RuntimeError> {
         let tx = self.write_tx()?;
+        let exists: Option<Uuid> = tx
+            .query_row(
+                "SELECT id FROM scheduled_tasks WHERE id = ?1",
+                [row.task_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Err(RuntimeError::ScheduledTask(ScheduledTaskError::NotFound));
+        }
         tx.prepare_cached(
             "INSERT INTO scheduled_task_runs (
                  id, task_id, trigger_kind, scheduled_at, status, skip_reason,

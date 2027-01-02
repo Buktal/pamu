@@ -75,6 +75,7 @@ function makeHostInfo(overrides: Partial<HostInfo> = {}): HostInfo {
     version: "0.1.0",
     platform: "windows",
     logDir: "C:\\Users\\demo\\AppData\\Roaming\\pamu\\logs",
+    trayAvailable: true,
     ...overrides,
   };
 }

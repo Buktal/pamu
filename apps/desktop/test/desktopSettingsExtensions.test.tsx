@@ -12,7 +12,7 @@ import { GeneralSettingsSection } from "@/features/settings/general";
 import {
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
-} from "@/features/settings/general/OutboundProxySettingRow";
+} from "@/features/settings/general/outboundProxySetting";
 import {
   filterSettingsNavItems,
   SettingsSidebar,
@@ -108,6 +108,44 @@ describe("desktop settings extensions", () => {
       passwordSecretRef: null,
     });
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
+
+    // Full-replace non-secret proxy fields while keeping 3-state password semantics (keep / clear / set).
+    const seededProxy = {
+      ...updated,
+      outboundProxy: {
+        mode: "custom" as const,
+        customUrl: "http://127.0.0.1:7890",
+        noProxy: "localhost",
+        username: "corp-user",
+        passwordSecretRef: "sec_proxy_existing",
+      },
+    };
+    const keptSecret = applySettingsPatch(seededProxy, {
+      outboundProxy: { mode: "direct" },
+    });
+    expect(keptSecret.outboundProxy).toEqual({
+      mode: "direct",
+      customUrl: null,
+      noProxy: null,
+      username: null,
+      passwordSecretRef: "sec_proxy_existing",
+    });
+    const clearedNull = applySettingsPatch(seededProxy, {
+      outboundProxy: {
+        mode: "custom",
+        customUrl: "http://127.0.0.1:7890",
+        password: null,
+      },
+    });
+    expect(clearedNull.outboundProxy.passwordSecretRef).toBeNull();
+    const clearedEmpty = applySettingsPatch(seededProxy, {
+      outboundProxy: {
+        mode: "custom",
+        customUrl: "http://127.0.0.1:7890",
+        password: "",
+      },
+    });
+    expect(clearedEmpty.outboundProxy.passwordSecretRef).toBeNull();
   });
 
   test("renders General, Appearance, Shortcuts, and DataStorage with bare headers, dropdowns, subtle descriptions, and overscroll lock", async () => {
@@ -121,7 +159,7 @@ describe("desktop settings extensions", () => {
     expect(generalHtml).toContain("outbound-proxy-mode-select");
     expect(generalHtml).toContain("terminal-shell-preset-trigger");
     expect(generalHtml).not.toContain("terminal-shell-input");
-    expect(generalHtml).not.toContain("terminal-shell-browse");
+    expect(generalHtml).toContain("terminal-shell-browse");
     expect(generalHtml).not.toContain("external-editor-setting-row");
     expect(generalHtml).not.toContain("external-editor-preset-select");
     expect(generalHtml).toContain("close-to-tray-setting-row");

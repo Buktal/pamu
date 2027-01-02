@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use pamu_adapter_support::{
     failure::CliProbeError, session as support_session, stdio::JsonProcess,
 };
-use pamu_platform::{paths as platform_paths, process};
+use pamu_platform::process::{self, KnownCli};
 use pamu_provider_api::{
     ProviderDiagnosticCode, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
-    ResolvedProviderLaunch, SessionContext,
+    ProviderSession, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+    SessionContext,
 };
 
 use crate::{
@@ -44,8 +44,12 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
         }
     };
     let result: Result<_, CliProbeError> = async {
-        let path = locate(&launch.spec)?;
-        let mut command = process::cli_probe_command(&path)?;
+        let path = locate_for_launch(&launch)?;
+        let instance_path = launch
+            .runtime
+            .env_value_non_empty("PATH")
+            .map(std::ffi::OsStr::new);
+        let mut command = process::cli_probe_command_with_path(&path, instance_path)?;
         apply_instance_environment(&mut command, &launch);
         let version = process::read_version(command, "Pi").await?;
         Ok((path, version))
@@ -53,25 +57,21 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
     .await;
     match result {
         Ok((executable_path, version)) => {
-            let auth = if let Some(endpoint_result) =
-                pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
-                    &launch.runtime.environment,
-                    true,
-                ) {
-                match endpoint_result {
-                    Ok(endpoint) => {
-                        pamu_adapter_support::auth::probe_api_endpoint_auth(
-                            &endpoint,
-                            &launch.runtime.secret_values,
-                        )
-                        .await
-                    }
-                    Err(error) => pamu_provider_api::ProviderAuthStatus::Unauthenticated {
-                        detail: Some(error.to_string()),
-                    },
+            let auth = match pamu_adapter_support::auth::resolve_multi_provider_api_endpoints(
+                &launch.runtime.environment,
+                true,
+            ) {
+                Ok(endpoints) if !endpoints.is_empty() => {
+                    pamu_adapter_support::auth::probe_api_endpoints_auth(
+                        &endpoints,
+                        &launch.runtime.secret_values,
+                    )
+                    .await
                 }
-            } else {
-                inspect_local_auth(&launch, &launch_args)
+                Ok(_) => inspect_local_auth(&launch, &launch_args),
+                Err(error) => pamu_provider_api::ProviderAuthStatus::Unauthenticated {
+                    detail: Some(error.to_string()),
+                },
             };
             ProviderStatus::available(version, Some(executable_path), auth)
         }
@@ -86,6 +86,11 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
     let native_session_id = context.native_session_id.clone();
     let workspace = context.workspace.clone();
     let mcp_policy = context.workspace_trust.clone();
+    let instance_path_env = context
+        .launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsString::from);
     let (extension, canonical_workspace, mcp_config_guard) =
         tokio::task::spawn_blocking(move || {
             if let Some(session_path) = native_session_id.as_deref()
@@ -99,15 +104,22 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
             let canonical_workspace =
                 dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
             let mcp_config_guard =
-                materialize_pi_mcp_config(&mcp_policy).map_err(ProviderError::ConnectionFailed)?;
+                materialize_pi_mcp_config(&mcp_policy, instance_path_env.as_deref())
+                    .map_err(ProviderError::ConnectionFailed)?;
             Ok((extension, canonical_workspace, mcp_config_guard))
         })
         .await
         .map_err(|err| {
             ProviderError::ConnectionFailed(format!("Pi launch preparation task failed: {err}"))
         })??;
-    let path = locate(&context.launch.spec)?;
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
+    let path = locate_for_launch(&context.launch)?;
+    let instance_path = context
+        .launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(&path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     let args = build_pi_connect_args(
         context.native_session_id.as_deref(),
         &launch_args,
@@ -166,25 +178,15 @@ pub(crate) fn build_pi_connect_args(
     args
 }
 
-/// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `spec.executable_path`,
-/// `PATH`, or `~/.local/bin`.
-pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
-    let configured = pi_config(spec)
+/// Resolves the Pi CLI executable via the platform discovery table, honoring instance `PATH`.
+pub(crate) fn locate_for_launch(launch: &ResolvedProviderLaunch) -> Result<PathBuf, CliProbeError> {
+    let configured = pi_config(&launch.spec)
         .and_then(|cfg| cfg.binary_path.as_deref())
         .map(Path::new)
-        .or(spec.executable_path.as_deref());
-    let mut fallbacks = Vec::new();
-    if let Some(dir) = platform_paths::local_bin_dir() {
-        fallbacks.push(dir);
-    }
-    process::resolve_executable_with_fallbacks("pi", configured, &fallbacks, |path| {
-        process::npm_entry(
-            path,
-            &[
-                "@earendil-works/pi-coding-agent/dist/bundle/cli.js",
-                "@earendil-works/pi-coding-agent/dist/cli.js",
-            ],
-        )
-    })
-    .map_err(CliProbeError::from)
+        .or(launch.spec.executable_path.as_deref());
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    process::resolve_known_cli(KnownCli::Pi, configured, instance_path).map_err(CliProbeError::from)
 }

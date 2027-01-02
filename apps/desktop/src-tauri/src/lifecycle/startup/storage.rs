@@ -123,7 +123,7 @@ impl ManagedWorktreeRootsProvider for DesktopManagedWorktreeRootsProvider {
 
 /// Probes whether an existing `secrets.enc` can be decrypted through the OS keyring without
 /// cloning plaintext secrets out of the vault. Succeeds with zero keyring access when absent.
-fn probe_secret_vault(secrets: &InstanceSecretStore) -> Result<(), SecretStoreError> {
+pub(crate) fn probe_secret_vault(secrets: &InstanceSecretStore) -> Result<(), SecretStoreError> {
     let probe = [VAULT_STARTUP_PROBE_REF.to_string()];
     secrets.get_many(&probe).map(|_| ())
 }

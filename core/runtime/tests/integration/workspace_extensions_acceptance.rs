@@ -160,8 +160,10 @@ impl ExternalMcpResolver for TestMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        self.secrets.clone()
+    fn collect_active_secret_values(
+        &self,
+    ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+        Ok(self.secrets.clone())
     }
 }
 

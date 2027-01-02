@@ -494,7 +494,7 @@ fn run_git_add(
     ctx.run_owned_timed(&args, commit_env, timeout, DEFAULT_GIT_METADATA_MAX_BYTES)
 }
 
-/// Scans untracked directory candidates (max 64 within 5s) to exclude uncommitted nested Git repos.
+/// Scans untracked nested Git repository candidates (max 64 within 5s) to exclude uncommitted nested repos.
 fn find_uncommitted_nested_repo_exclusions(
     ctx: CaptureCtx<'_>,
     commit_env: &[(&str, &str)],
@@ -524,9 +524,10 @@ fn find_uncommitted_nested_repo_exclusions(
         .map(ToOwned::to_owned)
         .collect();
     if candidates.len() > CHECKPOINT_NESTED_REPO_MAX_CANDIDATES {
-        return Err(RuntimeError::Git(GitError::CommandFailed(
-            "too many untracked directories for nested repo recovery".into(),
-        )));
+        return Err(RuntimeError::Git(GitError::CommandFailed(format!(
+            "too many untracked nested Git repositories ({} > {CHECKPOINT_NESTED_REPO_MAX_CANDIDATES}) for checkpoint recovery",
+            candidates.len(),
+        ))));
     }
 
     let mut exclusions = Vec::new();

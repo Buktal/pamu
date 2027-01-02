@@ -1,17 +1,25 @@
 /**
  * Pure bounded-draft sizing, Unicode-scalar-safe UTF-8 truncation, and LRU map helpers
  * enforcing the 64-thread cap (`MAX_THREAD_DRAFTS`) and 256 KiB UTF-8 byte limit (`MAX_THREAD_DRAFT_BYTES`).
+ * Mirrors the metadata-reservation budgeting rule in `core/runtime/src/storage/drafts.rs`.
  */
 
 import {
   MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFT_METADATA_BYTES,
   MAX_THREAD_DRAFTS,
+  MAX_TURN_SKILLS,
   type SkillReference,
   type WorkspaceReference,
 } from "@pamu/contracts";
 import { upsertLruRecord, utf8ByteLength } from "@/lib/utils";
 
-export { MAX_THREAD_DRAFT_BYTES, MAX_THREAD_DRAFTS, utf8ByteLength };
+export {
+  MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFT_METADATA_BYTES,
+  MAX_THREAD_DRAFTS,
+  utf8ByteLength,
+};
 
 export interface ComposerRichDraft {
   editorStateJson: string;
@@ -93,7 +101,62 @@ export function truncateDraftToUtf8ByteLimit(
   };
 }
 
-// Upserts one thread's draft (and optional serialized Lexical state) with 256 KiB UTF-8 truncation and 64-thread LRU eviction.
+// Normalizes draft skills (trim, case-insensitive dedupe, strip resolvedPath, cap MAX_TURN_SKILLS) matching Rust.
+function normalizeDraftSkills(
+  skills: readonly SkillReference[] | undefined,
+): SkillReference[] {
+  if (!skills || skills.length === 0) return [];
+  const seen = new Set<string>();
+  const cleaned: SkillReference[] = [];
+  for (const skill of skills) {
+    const name = skill.name.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const trimmedPath = skill.path?.trim() ?? "";
+    cleaned.push({
+      name,
+      path: trimmedPath.length > 0 ? trimmedPath : null,
+      userInvocationOnly: Boolean(skill.userInvocationOnly),
+    });
+    if (cleaned.length >= MAX_TURN_SKILLS) break;
+  }
+  return cleaned;
+}
+
+// Fits the largest JSON-encoded prefix of `items` within `maxBytes`, counting 0 bytes for empty arrays.
+function fitBoundedJsonArray<T>(
+  items: readonly T[],
+  maxBytes: number,
+): { items: T[]; bytes: number; truncated: boolean } {
+  if (items.length === 0) {
+    return { items: [], bytes: 0, truncated: false };
+  }
+  if (maxBytes < 2) {
+    return { items: [], bytes: 0, truncated: true };
+  }
+  const fullBytes = utf8ByteLength(JSON.stringify(items));
+  if (fullBytes <= maxBytes) {
+    return { items: [...items], bytes: fullBytes, truncated: false };
+  }
+  const kept: T[] = [];
+  let usedBytes = 2;
+  for (const item of items) {
+    const itemBytes = utf8ByteLength(JSON.stringify(item));
+    const sepBytes = kept.length > 0 ? 1 : 0;
+    if (usedBytes + sepBytes + itemBytes > maxBytes) break;
+    usedBytes += sepBytes + itemBytes;
+    kept.push(item);
+  }
+  return {
+    items: kept,
+    bytes: kept.length > 0 ? usedBytes : 0,
+    truncated: true,
+  };
+}
+
+// Upserts one thread's draft with metadata-first 256 KiB UTF-8 budgeting and 64-thread LRU eviction.
 export function upsertBoundedDraft(
   state: BoundedDraftState,
   threadId: string,
@@ -106,7 +169,45 @@ export function upsertBoundedDraft(
     return removeBoundedDraft(state, threadId);
   }
 
-  const { text, truncated } = truncateDraftToUtf8ByteLimit(rawDraft, maxBytes);
+  const promptBytes = utf8ByteLength(rawDraft);
+  const reservedMetadataCap = Math.min(
+    MAX_THREAD_DRAFT_METADATA_BYTES,
+    Math.floor(maxBytes / 2),
+  );
+  const metadataBudget = Math.min(
+    maxBytes,
+    Math.max(reservedMetadataCap, Math.max(0, maxBytes - promptBytes)),
+  );
+  const rawRefs = richDraft?.references.map((ref) => ({ ...ref })) ?? [];
+  const refsFit = fitBoundedJsonArray(rawRefs, metadataBudget);
+  const normalizedSkills = normalizeDraftSkills(richDraft?.skills);
+  const skillsFit = fitBoundedJsonArray(
+    normalizedSkills,
+    Math.max(0, metadataBudget - refsFit.bytes),
+  );
+  const promptBudget = Math.max(0, maxBytes - refsFit.bytes - skillsFit.bytes);
+  const {
+    text,
+    truncated: textTruncated,
+    byteLength: keptPromptBytes,
+  } = truncateDraftToUtf8ByteLimit(rawDraft, promptBudget);
+
+  const usedBytes = keptPromptBytes + refsFit.bytes + skillsFit.bytes;
+  const rawRichJson = richDraft?.editorStateJson ?? "";
+  const canKeepRichJson =
+    !textTruncated &&
+    !refsFit.truncated &&
+    !skillsFit.truncated &&
+    rawRichJson.length > 0 &&
+    usedBytes + utf8ByteLength(rawRichJson) <= maxBytes;
+  const keptRichJson = canKeepRichJson ? rawRichJson : "";
+  const droppedRichJson = rawRichJson.length > 0 && keptRichJson.length === 0;
+  const truncated =
+    textTruncated ||
+    refsFit.truncated ||
+    skillsFit.truncated ||
+    droppedRichJson;
+
   const boundedDrafts = upsertLruRecord(
     state.drafts,
     state.order,
@@ -121,21 +222,15 @@ export function upsertBoundedDraft(
   for (const [id, entry] of Object.entries(state.richDrafts ?? {})) {
     if (retained.has(id)) nextRichDrafts[id] = entry;
   }
-  // Retain serialized Lexical JSON (or structured references for remount reconstruction) within the 256 KiB UTF-8 budget.
   if (
-    !truncated &&
-    richDraft &&
-    (richDraft.editorStateJson.length > 0 ||
-      richDraft.references.length > 0 ||
-      (richDraft.skills?.length ?? 0) > 0) &&
-    utf8ByteLength(richDraft.editorStateJson) <= maxBytes
+    keptRichJson.length > 0 ||
+    refsFit.items.length > 0 ||
+    skillsFit.items.length > 0
   ) {
     nextRichDrafts[threadId] = {
-      editorStateJson: richDraft.editorStateJson,
-      references: richDraft.references.map((ref) => ({ ...ref })),
-      ...(richDraft.skills && richDraft.skills.length > 0
-        ? { skills: richDraft.skills.map((skill) => ({ ...skill })) }
-        : {}),
+      editorStateJson: keptRichJson,
+      references: refsFit.items,
+      ...(skillsFit.items.length > 0 ? { skills: skillsFit.items } : {}),
     };
   } else {
     delete nextRichDrafts[threadId];

@@ -1,5 +1,6 @@
-//! In-memory follow-up queue occupancy summaries, edit-pause registry, and
+//! In-memory follow-up queue occupancy counts, transient edit-pause registry, and
 //! `State`-level broadcast and auto-promotion helpers.
+//! Pause state (`threads.followup_pause_reason`) lives strictly in SQLite as the single source of truth.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -18,19 +19,12 @@ use crate::{
 
 use super::dispatch::promote_queued_followup;
 
-/// Lightweight in-memory occupancy snapshot for a thread's persisted follow-up queue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::runtime) struct FollowupQueueSummary {
-    pub count: usize,
-    pub paused: bool,
-}
-
 /// In-memory coordination state for persisted `thread_queued_followups` queues.
 pub(in crate::runtime) struct FollowupRuntimeRegistry {
     pub promoting: HashSet<Uuid>,
     pub pending_immediate: HashMap<Uuid, Uuid>,
     editing_threads: LruCache<Uuid, ()>,
-    summaries: HashMap<Uuid, FollowupQueueSummary>,
+    queued_counts: HashMap<Uuid, usize>,
 }
 
 impl Default for FollowupRuntimeRegistry {
@@ -43,22 +37,22 @@ impl Default for FollowupRuntimeRegistry {
                 NonZeroUsize::new(MAX_EDITING_FOLLOWUP_THREADS)
                     .expect("non-zero editing followup thread cap"),
             ),
-            summaries: HashMap::new(),
+            queued_counts: HashMap::new(),
         }
     }
 }
 
 impl FollowupRuntimeRegistry {
-    /// Seeds occupancy summaries from startup SQLite rows, ignoring empty entries.
-    pub(in crate::runtime) fn from_summaries(entries: Vec<(Uuid, usize, bool)>) -> Self {
-        let mut summaries = HashMap::new();
-        for (thread_id, count, paused) in entries {
+    /// Seeds occupancy counts from startup SQLite rows, ignoring empty entries.
+    pub(in crate::runtime) fn from_counts(entries: Vec<(Uuid, usize)>) -> Self {
+        let mut queued_counts = HashMap::new();
+        for (thread_id, count) in entries {
             if count > 0 {
-                summaries.insert(thread_id, FollowupQueueSummary { count, paused });
+                queued_counts.insert(thread_id, count);
             }
         }
         Self {
-            summaries,
+            queued_counts,
             ..Self::default()
         }
     }
@@ -73,38 +67,23 @@ impl FollowupRuntimeRegistry {
         self.editing_threads.put(thread_id, ());
     }
 
-    /// Clears `thread_id`'s transient follow-up edit pause lock if present.
-    pub(in crate::runtime) fn stop_editing(&mut self, thread_id: Uuid) {
-        self.editing_threads.pop(&thread_id);
+    /// Clears `thread_id`'s transient follow-up edit pause lock, returning whether it was active.
+    pub(in crate::runtime) fn stop_editing(&mut self, thread_id: Uuid) -> bool {
+        self.editing_threads.pop(&thread_id).is_some()
     }
 
-    /// Updates or removes `thread_id`'s cached queue summary from authoritative state.
-    pub(in crate::runtime) fn sync_summary(&mut self, thread_id: Uuid, count: usize, paused: bool) {
+    /// Updates or removes `thread_id`'s cached queue item count from authoritative SQLite state.
+    pub(in crate::runtime) fn sync_count(&mut self, thread_id: Uuid, count: usize) {
         if count == 0 {
-            self.summaries.remove(&thread_id);
+            self.queued_counts.remove(&thread_id);
         } else {
-            self.summaries
-                .insert(thread_id, FollowupQueueSummary { count, paused });
-        }
-    }
-
-    /// Marks an existing non-empty summary as paused before async SQLite persistence runs.
-    pub(in crate::runtime) fn mark_paused_if_non_empty(&mut self, thread_id: Uuid) {
-        if let Some(summary) = self.summaries.get_mut(&thread_id) {
-            summary.paused = true;
+            self.queued_counts.insert(thread_id, count);
         }
     }
 
     /// Reports whether `thread_id` is known to hold at least one queued follow-up item.
     pub(in crate::runtime) fn has_queued_items(&self, thread_id: Uuid) -> bool {
-        self.summaries.get(&thread_id).is_some_and(|s| s.count > 0)
-    }
-
-    /// Reports whether `thread_id` holds at least one unpaused queued follow-up item.
-    pub(in crate::runtime) fn has_auto_promotable_items(&self, thread_id: Uuid) -> bool {
-        self.summaries
-            .get(&thread_id)
-            .is_some_and(|s| s.count > 0 && !s.paused)
+        self.queued_counts.get(&thread_id).is_some_and(|&n| n > 0)
     }
 }
 
@@ -116,8 +95,7 @@ impl State {
         items: Vec<QueuedFollowupItem>,
         pause_reason: Option<FollowupQueuePauseReason>,
     ) -> i64 {
-        self.followups
-            .sync_summary(thread_id, items.len(), pause_reason.is_some());
+        self.followups.sync_count(thread_id, items.len());
         let pending_immediate_item_id = self.followups.pending_immediate.get(&thread_id).copied();
         self.broadcast_change(
             thread_id,
@@ -134,13 +112,13 @@ impl State {
         self.followups.promoting.remove(&thread_id);
         self.followups.pending_immediate.remove(&thread_id);
         self.followups.stop_editing(thread_id);
-        self.followups.summaries.remove(&thread_id);
+        self.followups.queued_counts.remove(&thread_id);
     }
 
-    /// Attempts to schedule head-of-queue promotion when `thread_id` has unpaused queued items,
-    /// is idle, and is not currently editing.
+    /// Schedules head-of-queue promotion when `thread_id` has queued items, is idle, and is not
+    /// currently editing; authoritative archive and pause checks execute against SQLite off-lock.
     pub(in crate::runtime) fn try_promote_followup_when_idle(&mut self, thread_id: Uuid) {
-        if !self.followups.has_auto_promotable_items(thread_id) {
+        if !self.followups.has_queued_items(thread_id) {
             return;
         }
         let status = self.thread_work_status(thread_id);

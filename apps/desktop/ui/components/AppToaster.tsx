@@ -33,12 +33,17 @@ import {
 export function resolveToastDescription(
   description: ReactNode,
   data: AppToastData | undefined,
-  t: (key: NoticeErrorKey | NoticeInfoKey) => string,
+  t: (
+    key: NoticeErrorKey | NoticeInfoKey,
+    options?: Record<string, string | number>,
+  ) => string,
 ): ReactNode {
   if (data?.tone === "info" && data.infoKey) {
     return typeof description === "string" && description.length > 0
       ? description
-      : t(data.infoKey);
+      : data.infoParams
+        ? t(data.infoKey, data.infoParams)
+        : t(data.infoKey);
   }
   if (data?.tone !== "error") return description;
   if (data.failureEnvelope !== undefined) {
@@ -131,7 +136,7 @@ function AppToastList() {
           const resolvedDescription = resolveToastDescription(
             toast.description,
             toast.data,
-            t,
+            (key, options) => (options ? t(key, options) : t(key)),
           );
           const errorDetail =
             isError && toast.data?.failureEnvelope?.detail?.trim()

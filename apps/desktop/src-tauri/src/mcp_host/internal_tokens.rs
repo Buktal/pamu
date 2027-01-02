@@ -127,6 +127,11 @@ impl InternalTokenRegistry {
         }
     }
 
+    /// Returns the configured idle TTL for per-thread internal tokens (24 hours in production).
+    pub const fn idle_ttl(&self) -> Duration {
+        self.idle_ttl
+    }
+
     /// Returns the number of currently registered internal token digests.
     pub fn active_token_count(&self) -> usize {
         self.state

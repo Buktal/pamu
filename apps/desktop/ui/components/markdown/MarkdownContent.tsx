@@ -18,6 +18,7 @@ import { ErrorBoundary } from "react-error-boundary";
 import remarkBreaks from "remark-breaks";
 import {
   type Components,
+  defaultRehypePlugins,
   defaultRemarkPlugins,
   Streamdown,
   type StreamdownProps,
@@ -56,6 +57,7 @@ import {
 import {
   classifyExternalUrl,
   classifyMarkdownImageSource,
+  enforceSafeHtmlRehypePlugin,
   escapeRawHtmlRemarkPlugin,
 } from "./markdownSafety";
 import {
@@ -136,10 +138,14 @@ const REMARK_PLUGINS: PluginList = [
   escapeRawHtmlRemarkPlugin,
 ];
 
-// Explicitly omits rehype-raw and rehype-harden: raw HTML is neutralized in remark and URL safety is enforced via urlTransform + custom components.
-const REHYPE_PLUGINS: PluginList = [];
+// Two-stage safe HTML pipeline: remark allows only exact `<details>`/`<summary>`/`<br>`/`<kbd>` tags
+// while escaping all other raw HTML to literal text; rehype-raw parses those safe fragments and our guard strips attributes.
+const REHYPE_PLUGINS: PluginList = [
+  defaultRehypePlugins.raw,
+  enforceSafeHtmlRehypePlugin,
+];
 
-const REMARK_REHYPE_OPTIONS = { allowDangerousHtml: false } as const;
+const REMARK_REHYPE_OPTIONS = { allowDangerousHtml: true } as const;
 const LINK_SAFETY_CONFIG = { enabled: false } as const;
 
 // Sanitizes link and image URLs at the HAST boundary while preserving workspace-local targets and `#heading` anchors.
@@ -321,6 +327,33 @@ const MARKDOWN_COMPONENTS: Components = {
     />
   ),
   blockquote: MarkdownAlertBlockquote,
+  details: ({ className: c, node: _node, ...props }) => (
+    <details
+      className={cn(
+        "my-3 rounded-lg border border-border-subtle bg-surface px-3.5 py-2.5 text-base text-foreground [&[open]>summary]:mb-2",
+        c,
+      )}
+      {...props}
+    />
+  ),
+  summary: ({ className: c, node: _node, ...props }) => (
+    <summary
+      className={cn(
+        "cursor-pointer select-none font-medium text-foreground marker:text-subtle-foreground",
+        c,
+      )}
+      {...props}
+    />
+  ),
+  kbd: ({ className: c, node: _node, ...props }) => (
+    <kbd
+      className={cn(
+        "pamu-kbd mx-0.5 inline-flex items-center rounded-sm px-1.5 py-0.5 font-mono text-xs leading-none text-foreground",
+        c,
+      )}
+      {...props}
+    />
+  ),
   hr: ({ className: c }) => (
     <Separator className={cn("my-4 bg-border-subtle", c)} />
   ),

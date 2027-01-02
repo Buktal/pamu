@@ -23,7 +23,7 @@ fn truncate_with_marker_respects_utf8_boundaries_and_cap() {
     let multi = "你好世界".repeat(10);
     let cut = truncate_with_marker(&multi, 32);
     assert!(cut.len() <= 32);
-    assert!(cut.ends_with("\n[...truncated]"));
+    assert!(cut.ends_with("\n[truncated]"));
 }
 
 #[test]
@@ -259,4 +259,243 @@ fn validate_git_ref_arg_blocks_flag_injection_and_invalid_chars() {
     assert!(validate_git_ref_arg("target remote", "-origin").is_err());
     assert!(validate_git_ref_arg("base branch", "main --stat").is_err());
     assert!(validate_git_ref_arg("base branch", "main\nHEAD").is_err());
+}
+
+/// Recording fake provider adapter capturing prompts sent to `ProviderAdapter::generate_text`.
+struct RecordingTextGenAdapter {
+    id: &'static str,
+    response_text: String,
+    recorded_prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl pamu_provider_api::ProviderAdapter for RecordingTextGenAdapter {
+    fn description(&self) -> pamu_provider_api::ProviderDescription {
+        pamu_provider_api::ProviderDescription {
+            id: self.id,
+            name: self.id,
+            capabilities: pamu_provider_api::ProviderCapabilities::default(),
+            supports_server_url: false,
+        }
+    }
+
+    fn probe(
+        &self,
+        _launch: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
+        Box::pin(async { pamu_provider_api::ProviderStatus::unavailable("test") })
+    }
+
+    fn connect(
+        &self,
+        _context: pamu_provider_api::SessionContext,
+    ) -> pamu_provider_api::ProviderFuture<
+        Result<pamu_provider_api::ProviderSession, pamu_provider_api::ProviderError>,
+    > {
+        Box::pin(async {
+            Err(pamu_provider_api::ProviderError::ConnectionFailed(
+                "unused".into(),
+            ))
+        })
+    }
+
+    fn generate_text(
+        &self,
+        request: pamu_provider_api::TextGenerationRequest,
+        _launch: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> pamu_provider_api::ProviderFuture<
+        Result<pamu_provider_api::TextGenerationResult, pamu_provider_api::ProviderError>,
+    > {
+        let recorded = std::sync::Arc::clone(&self.recorded_prompts);
+        let response_text = self.response_text.clone();
+        Box::pin(async move {
+            recorded.lock().unwrap().push(request.user_prompt);
+            Ok(pamu_provider_api::TextGenerationResult {
+                text: response_text,
+            })
+        })
+    }
+}
+
+/// Stages > 512 KiB of multi-byte UTF-8 content (far beyond OS pipe buffers so `git diff` blocks
+/// on write during overflow instead of finishing early) and returns `(temp, repo)`.
+fn init_large_utf8_staged_repo() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    init_temp_git_repo(&repo);
+
+    let mut big_content = String::new();
+    for idx in 0..8_000 {
+        big_content.push_str(&format!(
+            "line-{idx:04}: 你好世界_跨字节边界测试_payload_content_padding_text\n"
+        ));
+    }
+    assert!(big_content.len() > 512 * 1024);
+    std::fs::write(repo.join("large_utf8.txt"), &big_content).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["add", "large_utf8.txt"])
+        .current_dir(&repo)
+        .status()
+        .expect("spawn git");
+    assert!(status.success());
+    (dir, repo)
+}
+
+/// Verifies commit diff context exceeding the 40 KiB stdout capture cap retains a valid UTF-8
+/// prefix marked with `[truncated]` instead of silently returning empty context.
+#[tokio::test]
+async fn oversized_commit_diff_retains_utf8_prefix_with_truncated_marker() {
+    use std::sync::{Arc, Mutex};
+    use uuid::Uuid;
+
+    use crate::{RuntimeBuilder, text_generation::GenerateCommitMessageRequest};
+
+    let (dir, repo) = init_large_utf8_staged_repo();
+    let commit_prompts = Arc::new(Mutex::new(Vec::new()));
+    let commit_adapter: Arc<dyn pamu_provider_api::ProviderAdapter> =
+        Arc::new(RecordingTextGenAdapter {
+            id: "fake-commit-gen",
+            response_text: r#"{"subject":"feat: add large utf8 file","body":""}"#.into(),
+            recorded_prompts: Arc::clone(&commit_prompts),
+        });
+    let services = RuntimeBuilder::new(dir.path().join("commit.sqlite3"), vec![commit_adapter])
+        .build_services()
+        .unwrap();
+    let ws_id = services.runtime.register_workspace(repo).await.unwrap().id;
+
+    let generated = services
+        .text_generation
+        .generate_commit_message(GenerateCommitMessageRequest {
+            request_id: Uuid::new_v4(),
+            workspace_id: ws_id,
+            worktree_path: None,
+            include_unstaged: false,
+            amend: false,
+            instance_id: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .expect("oversized > 40 KiB commit diff must retain truncated prefix");
+    assert_eq!(generated.message, "feat: add large utf8 file");
+
+    let prompt = commit_prompts
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("prompt recorded");
+    assert!(prompt.contains("large_utf8.txt"));
+    assert!(prompt.contains("[truncated]"));
+    assert!(!prompt.contains('\u{FFFD}'));
+}
+
+/// Verifies PR commit log (> 16 KiB) and diff (> 40 KiB) retain valid UTF-8 prefixes marked with
+/// `[truncated]`, while real non-zero Git failures surface as errors.
+#[tokio::test]
+async fn oversized_pr_context_retains_utf8_prefixes_and_surfaces_nonzero_failure() {
+    use std::sync::{Arc, Mutex};
+    use uuid::Uuid;
+
+    use crate::{
+        RuntimeBuilder, RuntimeError, error::GitError,
+        text_generation::GeneratePullRequestDraftRequest,
+    };
+
+    let (dir, repo) = init_large_utf8_staged_repo();
+    let run = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .expect("spawn git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    run(&["checkout", "-b", "feat/large-pr"]);
+    let huge_body = format!(
+        "feat: huge commit\n\n{}",
+        "详细变更说明_multi_byte_log_line\n".repeat(600)
+    );
+    let msg_file = dir.path().join("commit-msg.txt");
+    std::fs::write(&msg_file, &huge_body).unwrap();
+    run(&["commit", "-F", msg_file.to_str().unwrap()]);
+
+    let pr_prompts = Arc::new(Mutex::new(Vec::new()));
+    let pr_adapter: Arc<dyn pamu_provider_api::ProviderAdapter> =
+        Arc::new(RecordingTextGenAdapter {
+            id: "fake-pr-gen",
+            response_text: r###"{"title":"feat: huge pr","body":"## Summary\n- large change"}"###
+                .into(),
+            recorded_prompts: Arc::clone(&pr_prompts),
+        });
+    let services = RuntimeBuilder::new(dir.path().join("pr.sqlite3"), vec![pr_adapter])
+        .build_services()
+        .unwrap();
+    let ws_id = services.runtime.register_workspace(repo).await.unwrap().id;
+
+    let pr_draft = services
+        .text_generation
+        .generate_pull_request_draft(GeneratePullRequestDraftRequest {
+            request_id: Uuid::new_v4(),
+            workspace_id: ws_id,
+            worktree_path: None,
+            base_branch: "main".into(),
+            target_remote: None,
+            instance_id: None,
+            model_id: None,
+            reasoning_effort: None,
+            locale: None,
+        })
+        .await
+        .expect("oversized > 40 KiB PR diff and > 16 KiB log must retain truncated prefixes");
+    assert_eq!(pr_draft.title, "feat: huge pr");
+
+    let prompt = pr_prompts
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("PR prompt recorded");
+    assert!(prompt.contains("feat: huge commit"));
+    assert!(prompt.contains("large_utf8.txt"));
+    assert!(prompt.matches("[truncated]").count() >= 2);
+    assert!(!prompt.contains('\u{FFFD}'));
+
+    let err = services
+        .text_generation
+        .generate_pull_request_draft(GeneratePullRequestDraftRequest {
+            request_id: Uuid::new_v4(),
+            workspace_id: ws_id,
+            worktree_path: None,
+            base_branch: "nonexistent-base-branch".into(),
+            target_remote: None,
+            instance_id: None,
+            model_id: None,
+            reasoning_effort: None,
+            locale: None,
+        })
+        .await
+        .expect_err("non-zero git failure must not be swallowed");
+    assert!(matches!(err, RuntimeError::Git(GitError::CommandFailed(_))));
+}
+
+/// Verifies a failing Git command that exited non-zero after overflowing stdout is never mistaken
+/// for a truncated success.
+#[test]
+fn truncated_git_output_with_nonzero_exit_code_fails_instead_of_truncating_as_success() {
+    use crate::git::cli::GitOutput;
+
+    let failed_overflow = GitOutput {
+        exit_code: Some(128),
+        stdout: vec![b'x'; 1024],
+        stderr: "fatal: bad object".into(),
+        truncated: true,
+        timed_out: false,
+        cancelled: false,
+        total_stdout_bytes: 50_000,
+    };
+    let err = super::git_context::decode_required_git_output("git diff", &failed_overflow, 512)
+        .expect_err("non-zero exit code with truncated stdout must surface failure");
+    assert!(
+        err.to_string().contains("bad object"),
+        "real stderr failure must be preserved, got: {err}"
+    );
 }

@@ -25,9 +25,12 @@ import {
 } from "@/features/workspace/useWorkspaces";
 import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { createImeCompositionGuard, type ImeCompositionGuard } from "@/lib/ime";
+import {
+  createImeCompositionGuard,
+  type ImeCompositionGuard,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
-import { isImeComposing } from "@/lib/shortcuts";
 import {
   useDialogStore,
   useLayoutStore,
@@ -144,6 +147,8 @@ function useDebouncedThreadFileSearch(params: {
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const onResetSelectionRef = useRef(onResetSelection);
+  onResetSelectionRef.current = onResetSelection;
 
   const debouncedSearch = useMemo(
     () =>
@@ -161,6 +166,7 @@ function useDebouncedThreadFileSearch(params: {
             setSearchError(result.searchError);
             setFileHits(result.fileHits);
             setLoading(false);
+            onResetSelectionRef.current();
           });
         },
         SEARCH_DEBOUNCE_MS,
@@ -283,10 +289,7 @@ export function handlePaletteKeyDown(
     onKeyboardNavigate,
     imeGuard,
   } = params;
-  if (
-    isImeComposing(event.nativeEvent) ||
-    imeGuard?.isComposingOrRecentlyEnded()
-  ) {
+  if (shouldSuppressImeKeyEvent(event, imeGuard)) {
     return;
   }
 
@@ -645,6 +648,10 @@ export function useThreadSearchDialogState(listboxId: string) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const resetSelection = useCallback(() => setSelectedIndex(0), []);
+  const handleQueryChange = useCallback((nextQuery: string) => {
+    setQuery(nextQuery);
+    setSelectedIndex(0);
+  }, []);
   const {
     imeComposing,
     imeGuardRef,
@@ -710,7 +717,7 @@ export function useThreadSearchDialogState(listboxId: string) {
     isMac: platform === "macos",
     setCommandPaletteOpen,
     query,
-    setQuery,
+    setQuery: handleQueryChange,
     response: search.response,
     loading: search.loading,
     searchError: search.searchError,

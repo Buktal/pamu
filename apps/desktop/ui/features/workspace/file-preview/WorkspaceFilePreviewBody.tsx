@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   ExternalLink,
   FolderOpen,
+  Info,
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -187,6 +188,60 @@ function PreviewFallbackCard({
         className="w-full max-w-sm flex-none"
       />
     </div>
+  );
+}
+
+// Renders non-UTF-8 read-only encoding and >8 MiB truncation banners above text previews.
+function PreviewReadOnlyBanners({
+  encoding,
+  truncated,
+  byteLength,
+  limitBytes,
+  onOpenExternal,
+}: {
+  encoding: string | null;
+  truncated: boolean;
+  byteLength: number;
+  limitBytes: number;
+  onOpenExternal: () => void;
+}) {
+  const { t } = useTranslation();
+  const openExternalButton = (
+    <Button type="button" size="xs" variant="outline" onClick={onOpenExternal}>
+      <ExternalLink />
+      <span>{t("files.openExternal")}</span>
+    </Button>
+  );
+  return (
+    <>
+      {encoding ? (
+        <StatusAlert
+          flush
+          tone="info"
+          icon={<Info />}
+          data-testid="file-preview-non-utf8-banner"
+          title={t("files.nonUtf8BannerTitle", { encoding })}
+          description={t("files.nonUtf8BannerDescription", { encoding })}
+          action={!truncated ? openExternalButton : undefined}
+          className="shrink-0 border-b border-border-subtle"
+        />
+      ) : null}
+      {truncated ? (
+        <StatusAlert
+          flush
+          tone="warning"
+          icon={<AlertTriangle />}
+          title={t("files.truncatedBannerTitle")}
+          description={t("files.truncatedBannerDescription", {
+            size: formatFileByteSize(byteLength),
+            limit: formatFileByteSize(limitBytes),
+            prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
+          })}
+          action={openExternalButton}
+          className="shrink-0 border-b border-border-subtle"
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -375,31 +430,13 @@ export function WorkspaceFilePreviewBody({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {classified.truncated ? (
-        <StatusAlert
-          flush
-          tone="warning"
-          icon={<AlertTriangle />}
-          title={t("files.truncatedBannerTitle")}
-          description={t("files.truncatedBannerDescription", {
-            size: formatFileByteSize(classified.byteLength),
-            limit: formatFileByteSize(classified.limitBytes),
-            prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
-          })}
-          action={
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={onOpenExternal}
-            >
-              <ExternalLink />
-              <span>{t("files.openExternal")}</span>
-            </Button>
-          }
-          className="shrink-0 border-b border-border-subtle"
-        />
-      ) : null}
+      <PreviewReadOnlyBanners
+        encoding={classified.encoding}
+        truncated={classified.truncated}
+        byteLength={classified.byteLength}
+        limitBytes={classified.limitBytes}
+        onOpenExternal={onOpenExternal}
+      />
 
       {classified.kind === "markdown" && viewMode === "rendered" ? (
         <PreviewMarkdownContent

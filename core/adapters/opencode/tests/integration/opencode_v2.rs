@@ -2041,3 +2041,358 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
     );
     task_eof.abort();
 }
+
+/// Verifies OpenCode `connect()` cancels promptly on `Interrupt` and `Shutdown` when remote bootstrap stalls.
+#[tokio::test]
+async fn opencode_connect_cancels_promptly_on_interrupt_and_shutdown() {
+    use tokio::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hang_server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            // Keep accepted TCP streams open without writing any HTTP response so `GET /api/info` stalls.
+            held.push(stream);
+        }
+    });
+
+    let adapter = OpenCodeAdapter::default();
+    let make_launch = || {
+        let mut launch = ResolvedProviderLaunch::new("opencode");
+        launch.spec.server_url = Some(format!("http://{addr}"));
+        launch
+    };
+
+    // Case A: Interrupt cancels stalled connect promptly with TurnFinished(Interrupted) + Disconnected.
+    let mut sess_a = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session_id: None,
+            launch: make_launch(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let turn_id = Uuid::new_v4();
+    sess_a
+        .commands
+        .send(ProviderCommand::Start {
+            turn_id,
+            input: TurnInput {
+                prompt: "hello".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let started = std::time::Instant::now();
+    sess_a
+        .commands
+        .send(ProviderCommand::Interrupt { turn_id })
+        .await
+        .unwrap();
+
+    let mut saw_interrupted = false;
+    let mut saw_disconnected = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, sess_a.events.recv()).await {
+        match ev {
+            ProviderEvent::TurnFinished {
+                turn_id: tid,
+                status: TurnStatus::Interrupted,
+                ..
+            } if tid == turn_id => saw_interrupted = true,
+            ProviderEvent::Disconnected { .. } => {
+                saw_disconnected = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_interrupted,
+        "expected TurnFinished(Interrupted) on OpenCode connect cancel"
+    );
+    assert!(
+        saw_disconnected,
+        "expected Disconnected on OpenCode connect cancel"
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+
+    // Case B: Shutdown cancels stalled connect promptly without waiting for probe timeout.
+    let mut sess_b = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session_id: None,
+            launch: make_launch(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let shut_started = std::time::Instant::now();
+    sess_b
+        .commands
+        .send(ProviderCommand::Shutdown)
+        .await
+        .unwrap();
+    let ev = tokio::time::timeout(Duration::from_secs(3), sess_b.events.recv())
+        .await
+        .expect("shutdown during OpenCode connect must not wait for HTTP timeout")
+        .expect("expected Disconnected");
+    assert!(matches!(ev, ProviderEvent::Disconnected { .. }));
+    assert!(shut_started.elapsed() < Duration::from_secs(3));
+
+    hang_server.abort();
+}
+
+/// Verifies OpenCode switching back to Default model (`model_id: None`) resolves a valid default
+/// `ModelRef` from server config/catalog and never sends `{"model": null}` (which triggers HTTP 400).
+#[tokio::test]
+async fn opencode_switching_back_to_default_model_resolves_valid_model_ref_instead_of_null() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::broadcast;
+
+    async fn run_case(
+        config_response: Option<serde_json::Value>,
+        model_list_response: serde_json::Value,
+        expected_reset_model: Option<serde_json::Value>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sse_tx, _) = broadcast::channel::<String>(32);
+        let recorded_models = Arc::new(tokio::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let saw_null_model = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let recorded_bg = Arc::clone(&recorded_models);
+        let saw_null_bg = Arc::clone(&saw_null_model);
+        let sse_bg = sse_tx.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let sse_tx = sse_bg.clone();
+                let recorded = Arc::clone(&recorded_bg);
+                let saw_null = Arc::clone(&saw_null_bg);
+                let cfg_resp = config_response.clone();
+                let models_resp = model_list_response.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16384];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let raw = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let Some(first_line) = raw.lines().next() else {
+                        return;
+                    };
+                    let parts: Vec<&str> = first_line.split_whitespace().collect();
+                    let method = parts.first().copied().unwrap_or("");
+                    let path_only = parts
+                        .get(1)
+                        .copied()
+                        .unwrap_or("")
+                        .split('?')
+                        .next()
+                        .unwrap_or("");
+                    let body_str = raw.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                    let body_json: serde_json::Value =
+                        serde_json::from_str(body_str).unwrap_or(serde_json::Value::Null);
+
+                    if method == "GET" && path_only == "/api/event" {
+                        let mut rx = sse_tx.subscribe();
+                        let _ = stream
+                            .write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ready\r\n\r\n",
+                            )
+                            .await;
+                        while let Ok(frame) = rx.recv().await {
+                            if stream.write_all(frame.as_bytes()).await.is_err() {
+                                break;
+                            }
+                        }
+                        return;
+                    }
+
+                    let (status, payload) = match (method, path_only) {
+                        ("GET", "/api/info") => (200u16, serde_json::json!({ "version": "2.2.5" })),
+                        ("POST", "/api/session") => (200, serde_json::json!({ "id": "ses_def" })),
+                        ("GET", "/api/config") => match cfg_resp {
+                            Some(val) => (200, val),
+                            None => (404, serde_json::json!({ "message": "not found" })),
+                        },
+                        ("GET", "/api/provider") => (200, serde_json::json!({ "data": [] })),
+                        ("GET", "/api/model") => (200, models_resp),
+                        ("POST", "/api/session/ses_def/model") => {
+                            let model = body_json
+                                .get("model")
+                                .cloned()
+                                .unwrap_or(serde_json::Value::Null);
+                            recorded.lock().await.push(model.clone());
+                            if model.is_null() {
+                                saw_null.store(true, std::sync::atomic::Ordering::SeqCst);
+                                (
+                                    400,
+                                    serde_json::json!({ "message": "model must be an object, not null" }),
+                                )
+                            } else {
+                                (200, serde_json::json!({ "ok": true }))
+                            }
+                        }
+                        ("POST", "/api/session/ses_def/prompt") => {
+                            let _ = sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({ "type": "session.execution.started", "data": { "sessionID": "ses_def" } })
+                            ));
+                            let _ = sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({ "type": "session.text.delta", "data": { "sessionID": "ses_def", "assistantMessageID": "m1", "ordinal": 0, "delta": "ok" } })
+                            ));
+                            let _ = sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({ "type": "session.execution.succeeded", "data": { "sessionID": "ses_def" } })
+                            ));
+                            (200, serde_json::json!({ "id": "p1" }))
+                        }
+                        _ => (404, serde_json::json!({ "message": "not found" })),
+                    };
+                    let body = serde_json::to_string(&payload).unwrap();
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let adapter = OpenCodeAdapter::default();
+        let mut launch = ResolvedProviderLaunch::new("opencode");
+        launch.spec.server_url = Some(format!("http://{addr}"));
+        let mut sess = adapter
+            .connect(SessionContext {
+                workspace: dir.path().into(),
+                native_session_id: None,
+                launch,
+                permission_mode: PermissionMode::Ask,
+                model_id: Some("anthropic/claude-sonnet-4".into()),
+                reasoning_effort: Some("high".into()),
+                workspace_trust: Default::default(),
+            })
+            .await
+            .unwrap();
+
+        // Turn 1 with explicit model.
+        let t1 = Uuid::new_v4();
+        sess.commands
+            .send(ProviderCommand::Start {
+                turn_id: t1,
+                input: TurnInput {
+                    prompt: "first".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
+                    permission_mode: PermissionMode::Ask,
+                    model_id: Some("anthropic/claude-sonnet-4".into()),
+                    reasoning_effort: Some("high".into()),
+                },
+            })
+            .await
+            .unwrap();
+        let s1 = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(ev) = sess.events.recv().await {
+                if let ProviderEvent::TurnFinished { status, .. } = ev {
+                    return status;
+                }
+            }
+            panic!("closed before turn 1 finished");
+        })
+        .await
+        .unwrap();
+        assert_eq!(s1, TurnStatus::Completed);
+
+        // Turn 2 switches back to Default model (`model_id: None, reasoning_effort: None`).
+        let t2 = Uuid::new_v4();
+        sess.commands
+            .send(ProviderCommand::Start {
+                turn_id: t2,
+                input: TurnInput {
+                    prompt: "second".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            })
+            .await
+            .unwrap();
+        let s2 = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(ev) = sess.events.recv().await {
+                if let ProviderEvent::TurnFinished { status, .. } = ev {
+                    return status;
+                }
+                if let ProviderEvent::Disconnected { reason } = ev {
+                    panic!("unexpected disconnect during default model switch: {reason}");
+                }
+            }
+            panic!("closed before turn 2 finished");
+        })
+        .await
+        .unwrap();
+        assert_eq!(s2, TurnStatus::Completed);
+        assert!(
+            !saw_null_model.load(std::sync::atomic::Ordering::SeqCst),
+            "must never send null model to OpenCode /model endpoint"
+        );
+        let calls = recorded_models.lock().await;
+        match expected_reset_model {
+            Some(expected) => assert_eq!(calls.last(), Some(&expected)),
+            None => assert!(
+                calls.is_empty(),
+                "expected no /model call when default cannot be resolved, got: {calls:?}"
+            ),
+        }
+
+        let _ = sess.commands.send(ProviderCommand::Shutdown).await;
+        server.abort();
+    }
+
+    // Case A: resolves default model from `GET /api/config`.
+    run_case(
+        Some(serde_json::json!({ "model": "openai/gpt-5" })),
+        serde_json::json!({ "data": [] }),
+        Some(serde_json::json!({ "providerID": "openai", "id": "gpt-5" })),
+    )
+    .await;
+
+    // Case B: falls back to `GET /api/model` default entry when `/api/config` is absent.
+    run_case(
+        None,
+        serde_json::json!({
+            "data": [
+                { "id": "gpt-5", "providerID": "openai", "name": "GPT-5" },
+                { "id": "claude-sonnet-4", "providerID": "anthropic", "name": "Claude Sonnet 4", "default": true }
+            ]
+        }),
+        Some(serde_json::json!({ "providerID": "anthropic", "id": "claude-sonnet-4" })),
+    )
+    .await;
+
+    // Case C: no default model advertised anywhere -> never sends `{"model": null}` and still completes turn.
+    run_case(None, serde_json::json!({ "data": [] }), None).await;
+}

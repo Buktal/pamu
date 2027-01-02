@@ -10,7 +10,7 @@ pub mod time;
 
 pub(crate) use filename::sanitize_file_name;
 pub(crate) use fs_removal::{
-    clear_readonly_if_needed, remove_file_clearing_readonly, unlink_symlink_or_junction,
+    remove_entry_no_follow, remove_file_clearing_readonly, unlink_symlink_or_junction,
 };
 pub(crate) use skills::normalize_and_strip_turn_skills;
 pub use time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp, now_epoch_millis};

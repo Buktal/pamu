@@ -22,11 +22,9 @@ use pamu_adapter_support::{
 };
 use pamu_platform::{
     paths as platform_paths,
-    process::{self, ManagedChild},
+    process::{self, KnownCli, ManagedChild},
 };
-use pamu_provider_api::{
-    ProviderAuthStatus, ProviderLaunchSpec, ResolvedProviderLaunch, util::sha256_hex,
-};
+use pamu_provider_api::{ProviderAuthStatus, ResolvedProviderLaunch, util::sha256_hex};
 
 use crate::http::{
     Endpoint, LEGACY_V1_DIAGNOSTIC_CODE, ProbeError, effective_binary_path, effective_server_url,
@@ -419,40 +417,28 @@ impl LocalServer {
     }
 }
 
-/// Resolves the OpenCode CLI executable from instance overrides, `PATH`, or standard install locations.
-pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
-    let configured = effective_binary_path(spec);
-    let mut fallbacks = Vec::new();
-    if let Some(dir) = opencode_native_bin_dir() {
-        fallbacks.push(dir);
-    }
-    if let Some(dir) = platform_paths::local_bin_dir() {
-        fallbacks.push(dir);
-    }
-    process::resolve_executable_with_fallbacks(
-        "opencode",
-        configured.as_deref(),
-        &fallbacks,
-        |path| {
-            process::npm_entry(
-                path,
-                &[
-                    "@opencode/cli/bin/opencode.exe",
-                    "@opencode/cli/bin/opencode",
-                    "opencode-ai/bin/opencode.exe",
-                ],
-            )
-        },
-    )
-    .map_err(CliProbeError::from)
+/// Resolves the OpenCode CLI executable via the platform discovery table, honoring instance `PATH`.
+pub(crate) fn locate(launch: &ResolvedProviderLaunch) -> Result<PathBuf, CliProbeError> {
+    let configured = effective_binary_path(&launch.spec);
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    process::resolve_known_cli(KnownCli::OpenCode, configured.as_deref(), instance_path)
+        .map_err(CliProbeError::from)
 }
 
 /// Probes the local OpenCode CLI binary version with custom instance environment variables applied.
 pub(crate) async fn probe_local_cli(
     launch: &ResolvedProviderLaunch,
 ) -> Result<(PathBuf, String), ProbeError> {
-    let path = locate(&launch.spec).map_err(ProbeError::from_cli_error)?;
-    let mut command = process::cli_probe_command(&path).map_err(ProbeError::message)?;
+    let path = locate(launch).map_err(ProbeError::from_cli_error)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command =
+        process::cli_probe_command_with_path(&path, instance_path).map_err(ProbeError::message)?;
     apply_instance_env(&mut command, &launch.runtime.environment);
     let version = process::read_version(command, "OpenCode")
         .await
@@ -470,7 +456,7 @@ pub(crate) async fn acquire_local_server(
     workspace_mcp_hash: &str,
     disabled_workspace_mcp_names: &[String],
 ) -> Result<Arc<LocalServer>, ProbeError> {
-    let path = locate(&launch.spec).map_err(ProbeError::message)?;
+    let path = locate(launch).map_err(ProbeError::message)?;
     let key = build_server_key(launch, path.clone(), workspace, workspace_mcp_hash);
 
     let flight_lock = loop {
@@ -525,7 +511,7 @@ pub(crate) async fn acquire_auxiliary_endpoint(
         return Ok((api, None));
     }
 
-    let executable = locate(&launch.spec).map_err(ProbeError::from_cli_error)?;
+    let executable = locate(launch).map_err(ProbeError::from_cli_error)?;
     let env_fingerprint = compute_env_fingerprint(&launch.runtime.environment);
     let canonical_workspace =
         dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
@@ -590,7 +576,12 @@ pub(crate) async fn launch_local_v2_server(
     launch: &ResolvedProviderLaunch,
     disabled_workspace_mcp_names: &[String],
 ) -> Result<(Endpoint, ManagedChild, StderrCapture), ProbeError> {
-    let mut version_cmd = process::cli_probe_command(executable).map_err(ProbeError::message)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut version_cmd = process::cli_probe_command_with_path(executable, instance_path)
+        .map_err(ProbeError::message)?;
     apply_instance_env(&mut version_cmd, &launch.runtime.environment);
     let cli_version = process::read_version(version_cmd, "OpenCode")
         .await
@@ -609,7 +600,8 @@ pub(crate) async fn launch_local_v2_server(
     let api = Endpoint::new(url, Some(&password), false, &launch.runtime.secret_values)
         .map_err(ProbeError::message)?;
 
-    let mut command = process::cli_command(executable).map_err(ProbeError::message)?;
+    let mut command =
+        process::cli_command_with_path(executable, instance_path).map_err(ProbeError::message)?;
     // Strip inherited 1.x password variables so only the managed 2.x `OPENCODE_PASSWORD` takes effect.
     command
         .env_remove("OPENCODE_SERVER_PASSWORD")
@@ -726,14 +718,6 @@ pub(crate) fn compute_env_fingerprint(entries: &[(String, String)]) -> String {
         material.extend_from_slice(v.as_bytes());
     }
     sha256_hex(&material)
-}
-
-/// Returns `$HOME/.opencode/bin` or `%USERPROFILE%\.opencode\bin` where OpenCode's native installer places binaries.
-fn opencode_native_bin_dir() -> Option<PathBuf> {
-    let path = platform_paths::user_home_dir()?
-        .join(".opencode")
-        .join("bin");
-    path.is_absolute().then_some(path)
 }
 
 /// Resolves candidate local OpenCode `auth.json` credential paths from XDG/platform data directories.

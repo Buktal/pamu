@@ -59,6 +59,7 @@ import {
   splitCheckpointPath,
 } from "./checkpointModel";
 import {
+  isCheckpointRestoreActiveForRoot,
   openCheckpointRestoreDialog,
   useCheckpointRestoreDialogStore,
 } from "./checkpointRestoreDialogStore";
@@ -520,8 +521,9 @@ export function TurnCheckpointCard({
   const { t } = useTranslation();
   const ctx = useMarkdownWorkspaceContext();
   const [open, setOpen] = useState(defaultOpen);
-  const storeRestoreInProgress = useCheckpointRestoreDialogStore(
-    (state) => state.restoreInProgress,
+  const checkpointExecutionRoot = checkpoint?.executionRoot ?? null;
+  const storeRestoreInProgress = useCheckpointRestoreDialogStore((state) =>
+    isCheckpointRestoreActiveForRoot(state, checkpointExecutionRoot),
   );
 
   const effectiveContext = useMemo<CheckpointRestoreContext>(

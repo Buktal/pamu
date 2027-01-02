@@ -37,6 +37,7 @@ pub(crate) struct AcpConversation {
     pub(crate) applied_acp_mode: Option<String>,
     pub(crate) model_config_id: Option<SessionConfigId>,
     pub(crate) thought_config_id: Option<SessionConfigId>,
+    pub(crate) available_thought_levels: Vec<String>,
     pub(crate) default_model_id: Option<String>,
     pub(crate) default_effort: Option<String>,
     pub(crate) applied_model_id: Option<String>,

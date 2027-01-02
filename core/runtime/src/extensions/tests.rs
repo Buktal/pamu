@@ -44,8 +44,8 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec![self.bearer_secret.clone(), self.header_secret.clone()]
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(vec![self.bearer_secret.clone(), self.header_secret.clone()])
     }
 }
 
@@ -142,6 +142,40 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
     assert!(!scrubbed.contains("opaque-mcp-bearer-99112233"));
     assert!(!scrubbed.contains("opaque-mcp-header-44556677"));
     assert_eq!(scrubbed, "upstream rejected [REDACTED] and [REDACTED]");
+}
+
+/// Verifies `scrub_text_with_external_mcp_resolver` fails closed to `[REDACTED]` whenever
+/// active secrets cannot be loaded from the vault, while keeping empty inputs empty.
+#[test]
+fn scrub_text_with_external_mcp_resolver_fails_closed_when_vault_unreadable() {
+    struct FailingSecretResolver;
+    impl ExternalMcpResolver for FailingSecretResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            Vec::new()
+        }
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+            Err(ExternalMcpResolveError::InvalidConfig(server_id.into()))
+        }
+        fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+            Err(ExternalMcpResolveError::InvalidConfig(
+                "vault unreadable".into(),
+            ))
+        }
+    }
+
+    assert_eq!(
+        scrub_text_with_external_mcp_resolver("", &FailingSecretResolver),
+        ""
+    );
+    let scrubbed = scrub_text_with_external_mcp_resolver(
+        "stderr leaked opaque-secret-value-123",
+        &FailingSecretResolver,
+    );
+    assert_eq!(scrubbed, "[REDACTED]");
+    assert!(!scrubbed.contains("opaque-secret-value-123"));
 }
 
 /// Verifies `SKILL.md` frontmatter rejects YAML alias bombs (OOM protection) and ignores indented `---`.
@@ -356,8 +390,10 @@ mod legacy_sse_and_cache_tests {
             })
         }
 
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            Vec::new()
+        fn collect_active_secret_values(
+            &self,
+        ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+            Ok(Vec::new())
         }
     }
 
@@ -2519,6 +2555,317 @@ url = "https://user:token@api.example.com/mcp?secret=1"
         assert_eq!(
             discovered.native_mcp_json_names,
             vec!["native-srv".to_string()]
+        );
+    }
+
+    /// Verifies canonical path collision merges `recognized_by` across symlinked skill and rule
+    /// aliases (and upgrades effectiveness to `Active` when the merged provider is active).
+    #[test]
+    fn merges_recognized_by_on_canonical_path_collision_for_skills_and_rules() {
+        use std::fs;
+
+        use crate::extensions::{
+            ProjectRuleEffectiveness, ProviderConfigRoots, discover_project_rules_with_roots,
+            discover_skills_with_roots,
+        };
+
+        let ws = tempfile::tempdir().unwrap();
+        let codex_skill_dir = ws.path().join(".codex").join("skills").join("shared-skill");
+        fs::create_dir_all(&codex_skill_dir).unwrap();
+        fs::write(
+            codex_skill_dir.join("SKILL.md"),
+            "---\nname: shared-skill\ndescription: Shared across agents\n---\nBody",
+        )
+        .unwrap();
+        let claude_skills_root = ws.path().join(".claude").join("skills");
+        fs::create_dir_all(&claude_skills_root).unwrap();
+        let claude_skill_link = claude_skills_root.join("shared-skill");
+        #[cfg(windows)]
+        let skill_linked = std::os::windows::fs::symlink_dir(&codex_skill_dir, &claude_skill_link)
+            .is_ok()
+            || pamu_platform::process::create_windows_junction(
+                &claude_skill_link,
+                &codex_skill_dir,
+            )
+            .is_ok();
+        #[cfg(unix)]
+        let skill_linked = std::os::unix::fs::symlink(&codex_skill_dir, &claude_skill_link).is_ok();
+
+        if skill_linked {
+            let discovered = discover_skills_with_roots(
+                None,
+                Some(ws.path()),
+                &ProviderConfigRoots::default(),
+                &[],
+                None,
+            );
+            assert_eq!(discovered.skills.len(), 1);
+            let recognized = &discovered.skills[0].recognized_by;
+            assert!(
+                recognized.iter().any(|p| p == "codex") && recognized.iter().any(|p| p == "claude"),
+                "expected merged codex + claude recognition, got: {recognized:?}"
+            );
+        }
+
+        let agents_md = ws.path().join("AGENTS.md");
+        fs::write(&agents_md, "# Unified repo instructions\n").unwrap();
+        let claude_md = ws.path().join("CLAUDE.md");
+        #[cfg(windows)]
+        let rule_linked = std::os::windows::fs::symlink_file(&agents_md, &claude_md).is_ok();
+        #[cfg(unix)]
+        let rule_linked = std::os::unix::fs::symlink(&agents_md, &claude_md).is_ok();
+
+        if rule_linked {
+            let rules = discover_project_rules_with_roots(
+                None,
+                Some(ws.path()),
+                None,
+                &ProviderConfigRoots::default(),
+            );
+            assert_eq!(rules.rules.len(), 1);
+            let entry = &rules.rules[0];
+            assert!(
+                entry.recognized_by.iter().any(|p| p == "codex")
+                    && entry.recognized_by.iter().any(|p| p == "claude"),
+                "expected merged recognized_by on canonical rule collision, got: {:?}",
+                entry.recognized_by
+            );
+            assert_eq!(entry.effectiveness, ProjectRuleEffectiveness::Active);
+        }
+    }
+
+    /// Verifies active-provider skills take priority before the 128-skill cap so inactive
+    /// runtimes cannot starve active workspace/user skills or native slash commands.
+    #[test]
+    fn prioritizes_active_provider_before_skills_cap() {
+        use std::fs;
+
+        use pamu_provider_api::{MAX_WORKSPACE_SKILLS, SlashCommandInfo, SlashCommandSource};
+
+        use crate::extensions::{ProviderConfigRoots, SkillScope, discover_skills_with_roots};
+
+        let ws = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+
+        // Populate 130 inactive `.codex/skills` entries (> 128 cap) alongside active Claude skills.
+        for idx in 0..(MAX_WORKSPACE_SKILLS + 2) {
+            let dir = ws
+                .path()
+                .join(".codex")
+                .join("skills")
+                .join(format!("codex-{idx:03}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: codex-{idx:03}\ndescription: inactive\n---\n"),
+            )
+            .unwrap();
+        }
+        for name in ["claude-ws-a", "claude-ws-b"] {
+            let dir = ws.path().join(".claude").join("skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: active workspace\n---\n"),
+            )
+            .unwrap();
+        }
+        for name in ["claude-user-a", "claude-user-b"] {
+            let dir = home.path().join(".claude").join("skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: active user\n---\n"),
+            )
+            .unwrap();
+        }
+        let native_cmds = vec![SlashCommandInfo {
+            name: "review".into(),
+            description: Some("Built-in review".into()),
+            argument_hint: None,
+            source: SlashCommandSource::Native,
+        }];
+        let roots = ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        let skills =
+            discover_skills_with_roots(None, Some(ws.path()), &roots, &native_cmds, Some("claude"));
+        assert!(skills.truncated);
+        assert_eq!(skills.skills.len(), MAX_WORKSPACE_SKILLS);
+        for expected in [
+            "claude-ws-a",
+            "claude-ws-b",
+            "claude-user-a",
+            "claude-user-b",
+        ] {
+            assert!(
+                skills.skills.iter().any(|s| s.name == expected),
+                "active skill {expected} must not be starved by inactive skills"
+            );
+        }
+        assert!(
+            skills
+                .skills
+                .iter()
+                .any(|s| s.scope == SkillScope::ProviderNative && s.name == "review"),
+            "active native slash command must survive inactive skill eviction"
+        );
+    }
+
+    /// Verifies active-provider project rules take priority before external IDE-only rules
+    /// (`.cursor/rules`) across the entire ancestor chain under the 32-rule cap.
+    #[test]
+    fn prioritizes_active_provider_before_ide_only_rules_cap() {
+        use std::fs;
+
+        use pamu_provider_api::MAX_WORKSPACE_PROJECT_RULES;
+
+        use crate::extensions::{ProviderConfigRoots, discover_project_rules_with_roots};
+
+        // Populate 35 `.cursor/rules/*.mdc` at repo root (> 32 cap) alongside active nested CLAUDE.md.
+        let repo = tempfile::tempdir().unwrap();
+        fs::create_dir_all(repo.path().join(".git")).unwrap();
+        let cursor_rules = repo.path().join(".cursor").join("rules");
+        fs::create_dir_all(&cursor_rules).unwrap();
+        for idx in 0..(MAX_WORKSPACE_PROJECT_RULES + 3) {
+            fs::write(
+                cursor_rules.join(format!("c-{idx:02}.mdc")),
+                format!("cursor rule {idx}"),
+            )
+            .unwrap();
+        }
+        fs::write(repo.path().join("CLAUDE.md"), "# Root Claude rule\n").unwrap();
+        let sub_pkg = repo.path().join("packages").join("app");
+        fs::create_dir_all(&sub_pkg).unwrap();
+        fs::write(sub_pkg.join("CLAUDE.md"), "# Subdir Claude rule\n").unwrap();
+
+        let rules = discover_project_rules_with_roots(
+            None,
+            Some(&sub_pkg),
+            Some("claude"),
+            &ProviderConfigRoots::default(),
+        );
+        assert!(rules.truncated);
+        assert_eq!(rules.rules.len(), MAX_WORKSPACE_PROJECT_RULES);
+        assert!(rules.rules.iter().any(|r| r.display_path == "CLAUDE.md"));
+        assert!(
+            rules
+                .rules
+                .iter()
+                .any(|r| r.display_path == "packages/app/CLAUDE.md"),
+            "active subdir rule must precede IDE-only .cursor/rules under 32 cap"
+        );
+    }
+
+    /// Verifies Antigravity user-global `~/.gemini/antigravity/skills` coexists with isolated
+    /// `antigravity_profile_dir`, and `resolve_verified_user_rule_path_with_roots` validates
+    /// default, custom config roots, and safe local symlinks while blocking isolated leaks.
+    #[test]
+    fn antigravity_global_skills_coexist_and_verified_user_rule_resolution_enforces_boundaries() {
+        use std::fs;
+
+        use crate::extensions::{
+            ProviderConfigRoots, discover_skills_with_roots,
+            resolve_verified_skill_path_with_roots, resolve_verified_user_rule_path_with_roots,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let custom_claude = tempfile::tempdir().unwrap();
+
+        let global_agy_skill = home
+            .path()
+            .join(".gemini")
+            .join("antigravity")
+            .join("skills")
+            .join("global-agy")
+            .join("SKILL.md");
+        fs::create_dir_all(global_agy_skill.parent().unwrap()).unwrap();
+        fs::write(
+            &global_agy_skill,
+            "---\nname: global-agy\ndescription: Global Antigravity skill\n---\n",
+        )
+        .unwrap();
+
+        let profile_agy_skill = profile
+            .path()
+            .join("skills")
+            .join("profile-agy")
+            .join("SKILL.md");
+        fs::create_dir_all(profile_agy_skill.parent().unwrap()).unwrap();
+        fs::write(
+            &profile_agy_skill,
+            "---\nname: profile-agy\ndescription: Isolated profile skill\n---\n",
+        )
+        .unwrap();
+
+        let agy_roots = ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            antigravity_profile_dir: Some(profile.path().to_path_buf()),
+            ..Default::default()
+        };
+        let discovered =
+            discover_skills_with_roots(None, None, &agy_roots, &[], Some("antigravity"));
+        assert!(discovered.skills.iter().any(|s| s.name == "global-agy"));
+        assert!(discovered.skills.iter().any(|s| s.name == "profile-agy"));
+        assert!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &agy_roots,
+                "~/.gemini/antigravity/skills/global-agy/SKILL.md",
+                Some("antigravity"),
+            )
+            .is_some()
+        );
+        assert!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &agy_roots,
+                &profile_agy_skill.to_string_lossy(),
+                Some("antigravity"),
+            )
+            .is_some()
+        );
+
+        let home_claude_rule = home.path().join(".claude").join("CLAUDE.md");
+        fs::create_dir_all(home_claude_rule.parent().unwrap()).unwrap();
+        fs::write(&home_claude_rule, "# Home Claude\n").unwrap();
+
+        let custom_claude_rule = custom_claude.path().join("CLAUDE.md");
+        fs::write(&custom_claude_rule, "# Custom Claude\n").unwrap();
+
+        let default_roots = ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(
+            resolve_verified_user_rule_path_with_roots(&default_roots, "~/.claude/CLAUDE.md")
+                .is_some()
+        );
+        assert!(
+            resolve_verified_user_rule_path_with_roots(&default_roots, "~/.ssh/id_rsa").is_none()
+        );
+        assert!(
+            resolve_verified_user_rule_path_with_roots(&default_roots, "~/.claude/../.ssh/id_rsa")
+                .is_none()
+        );
+
+        let iso_roots = ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            claude_config_dir: Some(custom_claude.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert!(
+            resolve_verified_user_rule_path_with_roots(
+                &iso_roots,
+                &custom_claude_rule.to_string_lossy(),
+            )
+            .is_some()
+        );
+        assert!(
+            resolve_verified_user_rule_path_with_roots(&iso_roots, "~/.claude/CLAUDE.md").is_none(),
+            "isolated CLAUDE_CONFIG_DIR must reject home ~/.claude/CLAUDE.md alias"
         );
     }
 }

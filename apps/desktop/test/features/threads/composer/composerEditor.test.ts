@@ -562,18 +562,20 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     expect(state.threadRichDrafts["rich-1"]?.references).toEqual([sampleRef]);
     expect(state.threadRichDrafts["rich-2"]).toBeUndefined();
 
-    // Over-256 KiB draft truncates text and drops oversized rich JSON to honor the memory cap.
+    // Over-256 KiB draft reserves space for structured references, truncates body into remaining bytes, and clears rich JSON.
     const oversized = "x".repeat(MAX_THREAD_DRAFT_BYTES + 64);
     useDraftStore.getState().setThreadDraft("cap-rich", oversized, {
       editorStateJson: oversized,
       references: [sampleRef],
     });
+    const refBytes = utf8ByteLength(JSON.stringify([sampleRef]));
     expect(
       utf8ByteLength(useDraftStore.getState().threadDrafts["cap-rich"] ?? ""),
-    ).toBe(MAX_THREAD_DRAFT_BYTES);
-    expect(
-      useDraftStore.getState().threadRichDrafts["cap-rich"],
-    ).toBeUndefined();
+    ).toBe(MAX_THREAD_DRAFT_BYTES - refBytes);
+    expect(useDraftStore.getState().threadRichDrafts["cap-rich"]).toEqual({
+      editorStateJson: "",
+      references: [sampleRef],
+    });
     expect(useDraftStore.getState().threadDraftTruncated["cap-rich"]).toBe(
       true,
     );

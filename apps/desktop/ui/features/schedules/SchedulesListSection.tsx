@@ -451,7 +451,10 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
                 <ScheduleTaskRow
                   key={task.id}
                   task={task}
-                  running={props.runningTaskId === task.id}
+                  running={
+                    props.runningTaskId === task.id ||
+                    task.lastRunStatus === "running"
+                  }
                   toggling={props.togglingTaskIds?.has(task.id) ?? false}
                   onEdit={props.onEdit}
                   onToggle={props.onToggle}

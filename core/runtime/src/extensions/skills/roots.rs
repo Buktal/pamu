@@ -110,22 +110,52 @@ pub(super) fn join_relative_dir(base: &Path, relative_dir: &str) -> PathBuf {
     joined
 }
 
-/// Resolves the effective user-global skill directory for `spec` from `roots` and optional canonical home.
-pub(super) fn effective_user_root_for_spec(
+/// Resolves effective user-global skill directories for `spec` from `roots` and optional canonical home.
+/// For Antigravity, both the isolated profile `skills` directory (when configured) and the user
+/// global `~/.gemini/antigravity/skills` directory coexist so user global skills remain visible.
+pub(super) fn effective_user_roots_for_spec(
     roots: &ProviderConfigRoots,
     canonical_home: Option<&Path>,
     spec: &SkillRootSpec,
-) -> Option<PathBuf> {
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
     match spec.relative_dir {
-        ".claude/skills" => roots.effective_claude_dir().map(|d| d.join("skills")),
-        ".codex/skills" => roots.effective_codex_dir().map(|d| d.join("skills")),
-        ".config/opencode/skills" => roots.effective_opencode_dir().map(|d| d.join("skills")),
-        ".pi/agent/skills" => roots.effective_pi_agent_dir().map(|d| d.join("skills")),
-        ".gemini/antigravity/skills" => roots
-            .antigravity_profile_dir
-            .as_ref()
-            .map(|d| d.join("skills"))
-            .or_else(|| canonical_home.map(|home| join_relative_dir(home, spec.relative_dir))),
-        rel => canonical_home.map(|home| join_relative_dir(home, rel)),
+        ".claude/skills" => {
+            if let Some(dir) = roots.effective_claude_dir() {
+                out.push(dir.join("skills"));
+            }
+        }
+        ".codex/skills" => {
+            if let Some(dir) = roots.effective_codex_dir() {
+                out.push(dir.join("skills"));
+            }
+        }
+        ".config/opencode/skills" => {
+            if let Some(dir) = roots.effective_opencode_dir() {
+                out.push(dir.join("skills"));
+            }
+        }
+        ".pi/agent/skills" => {
+            if let Some(dir) = roots.effective_pi_agent_dir() {
+                out.push(dir.join("skills"));
+            }
+        }
+        ".gemini/antigravity/skills" => {
+            if let Some(profile) = roots.antigravity_profile_dir.as_ref() {
+                out.push(profile.join("skills"));
+            }
+            if let Some(home) = canonical_home {
+                let global_dir = join_relative_dir(home, spec.relative_dir);
+                if !out.contains(&global_dir) {
+                    out.push(global_dir);
+                }
+            }
+        }
+        rel => {
+            if let Some(home) = canonical_home {
+                out.push(join_relative_dir(home, rel));
+            }
+        }
     }
+    out
 }

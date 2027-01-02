@@ -79,17 +79,21 @@ pub(super) async fn wait_managed_child(
     tokio::pin!(sleep_fut);
 
     tokio::select! {
+        biased;
         status = child.wait() => {
             let status = status.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
             Ok(ManagedWaitOutcome::Exited(status.code()))
         }
-        _ = &mut overflow_fut => {
-            let _ = child.kill_tree().await;
-            Ok(ManagedWaitOutcome::Overflowed)
-        }
         _ = &mut cancel_fut => {
             let _ = child.kill_tree().await;
             Ok(ManagedWaitOutcome::Cancelled)
+        }
+        _ = &mut overflow_fut => {
+            if let Ok(Some(status)) = child.try_wait() {
+                return Ok(ManagedWaitOutcome::Exited(status.code()));
+            }
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::Overflowed)
         }
         _ = &mut sleep_fut => {
             let _ = child.kill_tree().await;
@@ -194,7 +198,7 @@ pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeE
         };
         return RuntimeError::Git(crate::error::GitError::CommandFailed(summary));
     }
-    if output.truncated {
+    if output.truncated && matches!(output.exit_code, None | Some(0)) {
         return RuntimeError::Git(crate::error::GitError::CommandFailed(format!(
             "{label} output exceeded the allowed byte limit"
         )));

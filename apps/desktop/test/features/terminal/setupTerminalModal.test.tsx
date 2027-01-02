@@ -16,8 +16,10 @@ import { installTestTransports } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import {
   focusSetupTerminalControl,
+  measureSetupTerminalDimensions,
   SetupTerminalModal,
   SetupTerminalModalPanel,
+  shouldAllowSetupTerminalDialogClose,
 } from "@/features/terminal/SetupTerminalModal";
 import {
   createSetupTerminalSessionDriver,
@@ -772,5 +774,75 @@ describe("SetupTerminalModal and setup session driver", () => {
       'data-testid="setup-terminal-status" role="status" aria-live="polite" aria-atomic="true"',
     );
     expect(markup).toContain('data-testid="setup-terminal-error" role="alert"');
+  });
+
+  test("blocks backdrop and Escape dismissal while setup PTY is running, while allowing explicit close and post-exit dismissal", () => {
+    expect(shouldAllowSetupTerminalDialogClose(true, "outside-press")).toBe(
+      false,
+    );
+    expect(shouldAllowSetupTerminalDialogClose(true, "escape-key")).toBe(false);
+    expect(shouldAllowSetupTerminalDialogClose(true, "close-watcher")).toBe(
+      false,
+    );
+    expect(shouldAllowSetupTerminalDialogClose(true, "close-press")).toBe(true);
+    expect(shouldAllowSetupTerminalDialogClose(true, undefined)).toBe(true);
+
+    // Once exited or failed, backdrop and Escape dismiss normally.
+    expect(shouldAllowSetupTerminalDialogClose(false, "outside-press")).toBe(
+      true,
+    );
+    expect(shouldAllowSetupTerminalDialogClose(false, "escape-key")).toBe(true);
+  });
+
+  test("measures valid cols and rows from viewport container before spawning setup PTY and forwards them on start and retry", async () => {
+    expect(measureSetupTerminalDimensions(null)).toBeNull();
+    expect(
+      measureSetupTerminalDimensions({ clientWidth: 0, clientHeight: 300 }),
+    ).toBeNull();
+    expect(
+      measureSetupTerminalDimensions({ clientWidth: 720, clientHeight: 0 }),
+    ).toBeNull();
+
+    const measured = measureSetupTerminalDimensions(
+      { clientWidth: 740, clientHeight: 352 },
+      { fontFamily: "monospace", fontSize: 13, lineHeight: 1.538 },
+    );
+    expect(measured).not.toBeNull();
+    expect(measured?.cols).toBeGreaterThanOrEqual(80);
+    expect(measured?.rows).toBeGreaterThanOrEqual(15);
+
+    const createdInputs: CreateSetupTerminalInput[] = [];
+    let nextId = 1;
+    installTestTransports({
+      agent: {
+        createSetupTerminal: async (input) => {
+          createdInputs.push(input);
+          return makeSession(`setup-sized-${nextId++}`, "running");
+        },
+        closeTerminal: async () => {},
+      },
+    });
+
+    const driver = createSetupTerminalSessionDriver(SAMPLE_REQUEST, () => {});
+    await driver.start(measured ?? undefined);
+    await driver.retry({ cols: 112, rows: 28 });
+
+    expect(createdInputs).toEqual([
+      {
+        provider: "claude",
+        action: "install",
+        label: "Claude Code (install)",
+        cols: measured?.cols,
+        rows: measured?.rows,
+      },
+      {
+        provider: "claude",
+        action: "install",
+        label: "Claude Code (install)",
+        cols: 112,
+        rows: 28,
+      },
+    ]);
+    driver.dispose();
   });
 });

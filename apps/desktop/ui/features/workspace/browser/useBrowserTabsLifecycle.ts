@@ -15,7 +15,9 @@ import { notifySelectionQuoteLimit } from "@/components/selection-bar";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import {
   buildWebElementSelectionQuote,
+  DEFAULT_BROWSER_URL,
   formatBrowserTabTitle,
+  normalizeBrowserAddressInput,
 } from "@/lib/browser-preview";
 import {
   appToast,
@@ -27,7 +29,10 @@ import {
   useNavigationStore,
   useSelectionQuoteStore,
 } from "@/state";
-import { HIDDEN_BROWSER_BOUNDS } from "./browserViewportSync";
+import {
+  clearCommittedBrowserNavSeq,
+  HIDDEN_BROWSER_BOUNDS,
+} from "./browserViewportSync";
 
 // Compares two URLs ignoring only fragment (`#hash`) differences.
 function isSameUrlWithoutHash(a: string, b: string): boolean {
@@ -47,13 +52,29 @@ export interface UseBrowserTabsLifecycleParams {
   activeThreadId: string | null;
 }
 
-// Dispatches one host browser preview event to layout tabs or the active composer quote queue.
-function handleBrowserHostEvent(
+// Dispatches one host browser preview event to layout tabs, eviction tracking, or the composer quote queue.
+export function handleBrowserHostEvent(
   event: BrowserPreviewEventPayload,
   activeThreadId: string | null,
   t: TFunction,
 ): void {
   const layout = useLayoutStore.getState();
+  if (event.type === "evicted") {
+    clearCommittedBrowserNavSeq(event.tabId);
+    return;
+  }
+  if (event.type === "new_window_requested") {
+    if (
+      layout.activeSidePaneTabId !== event.tabId ||
+      !layout.browserTabs.some((tab) => tab.tabId === event.tabId)
+    ) {
+      return;
+    }
+    const normalized = normalizeBrowserAddressInput(event.url);
+    if (!normalized.ok || normalized.url === DEFAULT_BROWSER_URL) return;
+    layout.openBrowserTab({ url: normalized.url });
+    return;
+  }
   if (event.type === "navigated") {
     const current = layout.browserTabs.find((tab) => tab.tabId === event.tabId);
     const shouldClearSource =
@@ -133,8 +154,10 @@ export function useBrowserTabsLifecycle({
   useEffect(() => {
     const nextIds = new Set(browserTabs.map((tab) => tab.tabId));
     for (const prevId of previousTabIdsRef.current) {
-      if (!nextIds.has(prevId))
+      if (!nextIds.has(prevId)) {
+        clearCommittedBrowserNavSeq(prevId);
         void closeBrowserPreview(prevId).catch(() => {});
+      }
     }
     previousTabIdsRef.current = nextIds;
   }, [browserTabs]);
