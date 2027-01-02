@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isImeComposing } from "@/lib/ime";
+import { isImeComposing } from "@/lib/shortcuts";
 import type { ProviderInstanceSwitchControl } from "./ModelPickerSections";
 
 // Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.

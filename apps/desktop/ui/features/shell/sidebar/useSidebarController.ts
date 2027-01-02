@@ -13,6 +13,7 @@ import type {
   ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import {
   type MouseEvent,
   useCallback,
@@ -316,7 +317,7 @@ async function runBatchArchiveSelection(params: {
   setSelection: React.Dispatch<
     React.SetStateAction<SidebarThreadSelectionState>
   >;
-  t: ReturnType<typeof useTranslation>["t"];
+  t: TFunction;
 }): Promise<void> {
   const { archivedThreads } = await archiveWorkspaceThreadsBatch(
     params.archivableThreads,
