@@ -562,10 +562,7 @@ impl GitCli {
         } else {
             drain_pipe_task(stderr_task).await.unwrap_or_default()
         };
-        let exit_code = match wait_outcome {
-            ManagedWaitOutcome::Exited(code) if !truncated => code,
-            _ => None,
-        };
+        let exit_code = resolve_git_exit_code(&wait_outcome);
         Ok(GitOutput {
             exit_code,
             stdout,
@@ -645,6 +642,17 @@ impl GitCli {
             GIT_DIFF_MAX_BYTES as usize,
             Some(GIT_DIFF_TRUNCATED_PREFIX_BYTES),
         )
+    }
+}
+
+/// Maps `ManagedWaitOutcome` to an optional exit code, preserving real exit statuses even when
+/// stdout was truncated so failing commands are never mistaken for truncated successes.
+pub(super) fn resolve_git_exit_code(wait_outcome: &ManagedWaitOutcome) -> Option<i32> {
+    match wait_outcome {
+        ManagedWaitOutcome::Exited(code) => *code,
+        ManagedWaitOutcome::Overflowed
+        | ManagedWaitOutcome::TimedOut
+        | ManagedWaitOutcome::Cancelled => None,
     }
 }
 
