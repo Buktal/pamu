@@ -53,6 +53,7 @@ rmcp = { workspace = true }
 semver = { workspace = true }
 sha2 = { workspace = true }
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
+tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10.2"
 tauri-plugin-notification = "2"

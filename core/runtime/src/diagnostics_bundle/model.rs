@@ -82,6 +82,10 @@ pub struct DiagnosticSettingsSnapshot {
     pub worktrees_directory: Option<String>,
     pub previous_worktrees_directories: Vec<String>,
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub launch_at_login: bool,
+    #[serde(default)]
+    pub start_minimized_to_tray: bool,
     pub ui_zoom_percent: u16,
     pub ui_font_size: u16,
     pub code_font_size: u16,

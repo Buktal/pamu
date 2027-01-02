@@ -69,6 +69,8 @@ export interface SettingsStoreState {
   setAutoArchiveEnabled: (enabled: boolean) => Promise<boolean>;
   setAutoArchiveAfterDays: (days: AutoArchiveRetentionDays) => Promise<boolean>;
   setCloseToTray: (closeToTray: boolean) => Promise<boolean>;
+  setLaunchAtLogin: (launchAtLogin: boolean) => Promise<boolean>;
+  setStartMinimizedToTray: (startMinimizedToTray: boolean) => Promise<boolean>;
   setUiZoomPercent: (uiZoomPercent: number) => Promise<boolean>;
   adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
   resetUiZoom: () => Promise<boolean>;
@@ -453,6 +455,91 @@ async function openSettingsLogDir(): Promise<void> {
   }
 }
 
+// Builds provider-instance, workspace command-rule, and onboarding actions for `useSettingsStore`.
+function createProviderAndRuleSettingsActions(
+  set: SettingsStoreSet,
+  get: SettingsStoreGet,
+): Pick<
+  SettingsStoreState,
+  | "setDisabledUserSkills"
+  | "setWorkspaceReasoningEffort"
+  | "upsertWorkspaceCommandRule"
+  | "deleteWorkspaceCommandRule"
+  | "replaceWorkspaceCommandRules"
+  | "setProviderDefaultPermissionMode"
+  | "setProviderExecutionDefaults"
+  | "setDefaultProviderInstance"
+  | "createProviderInstance"
+  | "updateProviderInstance"
+  | "deleteProviderInstance"
+  | "completeOnboarding"
+> {
+  return {
+    setDisabledUserSkills: (disabledUserSkills) =>
+      commitSettingsPatch(get, set, { disabledUserSkills }),
+    setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>
+      commitSettingsPatch(get, set, {
+        workspaceReasoningEffort: {
+          scopeKey,
+          reasoningEffort: reasoningEffort?.trim() || null,
+        },
+      }),
+    upsertWorkspaceCommandRule: (workspacePath, rule) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "upsert", rule },
+        },
+      }),
+    deleteWorkspaceCommandRule: (workspacePath, ruleId) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "delete", ruleId },
+        },
+      }),
+    replaceWorkspaceCommandRules: (workspacePath, rules) =>
+      commitSettingsPatch(get, set, {
+        workspaceCommandRules: {
+          workspacePath,
+          action: { type: "replace", rules },
+        },
+      }),
+    setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
+      commitSettingsPatch(get, set, {
+        providerDefaults: { instanceId, lastPermissionMode: permissionMode },
+      }),
+    setProviderExecutionDefaults: (instanceId, defaults) =>
+      commitSettingsPatch(get, set, {
+        providerDefaults: {
+          instanceId,
+          ...(defaults.lastPermissionMode !== undefined
+            ? { lastPermissionMode: defaults.lastPermissionMode }
+            : {}),
+          ...(defaults.lastModelId !== undefined
+            ? { lastModelId: defaults.lastModelId }
+            : {}),
+          ...(defaults.lastReasoningEffort !== undefined
+            ? { lastReasoningEffort: defaults.lastReasoningEffort }
+            : {}),
+        },
+      }),
+    setDefaultProviderInstance: (instanceId) =>
+      commitDefaultProviderInstance(get, set, instanceId),
+    createProviderInstance: (input) => commitCreateProviderInstance(set, input),
+    updateProviderInstance: (input) => commitUpdateProviderInstance(set, input),
+    deleteProviderInstance: (instanceId) =>
+      commitDeleteProviderInstance(set, instanceId),
+    completeOnboarding: (defaultInstanceId) =>
+      commitSettingsPatch(get, set, {
+        onboardingDismissed: true,
+        ...(defaultInstanceId
+          ? { defaultProviderInstanceId: defaultInstanceId }
+          : {}),
+      }),
+  };
+}
+
 // Zustand store managing desktop host settings, optimistic persistence, and Provider instance CRUD.
 export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   hydrated: false,
@@ -486,6 +573,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { autoArchiveAfterDays }),
   setCloseToTray: (closeToTray) =>
     commitSettingsPatch(get, set, { closeToTray }),
+  setLaunchAtLogin: (launchAtLogin) =>
+    commitSettingsPatch(get, set, { launchAtLogin }),
+  setStartMinimizedToTray: (startMinimizedToTray) =>
+    commitSettingsPatch(get, set, { startMinimizedToTray }),
   setUiZoomPercent: (uiZoomPercent) => {
     const clamped = clamp(
       Math.round(uiZoomPercent),
@@ -509,67 +600,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       composerSendKey: "enter",
       shortcutOverrides: {},
     }),
-  setDisabledUserSkills: (disabledUserSkills) =>
-    commitSettingsPatch(get, set, { disabledUserSkills }),
-  setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>
-    commitSettingsPatch(get, set, {
-      workspaceReasoningEffort: {
-        scopeKey,
-        reasoningEffort: reasoningEffort?.trim() || null,
-      },
-    }),
-  upsertWorkspaceCommandRule: (workspacePath, rule) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "upsert", rule },
-      },
-    }),
-  deleteWorkspaceCommandRule: (workspacePath, ruleId) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "delete", ruleId },
-      },
-    }),
-  replaceWorkspaceCommandRules: (workspacePath, rules) =>
-    commitSettingsPatch(get, set, {
-      workspaceCommandRules: {
-        workspacePath,
-        action: { type: "replace", rules },
-      },
-    }),
-  setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
-    commitSettingsPatch(get, set, {
-      providerDefaults: { instanceId, lastPermissionMode: permissionMode },
-    }),
-  setProviderExecutionDefaults: (instanceId, defaults) =>
-    commitSettingsPatch(get, set, {
-      providerDefaults: {
-        instanceId,
-        ...(defaults.lastPermissionMode !== undefined
-          ? { lastPermissionMode: defaults.lastPermissionMode }
-          : {}),
-        ...(defaults.lastModelId !== undefined
-          ? { lastModelId: defaults.lastModelId }
-          : {}),
-        ...(defaults.lastReasoningEffort !== undefined
-          ? { lastReasoningEffort: defaults.lastReasoningEffort }
-          : {}),
-      },
-    }),
-  setDefaultProviderInstance: (instanceId) =>
-    commitDefaultProviderInstance(get, set, instanceId),
-  createProviderInstance: (input) => commitCreateProviderInstance(set, input),
-  updateProviderInstance: (input) => commitUpdateProviderInstance(set, input),
-  deleteProviderInstance: (instanceId) =>
-    commitDeleteProviderInstance(set, instanceId),
-  completeOnboarding: (defaultInstanceId) =>
-    commitSettingsPatch(get, set, {
-      onboardingDismissed: true,
-      ...(defaultInstanceId
-        ? { defaultProviderInstanceId: defaultInstanceId }
-        : {}),
-    }),
+  ...createProviderAndRuleSettingsActions(set, get),
   openLogDir: () => openSettingsLogDir(),
 }));

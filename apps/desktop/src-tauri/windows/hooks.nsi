@@ -13,7 +13,10 @@
 ;    `RmDir /r "$APPDATA\${BUNDLEID}"` never blindly destroys Managed Worktrees (`worktrees\`) or
 ;    development data (`dev\`).
 ; 3. NSIS_HOOK_POSTUNINSTALL runs AFTER Tauri's `CheckIfAppIsRunning` has closed any running
-;    `pamu.exe` (releasing SQLite/file locks) and removes ONLY Pamu-owned database, backup,
+;    `pamu.exe` (releasing SQLite/file locks), unconditionally removes Pamu-owned Windows login
+;    autostart registry values (`HKCU\...\Run` and `StartupApproved\Run` for `${PRODUCTNAME}`)
+;    on non-upgrade full uninstall (`$UpdateMode <> 1`) without touching other applications, and
+;    when data cleanup was selected removes ONLY Pamu-owned database, backup,
 ;    attachment, cache, log, provider-profile, antigravity-tmp, secret, and WebView2 entries while
 ;    never following NTFS junctions/symlinks (preserving external `~/.gemini/skills`, `.pamu\worktrees\`,
 ;    `.pamu\dev\`, external workspaces, CLI binaries, and external credentials such as `~/.claude`, `~/.codex`).
@@ -80,6 +83,12 @@ Var PamuShouldCleanData
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Remove Pamu-owned Windows login autostart entries on non-upgrade full uninstall without touching other apps.
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+  ${EndIf}
+
   ${If} $PamuShouldCleanData = 1
   ${AndIf} $UpdateMode <> 1
     ; Clean install registry keys normally handled by Tauri's built-in DeleteAppData block.

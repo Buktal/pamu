@@ -4,9 +4,14 @@
  * optimistic settings patching, and Settings SSR smoke rendering.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GeneralSettingsSection } from "@/features/settings/general";
 import {
@@ -20,6 +25,7 @@ import {
 import { SettingsView } from "@/features/settings/SettingsView";
 import i18n from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
+import { appToast, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -41,6 +47,12 @@ function makeKeyEvent(init: {
     keyCode: 0,
   } as KeyboardEvent;
 }
+
+afterEach(() => {
+  resetTestTransports();
+  appToast.dismissAll();
+  useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
+});
 
 describe("desktop settings extensions", () => {
   test("validates custom outbound proxy URL schemes and rejects invalid inputs", () => {
@@ -84,6 +96,8 @@ describe("desktop settings extensions", () => {
   test("optimistically patches proxy, zoom, dual-track font sizes, tray, editor, and deduplicated disabled skills", () => {
     const updated = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
       closeToTray: true,
+      launchAtLogin: true,
+      startMinimizedToTray: true,
       uiZoomPercent: 120,
       uiFontSize: 16,
       codeFontSize: 15,
@@ -96,6 +110,8 @@ describe("desktop settings extensions", () => {
       disabledUserSkills: ["zeta", " alpha ", "zeta", ""],
     });
     expect(updated.closeToTray).toBe(true);
+    expect(updated.launchAtLogin).toBe(true);
+    expect(updated.startMinimizedToTray).toBe(true);
     expect(updated.uiZoomPercent).toBe(120);
     expect(updated.uiFontSize).toBe(16);
     expect(updated.codeFontSize).toBe(15);
@@ -124,6 +140,12 @@ describe("desktop settings extensions", () => {
     expect(generalHtml).not.toContain("terminal-shell-browse");
     expect(generalHtml).not.toContain("external-editor-setting-row");
     expect(generalHtml).not.toContain("external-editor-preset-select");
+    expect(generalHtml).toContain("launch-at-login-setting-row");
+    expect(generalHtml).toContain("launch-at-login-toggle");
+    expect(generalHtml).toContain("start-minimized-to-tray-setting-row");
+    expect(generalHtml).toContain("start-minimized-to-tray-toggle");
+    expect(generalHtml).toContain("开机自动启动");
+    expect(generalHtml).toContain("启动时最小化到托盘");
     expect(generalHtml).toContain("close-to-tray-setting-row");
     expect(generalHtml).toContain("worktrees-directory-browse");
     expect(generalHtml).toContain(".pamu/worktrees");
@@ -135,6 +157,10 @@ describe("desktop settings extensions", () => {
     const langIdx = generalHtml.indexOf("language-setting-control");
     const shellIdx = generalHtml.indexOf("settings-terminal-shell-row");
     const proxyIdx = generalHtml.indexOf("outbound-proxy-setting-row");
+    const launchIdx = generalHtml.indexOf("launch-at-login-setting-row");
+    const startMinIdx = generalHtml.indexOf(
+      "start-minimized-to-tray-setting-row",
+    );
     const trayIdx = generalHtml.indexOf("close-to-tray-setting-row");
     const worktreesIdx = generalHtml.indexOf(
       "settings-worktrees-directory-row",
@@ -142,8 +168,26 @@ describe("desktop settings extensions", () => {
     expect(langIdx).toBeGreaterThan(-1);
     expect(shellIdx).toBeGreaterThan(langIdx);
     expect(proxyIdx).toBeGreaterThan(shellIdx);
-    expect(trayIdx).toBeGreaterThan(proxyIdx);
+    expect(launchIdx).toBeGreaterThan(proxyIdx);
+    expect(startMinIdx).toBeGreaterThan(launchIdx);
+    expect(trayIdx).toBeGreaterThan(startMinIdx);
     expect(worktreesIdx).toBeGreaterThan(trayIdx);
+
+    // English copy renders both flat autostart toggles alongside tray preferences.
+    await i18n.changeLanguage("en-US");
+    try {
+      const enGeneralHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <GeneralSettingsSection />
+        </I18nextProvider>,
+      );
+      expect(enGeneralHtml).toContain("launch-at-login-setting-row");
+      expect(enGeneralHtml).toContain("start-minimized-to-tray-setting-row");
+      expect(enGeneralHtml).toContain("Launch at login");
+      expect(enGeneralHtml).toContain("Start minimized to tray");
+    } finally {
+      await i18n.changeLanguage("zh-CN");
+    }
 
     const appearanceHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -261,6 +305,48 @@ describe("desktop settings extensions", () => {
     expect(compactHtml).toContain('data-compact="true"');
     expect(compactHtml).toContain("sr-only");
     expect(compactHtml).toContain("size-10");
+  });
+
+  test("setLaunchAtLogin and setStartMinimizedToTray commit via host IPC and roll back on OS sync failure", async () => {
+    const patches: unknown[] = [];
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          patches.push(patch);
+          return applySettingsPatch(
+            useSettingsStore.getState().settings,
+            patch,
+          );
+        },
+      },
+    });
+
+    expect(await useSettingsStore.getState().setLaunchAtLogin(true)).toBe(true);
+    expect(useSettingsStore.getState().settings.launchAtLogin).toBe(true);
+
+    expect(
+      await useSettingsStore.getState().setStartMinimizedToTray(true),
+    ).toBe(true);
+    expect(useSettingsStore.getState().settings.startMinimizedToTray).toBe(
+      true,
+    );
+    expect(patches).toEqual([
+      { launchAtLogin: true },
+      { startMinimizedToTray: true },
+    ]);
+
+    // Host OS login-item failure must roll back optimistic state cleanly.
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async () => {
+          throw createCommandFailure("host_command_failed");
+        },
+      },
+    });
+    expect(await useSettingsStore.getState().setLaunchAtLogin(false)).toBe(
+      false,
+    );
+    expect(useSettingsStore.getState().settings.launchAtLogin).toBe(true);
   });
 
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {

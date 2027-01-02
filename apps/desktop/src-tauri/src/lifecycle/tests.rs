@@ -1721,9 +1721,12 @@ mod background_and_cli_lifecycle_tests {
     use uuid::Uuid;
 
     use super::super::{
+        autostart::{
+            InitialWindowAction, resolve_initial_window_action, should_mount_startup_tray,
+        },
         cli::{
-            BACKGROUND_FLAG, LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction,
-            classify_single_instance_args, parse_launch_args,
+            AUTOSTART_FLAG, BACKGROUND_FLAG, DesktopLaunchMode, LaunchCommand, MCP_SUBCOMMAND,
+            SingleInstanceAction, classify_single_instance_args, parse_launch_args,
         },
         idle_exit::{
             HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot,
@@ -1756,24 +1759,51 @@ mod background_and_cli_lifecycle_tests {
         }
     }
 
-    /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and honors `--background` and `--`.
+    /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and
+    /// strictly separates `Foreground`, `--autostart`, `--background`, and post-`--` arguments.
     #[test]
     fn early_cli_dispatch_separates_mcp_subcommand_and_background_flag() {
         assert_eq!(
             parse_launch_args(["pamu"]),
-            LaunchCommand::Desktop { background: false }
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", AUTOSTART_FLAG]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Autostart,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "-psn_0_12345", AUTOSTART_FLAG]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Autostart,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "--", AUTOSTART_FLAG]),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: true }
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::BackgroundMcp,
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: true }
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::BackgroundMcp,
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop { background: false }
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", MCP_SUBCOMMAND]),
@@ -1787,7 +1817,7 @@ mod background_and_cli_lifecycle_tests {
         );
     }
 
-    /// Verifies secondary single-instance invocations ignore `--background` and `mcp` silently
+    /// Verifies secondary single-instance invocations ignore `--background`, `--autostart`, and `mcp`
     /// while plain foreground launches activate or lazily create the main window.
     #[test]
     fn single_instance_callback_ignores_background_and_activates_foreground() {
@@ -1802,7 +1832,19 @@ mod background_and_cli_lifecycle_tests {
             SingleInstanceAction::Ignore
         );
         assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", AUTOSTART_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&[AUTOSTART_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
             classify_single_instance_args(&to_vec(&["pamu", "--flag", BACKGROUND_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--flag", AUTOSTART_FLAG])),
             SingleInstanceAction::Ignore
         );
         assert_eq!(
@@ -1821,6 +1863,10 @@ mod background_and_cli_lifecycle_tests {
             classify_single_instance_args(&to_vec(&["pamu", "--", BACKGROUND_FLAG])),
             SingleInstanceAction::ActivateMainWindow
         );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--", AUTOSTART_FLAG])),
+            SingleInstanceAction::ActivateMainWindow
+        );
     }
 
     /// Verifies `--background` startup skips initial window creation, suppresses native dialogs,
@@ -1828,10 +1874,20 @@ mod background_and_cli_lifecycle_tests {
     #[test]
     fn background_startup_skips_initial_window_and_disarms_watchdog_until_lazy_creation() {
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
-        assert!(startup.is_background_launch());
-        assert!(!startup.should_create_initial_window());
+        assert!(startup.is_background_mcp_launch());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                false,
+                startup.has_pending_activation(),
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StayHeadlessMcpWithIdleExit
+        );
         assert!(startup.should_suppress_native_dialogs());
         assert!(!startup.has_opened_main_window());
         assert!(!startup.is_ui_timeout_armed());
@@ -1854,18 +1910,34 @@ mod background_and_cli_lifecycle_tests {
         assert!(startup.is_ready());
     }
 
-    /// Verifies a foreground activation arriving while `--background` storage is still opening
-    /// promotes the initial startup pass to create the main window immediately after service install.
+    /// Verifies a foreground activation arriving while `--background` or `--autostart` storage is
+    /// still opening promotes the initial startup pass to create the main window immediately.
     #[test]
     fn pending_foreground_activation_promotes_background_startup_to_create_window() {
-        let startup = Startup::default();
-        startup.configure_launch_mode(true);
-        assert!(!startup.should_create_initial_window());
+        for mode in [
+            DesktopLaunchMode::BackgroundMcp,
+            DesktopLaunchMode::Autostart,
+        ] {
+            let startup = Startup::default();
+            startup.configure_launch_mode(mode);
+            assert!(!startup.has_pending_activation());
 
-        startup.request_pending_activation();
-        assert!(startup.should_create_initial_window());
-        assert!(startup.take_pending_activation());
-        assert!(!startup.take_pending_activation());
+            startup.request_pending_activation();
+            assert!(startup.has_pending_activation());
+            assert_eq!(
+                resolve_initial_window_action(
+                    false,
+                    startup.launch_mode(),
+                    true,
+                    startup.has_pending_activation(),
+                    true,
+                    MacOsDockPolicy::Regular,
+                ),
+                InitialWindowAction::CreateMainWindow
+            );
+            assert!(startup.take_pending_activation());
+            assert!(!startup.take_pending_activation());
+        }
     }
 
     /// Verifies background startup records controlled keyring/vault errors without popping dialogs
@@ -1908,7 +1980,7 @@ mod background_and_cli_lifecycle_tests {
         );
 
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         startup.set_vault_error(Some(vault_error.clone()));
         assert_eq!(startup.vault_error(), Some(vault_error.clone()));
         assert_eq!(startup.controlled_error(), Some(vault_error));
@@ -1946,7 +2018,7 @@ mod background_and_cli_lifecycle_tests {
     #[test]
     fn background_storage_failure_exposes_controlled_error_and_suppresses_dialogs() {
         let startup = Startup::default();
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
         let db_failure = StartupStorageFailure::Database {
             kind: StorageFailureKind::CorruptDatabase,
@@ -1974,19 +2046,25 @@ mod background_and_cli_lifecycle_tests {
         let mut tracker = HeadlessIdleTracker::default();
         let t0 = Instant::now();
 
-        // Foreground launches are always disarmed.
-        let fg = HeadlessIdleSnapshot {
-            background_launch: false,
-            main_window_ever_opened: false,
-            local_ipc_connections: 0,
-            has_active_tasks: false,
-            external_http_enabled: false,
-        };
-        assert_eq!(tracker.evaluate(fg, t0), HeadlessIdleDecision::Disarmed);
+        // Foreground and `--autostart` launches are always disarmed (never trigger 15-min idle exit).
+        for disarmed_mode in [DesktopLaunchMode::Foreground, DesktopLaunchMode::Autostart] {
+            let snap = HeadlessIdleSnapshot {
+                launch_mode: disarmed_mode,
+                main_window_ever_opened: false,
+                local_ipc_connections: 0,
+                has_active_tasks: false,
+                external_http_enabled: false,
+            };
+            assert_eq!(tracker.evaluate(snap, t0), HeadlessIdleDecision::Disarmed);
+            assert_eq!(
+                tracker.evaluate(snap, t0 + HEADLESS_IDLE_EXIT_TIMEOUT * 4),
+                HeadlessIdleDecision::Disarmed
+            );
+        }
 
-        // Background launch starts counting from t0 when completely idle.
+        // Background MCP launch starts counting from t0 when completely idle.
         let idle = HeadlessIdleSnapshot {
-            background_launch: true,
+            launch_mode: DesktopLaunchMode::BackgroundMcp,
             main_window_ever_opened: false,
             local_ipc_connections: 0,
             has_active_tasks: false,
@@ -2078,26 +2156,200 @@ mod background_and_cli_lifecycle_tests {
         );
     }
 
-    /// Verifies macOS Dock activation policy stays `Accessory` while headless in `--background`
-    /// and promotes permanently to `Regular` once the main window opens or in foreground launch.
+    /// Verifies macOS Dock activation policy stays `Accessory` strictly for headless `--background`
+    /// MCP wakeups while `--autostart` and foreground launches preserve `Regular` Dock reachability.
     #[test]
     fn macos_dock_policy_tracks_headless_background_and_main_window_promotion() {
         assert_eq!(
-            desired_macos_dock_policy(true, false),
+            desired_macos_dock_policy(DesktopLaunchMode::BackgroundMcp, false),
             MacOsDockPolicy::Accessory
         );
         assert_eq!(
-            desired_macos_dock_policy(true, true),
+            desired_macos_dock_policy(DesktopLaunchMode::BackgroundMcp, true),
             MacOsDockPolicy::Regular
         );
         assert_eq!(
-            desired_macos_dock_policy(false, false),
+            desired_macos_dock_policy(DesktopLaunchMode::Autostart, false),
             MacOsDockPolicy::Regular
         );
         assert_eq!(
-            desired_macos_dock_policy(false, true),
+            desired_macos_dock_policy(DesktopLaunchMode::Autostart, true),
             MacOsDockPolicy::Regular
         );
+        assert_eq!(
+            desired_macos_dock_policy(DesktopLaunchMode::Foreground, false),
+            MacOsDockPolicy::Regular
+        );
+        assert_eq!(
+            desired_macos_dock_policy(DesktopLaunchMode::Foreground, true),
+            MacOsDockPolicy::Regular
+        );
+    }
+
+    /// Verifies Windows/Linux silent `--autostart` mounts the system tray even when `close_to_tray`
+    /// is disabled, while pending activation, `--background` MCP wakeups, and macOS follow platform rules.
+    #[test]
+    fn silent_autostart_mounts_tray_even_when_close_to_tray_is_false() {
+        assert!(should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            true,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            true,
+            true
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Autostart,
+            false,
+            false,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::BackgroundMcp,
+            false,
+            true,
+            false
+        ));
+        assert!(should_mount_startup_tray(
+            false,
+            DesktopLaunchMode::Foreground,
+            true,
+            false,
+            false
+        ));
+        assert!(!should_mount_startup_tray(
+            true,
+            DesktopLaunchMode::Autostart,
+            true,
+            true,
+            false
+        ));
+    }
+
+    /// Verifies anti-zombie reachability across platforms: Win/Linux tray-unavailable autostart falls
+    /// back to showing the main window, macOS keeps Dock/tray reachability, and manual foreground bypasses silent mode.
+    #[test]
+    fn silent_autostart_enforces_anti_zombie_reachability_and_foreground_bypass() {
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Autostart,
+                false,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                false,
+                MacOsDockPolicy::Accessory,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Autostart,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Accessory,
+            ),
+            InitialWindowAction::StaySilentResident
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                DesktopLaunchMode::Foreground,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+        assert_eq!(
+            resolve_initial_window_action(
+                true,
+                DesktopLaunchMode::Foreground,
+                true,
+                false,
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+    }
+
+    /// Verifies the async headless idle loop exits immediately without firing shutdown in `--autostart`
+    /// mode while still waiting and auto-exiting in `--background` MCP mode.
+    #[tokio::test]
+    async fn autostart_mode_never_triggers_headless_idle_auto_exit() {
+        let startup = Arc::new(Startup::default());
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        let triggered = Arc::new(AtomicBool::new(false));
+        let triggered_clone = Arc::clone(&triggered);
+
+        run_headless_idle_loop(
+            &startup,
+            CancellationToken::new(),
+            Duration::from_millis(10),
+            Duration::from_millis(5),
+            || async { (false, false) },
+            move || {
+                triggered_clone.store(true, Ordering::Release);
+            },
+        )
+        .await;
+
+        assert!(!triggered.load(Ordering::Acquire));
     }
 
     /// Verifies the async headless idle monitor waits while local IPC connections or external HTTP
@@ -2105,7 +2357,7 @@ mod background_and_cli_lifecycle_tests {
     #[tokio::test]
     async fn headless_idle_loop_waits_for_ipc_disconnect_and_disarms_on_window_open() {
         let startup = Arc::new(Startup::default());
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
 
         let guard = startup.acquire_local_ipc_connection();
         assert_eq!(startup.local_ipc_connection_count(), 1);
@@ -2150,7 +2402,7 @@ mod background_and_cli_lifecycle_tests {
 
         // Opening the main window must disarm the loop cleanly without triggering auto-exit.
         let startup_disarm = Arc::new(Startup::default());
-        startup_disarm.configure_launch_mode(true);
+        startup_disarm.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         let disarmed_trigger = Arc::new(AtomicBool::new(false));
         let disarmed_clone = Arc::clone(&disarmed_trigger);
         let startup_for_disarm = Arc::clone(&startup_disarm);
@@ -2205,7 +2457,7 @@ mod background_and_cli_lifecycle_tests {
         assert!(!is_external_http_enabled_in_settings(&enabled_master_only));
 
         let startup = Arc::new(Startup::default());
-        startup.configure_launch_mode(true);
+        startup.configure_launch_mode(DesktopLaunchMode::BackgroundMcp);
         let triggered = Arc::new(AtomicBool::new(false));
         let triggered_clone = Arc::clone(&triggered);
         let sample_settings = disabled_master.clone();

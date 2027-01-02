@@ -110,6 +110,16 @@ export const settingsLocale = defineLocaleBundle({
           errorInvalidUrl:
             "请输入有效的代理地址（如 127.0.0.1:7890、http://、https:// 或 socks5://），勿在地址中嵌入账号密码。",
         },
+        launchAtLogin: {
+          label: "开机自动启动",
+          description:
+            "登录系统时自动启动 Pamu，便于定时任务与本地 MCP 服务常驻。",
+        },
+        startMinimizedToTray: {
+          label: "启动时最小化到托盘",
+          description:
+            "开机自启时静默驻留后台不弹出主窗口；手动打开应用仍正常显示主窗口。",
+        },
         closeToTray: {
           label: "关闭时最小化到托盘",
           description:
@@ -363,6 +373,16 @@ export const settingsLocale = defineLocaleBundle({
           savedNotice: "Saved and applied.",
           errorInvalidUrl:
             "Enter a valid proxy address (e.g. 127.0.0.1:7890, http://, https://, or socks5://) without embedded credentials.",
+        },
+        launchAtLogin: {
+          label: "Launch at login",
+          description:
+            "Start Pamu automatically when you sign in so scheduled tasks and local MCP stay ready.",
+        },
+        startMinimizedToTray: {
+          label: "Start minimized to tray",
+          description:
+            "Start silently in the background at login without opening the window; manual launches still show the window.",
         },
         closeToTray: {
           label: "Minimize to tray on close",

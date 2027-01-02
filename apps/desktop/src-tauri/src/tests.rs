@@ -91,6 +91,8 @@ mod diagnostics_bundle_tests {
     fn settings_snapshot_includes_all_v1_fields_without_secret_refs() {
         let settings = DesktopSettings {
             close_to_tray: true,
+            launch_at_login: true,
+            start_minimized_to_tray: true,
             ui_zoom_percent: 120,
             ui_font_size: 16,
             code_font_size: 15,
@@ -111,6 +113,8 @@ mod diagnostics_bundle_tests {
         let snap = build_settings_snapshot(&settings);
         assert_eq!(snap.version, 1);
         assert!(snap.close_to_tray);
+        assert!(snap.launch_at_login);
+        assert!(snap.start_minimized_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
         assert_eq!(snap.ui_font_size, 16);
         assert_eq!(snap.code_font_size, 15);
@@ -247,6 +251,38 @@ mod nsis_hooks_tests {
         assert!(hooks.contains("$PROFILE\\.pamu\\data\\providers"));
         assert!(hooks.contains("$PROFILE\\.pamu\\data\\antigravity-tmp"));
         assert!(hooks.contains("$LOCALAPPDATA\\pamu-webview"));
+        // Non-upgrade full uninstall must unconditionally clean Pamu-owned Windows login autostart
+        // values (matching `productName` / `AUTOSTART_APP_NAME`) without wiping other apps' Run keys.
+        let post_uninstall = hooks
+            .split("!macro NSIS_HOOK_POSTUNINSTALL")
+            .nth(1)
+            .expect("NSIS_HOOK_POSTUNINSTALL body");
+        let run_cleanup = r#"DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}""#;
+        let startup_approved_cleanup = r#"DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}""#;
+        assert!(post_uninstall.contains(run_cleanup));
+        assert!(post_uninstall.contains(startup_approved_cleanup));
+        let run_pos = post_uninstall.find(run_cleanup).unwrap();
+        let data_cleanup_pos = post_uninstall.find("$PamuShouldCleanData = 1").unwrap();
+        assert!(
+            run_pos < data_cleanup_pos,
+            "autostart registry cleanup must execute on every non-upgrade full uninstall, not only when DeleteAppData is checked"
+        );
+        assert!(
+            !hooks.contains(r#"DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Run""#)
+        );
+        assert!(
+            !hooks
+                .contains(r#"DeleteRegKey SHCTX "Software\Microsoft\Windows\CurrentVersion\Run""#)
+        );
+        let expected_product_name = if cfg!(debug_assertions) {
+            let dev_conf_raw = fs::read_to_string(crate_dir.join("tauri.dev.conf.json")).unwrap();
+            let dev_conf: serde_json::Value = serde_json::from_str(&dev_conf_raw).unwrap();
+            dev_conf["productName"].as_str().unwrap().to_string()
+        } else {
+            base_conf["productName"].as_str().unwrap().to_string()
+        };
+        assert_eq!(crate::AUTOSTART_APP_NAME, expected_product_name);
+        assert_eq!(base_conf["productName"], "Pamu");
         assert!(!hooks.contains("$APPDATA\\pamu"));
         assert!(!hooks.contains("win.buktal.pamu"));
         assert!(!hooks.contains("Delete \"$LOCALAPPDATA\\Pamu"));
@@ -545,6 +581,7 @@ mod security_and_ipc_permissions_tests {
             "capabilities/default.json drifted from least-privilege allowlist"
         );
         for forbidden_prefix in [
+            "autostart:",
             "shell:",
             "fs:",
             "opener:",

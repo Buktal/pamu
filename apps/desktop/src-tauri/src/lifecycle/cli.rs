@@ -1,7 +1,10 @@
 //! Early single-binary CLI flag dispatch and secondary single-instance argument classification.
-//! Evaluates windowless subcommands (`mcp`) and `--background` prior to Tauri GUI setup.
+//! Evaluates windowless subcommands (`mcp`), `--autostart`, and `--background` prior to Tauri GUI setup.
 
-/// CLI flag starting the desktop host without creating an initial WebView window.
+/// CLI flag passed exclusively by OS login autostart entries (`tauri-plugin-autostart`).
+pub const AUTOSTART_FLAG: &str = "--autostart";
+
+/// CLI flag starting the desktop host without creating an initial WebView window for MCP wakeups.
 pub const BACKGROUND_FLAG: &str = "--background";
 
 /// CLI subcommand invoking the windowless single-binary MCP stdio bridge.
@@ -11,11 +14,23 @@ pub const MCP_SUBCOMMAND: &str = pamu_provider_api::PAMU_MCP_SUBCOMMAND;
 pub const MCP_COMPAT_SHIM_SUBCOMMAND: &str =
     pamu_agent_runtime::extensions::MCP_COMPAT_SHIM_SUBCOMMAND;
 
+/// Launch mode parsed from desktop process arguments before single-instance and GUI initialization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DesktopLaunchMode {
+    /// Manual foreground launch that always bypasses silent mode and shows the primary window.
+    #[default]
+    Foreground,
+    /// OS login autostart launch (`--autostart`) with 15-minute idle auto-exit disabled.
+    Autostart,
+    /// On-demand headless MCP wakeup (`--background`) with 15-minute idle auto-exit enabled.
+    BackgroundMcp,
+}
+
 /// Top-level launch mode parsed from process arguments before `tauri_plugin_single_instance`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchCommand {
-    /// Starts the desktop host, optionally suppressing initial main-window creation.
-    Desktop { background: bool },
+    /// Starts the desktop host in foreground, silent login autostart, or headless MCP mode.
+    Desktop { mode: DesktopLaunchMode },
     /// Runs the windowless `pamu mcp` stdio bridge subcommand without entering Tauri GUI setup.
     McpBridge { args: Vec<String> },
     /// Runs the windowless `pamu mcp-compat-shim` schema compatibility shim without entering Tauri GUI setup.
@@ -25,9 +40,9 @@ pub enum LaunchCommand {
 /// Action taken by the running desktop host when a secondary instance forwards its argv.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SingleInstanceAction {
-    /// Silently ignore background wakeups and windowless subcommands without focusing any window.
+    /// Silently ignore background wakeups, autostart duplicates, and windowless subcommands.
     Ignore,
-    /// Focus an existing primary window or lazily create it when running headless.
+    /// Focus an existing primary window or lazily create it when running silently or headless.
     ActivateMainWindow,
 }
 
@@ -48,21 +63,27 @@ where
             args: raw.into_iter().skip(1).collect(),
         };
     }
-    let background = raw
-        .iter()
-        .take_while(|arg| arg.as_str() != "--")
-        .any(|arg| arg == BACKGROUND_FLAG);
-    LaunchCommand::Desktop { background }
+    let mut mode = DesktopLaunchMode::Foreground;
+    for arg in raw.iter().take_while(|arg| arg.as_str() != "--") {
+        if arg == BACKGROUND_FLAG {
+            mode = DesktopLaunchMode::BackgroundMcp;
+            break;
+        }
+        if arg == AUTOSTART_FLAG {
+            mode = DesktopLaunchMode::Autostart;
+        }
+    }
+    LaunchCommand::Desktop { mode }
 }
 
-/// Classifies forwarded secondary-instance arguments so `--background` wakeups never pop the window.
+/// Classifies forwarded secondary-instance arguments so `--background` and `--autostart` never steal focus.
 pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
     let Some(first) = args.first() else {
         return SingleInstanceAction::ActivateMainWindow;
     };
     let tail = if matches!(
         first.as_str(),
-        BACKGROUND_FLAG | MCP_SUBCOMMAND | MCP_COMPAT_SHIM_SUBCOMMAND
+        AUTOSTART_FLAG | BACKGROUND_FLAG | MCP_SUBCOMMAND | MCP_COMPAT_SHIM_SUBCOMMAND
     ) {
         args
     } else {
@@ -77,7 +98,7 @@ pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
     if tail
         .iter()
         .take_while(|arg| arg.as_str() != "--")
-        .any(|arg| arg == BACKGROUND_FLAG)
+        .any(|arg| matches!(arg.as_str(), AUTOSTART_FLAG | BACKGROUND_FLAG))
     {
         return SingleInstanceAction::Ignore;
     }

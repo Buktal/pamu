@@ -95,6 +95,8 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             worktrees_directory: Some(r"C:\Users\Alice\Worktrees".to_string()),
             previous_worktrees_directories: vec![r"C:\Users\Alice\OldWorktrees".to_string()],
             close_to_tray: true,
+            launch_at_login: true,
+            start_minimized_to_tray: true,
             ui_zoom_percent: 110,
             ui_font_size: 14,
             code_font_size: 13,
@@ -295,6 +297,8 @@ fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     let settings_out: Value = serde_json::from_str(&entries["settings.redacted.json"]).unwrap();
     assert_eq!(settings_out["autoCheckUpdates"], true);
     assert_eq!(settings_out["closeToTray"], true);
+    assert_eq!(settings_out["launchAtLogin"], true);
+    assert_eq!(settings_out["startMinimizedToTray"], true);
     assert_eq!(settings_out["uiZoomPercent"], 110);
     assert_eq!(settings_out["outboundProxyMode"], "custom");
     assert_eq!(settings_out["outboundProxyNoProxy"], "localhost,127.0.0.1");

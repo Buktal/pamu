@@ -18,7 +18,10 @@ use crate::{
     host_store::settings::resolve_is_english,
     ipc::events::NotificationClickedPushEvent,
     lifecycle::{
-        auto_archive, crash, exit, idle_exit, keep_awake, local_logs,
+        auto_archive,
+        autostart::{self, InitialWindowAction},
+        cli::DesktopLaunchMode,
+        crash, exit, idle_exit, keep_awake, local_logs,
         native_failure::{
             FailureNotice, IssueSeverity, LocalizedText, TITLE_LOGS_UNAVAILABLE,
             TITLE_STARTUP_FAILURE, TITLE_UI_ERROR, format_native_numbered_message,
@@ -51,7 +54,7 @@ pub(crate) const NOTIFICATION_THREAD_ID_KEY: &str = "threadId";
 pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
 
 /// Initializes diagnostics and launch mode, then opens storage asynchronously on a blocking worker.
-pub fn initialize(app: &AppHandle, background: bool) {
+pub fn initialize(app: &AppHandle, mode: DesktopLaunchMode) {
     let run_id = Uuid::new_v4();
     let logs = local_logs::start(app, run_id);
     crash::install(
@@ -60,8 +63,8 @@ pub fn initialize(app: &AppHandle, background: bool) {
         run_id,
     );
     let host = app.state::<DesktopHost>();
-    host.startup.configure_launch_mode(background);
-    idle_exit::sync_macos_dock_policy(app, background, false);
+    host.startup.configure_launch_mode(mode);
+    idle_exit::sync_macos_dock_policy(app, mode, false);
     host.set_local_logs(logs);
     #[cfg(unix)]
     if pamu_platform::host::raise_file_descriptor_limit().is_err() {
@@ -70,10 +73,10 @@ pub fn initialize(app: &AppHandle, background: bool) {
     host.set_updater(crate::updater::UpdateManager::new(app.clone()));
     diagnostics::info(
         stage::STARTUP,
-        if background {
-            "开始以后台模式启动 Pamu"
-        } else {
-            "开始启动 Pamu"
+        match mode {
+            DesktopLaunchMode::Foreground => "开始启动 Pamu",
+            DesktopLaunchMode::Autostart => "开始以开机自启模式启动 Pamu",
+            DesktopLaunchMode::BackgroundMcp => "开始以后台模式启动 Pamu",
         },
     );
 
@@ -85,17 +88,54 @@ pub fn initialize(app: &AppHandle, background: bool) {
     });
 }
 
-/// Completes phase-1 startup on the main thread, installing services and optionally creating UI.
+/// Completes phase-1 startup on the main thread, installing services and enforcing reachability guards.
 fn finish_storage_phase(app: &AppHandle, result: Result<OpenedStorageBundle, StartupStorageError>) {
     match result {
         Ok(bundle) => {
             install_host_services(app, bundle);
             let desktop = app.state::<DesktopHost>();
-            if desktop.startup.should_create_initial_window() {
-                let _ = desktop.startup.take_pending_activation();
-                ensure_main_window(app);
-            } else {
-                idle_exit::spawn_headless_idle_monitor(app);
+            let start_minimized_to_tray = desktop
+                .services()
+                .is_some_and(|services| services.settings.current().start_minimized_to_tray);
+            let launch_mode = desktop.startup.launch_mode();
+            let pending_activation = desktop.startup.has_pending_activation();
+            let tray_available = desktop.tray.is_available();
+            let dock_policy = idle_exit::desired_macos_dock_policy(
+                launch_mode,
+                desktop.startup.has_opened_main_window(),
+            );
+            match autostart::resolve_initial_window_action(
+                cfg!(target_os = "macos"),
+                launch_mode,
+                start_minimized_to_tray,
+                pending_activation,
+                tray_available,
+                dock_policy,
+            ) {
+                InitialWindowAction::CreateMainWindow => {
+                    if launch_mode == DesktopLaunchMode::Autostart
+                        && start_minimized_to_tray
+                        && !pending_activation
+                        && !cfg!(target_os = "macos")
+                        && !tray_available
+                    {
+                        diagnostics::info(
+                            stage::WINDOW,
+                            "静默开机自启未检测到可用系统托盘，已自动回退显示主窗口",
+                        );
+                    }
+                    let _ = desktop.startup.take_pending_activation();
+                    ensure_main_window(app);
+                }
+                InitialWindowAction::StaySilentResident => {
+                    diagnostics::info(
+                        stage::STARTUP,
+                        "已完成静默开机自启驻留（已禁用 15 分钟无窗空闲自动退出）",
+                    );
+                }
+                InitialWindowAction::StayHeadlessMcpWithIdleExit => {
+                    idle_exit::spawn_headless_idle_monitor(app);
+                }
             }
         }
         Err(StartupStorageError::Storage { data_dir, failure }) => {
@@ -237,7 +277,13 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
 
     #[cfg(target_os = "macos")]
     crate::lifecycle::window::install_macos_menu(app);
-    if initial.close_to_tray {
+    if autostart::should_mount_startup_tray(
+        cfg!(target_os = "macos"),
+        host.startup.launch_mode(),
+        initial.close_to_tray,
+        initial.start_minimized_to_tray,
+        host.startup.has_pending_activation(),
+    ) {
         tray::install_system_tray(app);
     }
     install_notification_action_listener(app);
@@ -316,7 +362,7 @@ pub fn ensure_main_window(app: &AppHandle) -> bool {
         return true;
     }
 
-    idle_exit::sync_macos_dock_policy(app, host.startup.is_background_launch(), true);
+    idle_exit::sync_macos_dock_policy(app, host.startup.launch_mode(), true);
 
     let initial = services.settings.current();
     let monitors = available_monitor_work_areas(app);
@@ -450,8 +496,8 @@ pub(in crate::lifecycle) fn extract_notification_click_target(
 }
 
 /// Presents a last-resort failure summary when `AppHandle` could not be constructed,
-/// suppressing blocking native dialogs when launched with `--background`.
-pub fn show_host_initialization_failure(background: bool) -> ! {
+/// suppressing blocking native dialogs when launched with MCP `--background`.
+pub fn show_host_initialization_failure(mode: DesktopLaunchMode) -> ! {
     let id = Uuid::new_v4();
     let english = resolve_is_english(crate::host_store::settings::LanguagePreference::System);
     let body_text = if english {
@@ -461,12 +507,13 @@ pub fn show_host_initialization_failure(background: bool) -> ! {
     };
     let message = format_native_numbered_message(body_text, id, english);
     eprintln!("{message}");
+    let suppress_dialog = matches!(mode, DesktopLaunchMode::BackgroundMcp);
     #[cfg(windows)]
-    if !background {
+    if !suppress_dialog {
         pamu_platform::host::show_fatal_error_dialog(TITLE_STARTUP_FAILURE.get(english), &message);
     }
     #[cfg(not(windows))]
-    let _ = background;
+    let _ = suppress_dialog;
     std::process::exit(1);
 }
 
@@ -483,7 +530,7 @@ fn activate_on_main_thread(app: &AppHandle) {
     desktop.startup.set_pending_fullscreen_hide(false);
     if let Some(deferred) = desktop.startup.take_deferred_native_failure() {
         desktop.startup.mark_foreground_activated();
-        idle_exit::sync_macos_dock_policy(app, desktop.startup.is_background_launch(), true);
+        idle_exit::sync_macos_dock_policy(app, desktop.startup.launch_mode(), true);
         match deferred {
             DeferredNativeFailure::Storage {
                 database_path,

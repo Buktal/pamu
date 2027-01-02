@@ -44,18 +44,42 @@ pub async fn shell_update_settings(
     let services = host.require_services()?;
     let language_changed = patch.language.is_some();
     let close_to_tray_update = patch.close_to_tray;
+    let launch_at_login_update = patch.launch_at_login;
     let auto_download_turned_on = patch.auto_download_updates == Some(true);
     let auto_archive_changed =
         patch.auto_archive_enabled.is_some() || patch.auto_archive_after_days.is_some();
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
+    let app_for_autostart = main.app_handle().clone();
     let commit = run_blocking_command(
         CommandFailureCode::SettingsIoError,
         stage::HOST,
         "保存桌面设置失败",
         move || {
-            commit_desktop_settings_patch(&settings, &secrets, patch)
-                .map_err(HostCommandError::from)
+            let previous_launch_at_login = settings.current().launch_at_login;
+            if let Some(enabled) = launch_at_login_update {
+                crate::lifecycle::autostart::sync_os_autostart(&app_for_autostart, enabled)
+                    .map_err(|detail| {
+                        HostCommandError::host_with_detail(
+                            CommandFailureCode::HostCommandFailed,
+                            stage::HOST,
+                            "无法更新系统开机自启设置",
+                            detail,
+                        )
+                    })?;
+            }
+            match commit_desktop_settings_patch(&settings, &secrets, patch) {
+                Ok(commit) => Ok(commit),
+                Err(error) => {
+                    if launch_at_login_update.is_some() {
+                        let _ = crate::lifecycle::autostart::sync_os_autostart(
+                            &app_for_autostart,
+                            previous_launch_at_login,
+                        );
+                    }
+                    Err(HostCommandError::from(error))
+                }
+            }
         },
     )
     .await?;

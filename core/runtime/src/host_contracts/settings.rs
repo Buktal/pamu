@@ -429,6 +429,10 @@ pub struct DesktopSettings {
     pub previous_worktrees_directories: Vec<String>,
     pub external_mcp_servers: BTreeMap<String, ExternalMcpServerConfig>,
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub launch_at_login: bool,
+    #[serde(default)]
+    pub start_minimized_to_tray: bool,
     pub ui_zoom_percent: u16,
     pub ui_font_size: u16,
     pub code_font_size: u16,
@@ -466,6 +470,8 @@ impl Default for DesktopSettings {
             previous_worktrees_directories: Vec::new(),
             external_mcp_servers: BTreeMap::new(),
             close_to_tray: false,
+            launch_at_login: false,
+            start_minimized_to_tray: false,
             ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
             ui_font_size: DEFAULT_UI_FONT_SIZE,
             code_font_size: DEFAULT_CODE_FONT_SIZE,
@@ -549,6 +555,10 @@ pub struct DesktopSettingsPatch {
     pub worktrees_directory: Option<Option<String>>,
     #[serde(default)]
     pub close_to_tray: Option<bool>,
+    #[serde(default)]
+    pub launch_at_login: Option<bool>,
+    #[serde(default)]
+    pub start_minimized_to_tray: Option<bool>,
     #[serde(default)]
     pub ui_zoom_percent: Option<u16>,
     #[serde(default)]

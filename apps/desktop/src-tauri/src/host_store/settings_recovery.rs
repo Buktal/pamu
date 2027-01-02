@@ -229,6 +229,12 @@ fn apply_shell_preferences(
     if let Some(v) = decode_field::<bool>(map, "closeToTray", tracker) {
         settings.close_to_tray = v;
     }
+    if let Some(v) = decode_field::<bool>(map, "launchAtLogin", tracker) {
+        settings.launch_at_login = v;
+    }
+    if let Some(v) = decode_field::<bool>(map, "startMinimizedToTray", tracker) {
+        settings.start_minimized_to_tray = v;
+    }
     if let Some(send_key) = decode_field::<ComposerSendKey>(map, "composerSendKey", tracker) {
         settings.composer_send_key = send_key;
     }
