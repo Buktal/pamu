@@ -2395,18 +2395,19 @@ fn delete_workspace_entry_permanently_removes_readonly_files_and_dirs() {
     assert!(!ro_dir.exists());
 }
 
-/// Verifies `WorkspaceDirectoryWatcher::sync_watches_for_root` skips invalid directory entries
-/// (such as traversal or `.git`) per directory instead of aborting healthy sibling watches.
+/// Verifies `WorkspaceDirectoryWatcher::sync_watches_for_root` rejects syntactically invalid
+/// caller paths fail-fast while skipping missing or non-directory entries without aborting
+/// healthy sibling watches.
 #[tokio::test]
 async fn watcher_sync_skips_invalid_paths_without_aborting_healthy_siblings() {
     let dir = tempfile::tempdir().unwrap();
     let root = pamu_platform::paths::canonicalize_normalized(dir.path()).unwrap();
     fs::create_dir_all(root.join("healthy")).unwrap();
+    fs::write(root.join("not-a-dir.txt"), "plain").unwrap();
 
     let (events_tx, _) = tokio::sync::broadcast::channel(8);
     let cache = std::sync::Arc::new(std::sync::Mutex::new(WorkspaceFileIndexCache::default()));
     let mut watcher = watcher::WorkspaceDirectoryWatcher::new(events_tx, cache);
-    let generation = watcher.begin_sync().expect("sync generation");
     let resolved_root = crate::workspace::ResolvedExecutionRoot {
         workspace_id: uuid::Uuid::new_v4(),
         workspace_path: root.clone(),
@@ -2415,17 +2416,33 @@ async fn watcher_sync_skips_invalid_paths_without_aborting_healthy_siblings() {
         execution_root_key: crate::workspace::normalize_identity_key(&root.to_string_lossy()),
     };
 
+    for illegal in ["../escape", ".git"] {
+        let generation = watcher.begin_sync().expect("sync generation");
+        let err = watcher
+            .sync_watches_for_root(
+                generation,
+                Some(resolved_root.clone()),
+                &[illegal.to_string(), "healthy".to_string()],
+            )
+            .expect_err("syntactically invalid caller path must fail fast");
+        assert!(matches!(
+            err,
+            crate::RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidPath)
+        ));
+    }
+
+    let generation = watcher.begin_sync().expect("sync generation");
     let watched_count = watcher
         .sync_watches_for_root(
             generation,
             Some(resolved_root),
             &[
-                "../escape".to_string(),
-                ".git".to_string(),
+                "missing-dir".to_string(),
+                "not-a-dir.txt".to_string(),
                 "healthy".to_string(),
             ],
         )
-        .expect("invalid individual entries must not abort healthy watch batch");
+        .expect("missing or non-directory entries must not abort healthy watch batch");
     assert_eq!(watched_count, 1);
     watcher.clear();
 }

@@ -337,8 +337,10 @@ impl WorkspaceDirectoryWatcher {
     }
 }
 
-/// Validates the retained watch targets through the shared workspace path boundary, skipping
-/// missing, non-directory, or unreadable individual directories without aborting healthy siblings.
+/// Validates the retained watch targets through the shared workspace path boundary. Rejects
+/// syntactically invalid caller paths (`..`, `.git`, absolute/drive prefixes) fail-fast, while
+/// skipping missing, non-directory, unreadable, or escaped on-disk targets without aborting
+/// healthy sibling watches.
 fn resolve_watch_paths(
     root: &Path,
     requested: &[String],
@@ -346,6 +348,14 @@ fn resolve_watch_paths(
     let canonical_root = canonicalize_workspace_root(root)?;
     let mut paths = HashMap::new();
     for relative_dir in requested.iter().take(MAX_WATCHED_DIRS) {
+        let trimmed = relative_dir.trim();
+        if !super::validate::is_root_relative_spec(trimmed)
+            && super::validate::parse_safe_relative_path(trimmed).is_none()
+        {
+            return Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath,
+            ));
+        }
         match resolve_workspace_directory_path(&canonical_root, Some(relative_dir)) {
             Ok(resolved) => {
                 paths.insert(resolved.canonical_path, resolved.relative_path);
