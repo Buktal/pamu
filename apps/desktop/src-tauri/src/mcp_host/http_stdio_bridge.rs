@@ -6,31 +6,26 @@
 //! `notifications/progress` heartbeats) and executes concurrent bounded forwards so
 //! `notifications/cancelled` propagates while long calls are in flight.
 
-use std::{
-    io,
-    sync::{Arc, RwLock},
-};
+use std::{io, sync::Arc};
 
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite, BufReader},
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    sync::{Semaphore, mpsc},
 };
 
 use crate::mcp_host::{
     bridge::JSONRPC_DISCONNECTED_CODE,
     framing::{
-        BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
-        MAX_INFLIGHT_PROXY_REQUESTS, format_scrubbed_http_error, read_bounded_http_text,
-        read_bounded_ndjson_line, write_ndjson_line,
+        BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, BoundedSseEventParser, HttpSessionRecoveryState,
+        MAX_BRIDGE_LINE_BYTES, MAX_INFLIGHT_PROXY_REQUESTS, PROXY_OUTBOUND_CHANNEL_CAPACITY,
+        acquire_permit_draining, format_scrubbed_http_error, is_read_only_mcp_method,
+        read_bounded_http_text, read_bounded_ndjson_line, write_ndjson_line,
     },
 };
 
 pub use pamu_provider_api::{PAMU_MCP_HTTP_PROXY_FLAG, PAMU_MCP_PROXY_TOKEN_ENV};
-
-/// Bounded outbound frame channel depth between concurrent HTTP forwarders and stdout writer.
-const PROXY_OUTBOUND_CHANNEL_CAPACITY: usize = 64;
 
 /// Validates that `raw_url` strictly targets IPv4 loopback `http://127.0.0.1:<port>/mcp...`
 /// without userinfo so the stdio proxy can never act as an SSRF relay.
@@ -106,7 +101,7 @@ where
     let client = pamu_platform::http::shared_loopback_same_origin_redirect_http_client();
     let mut buf_reader = BufReader::new(reader);
     let mut scratch = Vec::new();
-    let session_id: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
+    let session = Arc::new(HttpSessionRecoveryState::new());
     let permits = Arc::new(Semaphore::new(MAX_INFLIGHT_PROXY_REQUESTS));
     let (out_tx, mut out_rx) = mpsc::channel::<String>(PROXY_OUTBOUND_CHANNEL_CAPACITY);
 
@@ -133,10 +128,16 @@ where
                         continue;
                     }
                 };
+                let method = parsed.get("method").and_then(Value::as_str).map(str::to_string);
                 let is_handshake_barrier = matches!(
-                    parsed.get("method").and_then(Value::as_str),
+                    method.as_deref(),
                     Some("initialize" | "notifications/initialized")
                 );
+                if let Some(ref m) = method
+                    && is_handshake_barrier
+                {
+                    session.record_client_handshake(m, trimmed);
+                }
                 let request_id = parsed
                     .as_object()
                     .and_then(|map| map.get("id"))
@@ -146,7 +147,7 @@ where
                     client: client.clone(),
                     target_url: validated_url.clone(),
                     bearer_token: bearer_token.clone(),
-                    session_id: Arc::clone(&session_id),
+                    session: Arc::clone(&session),
                     out_tx: out_tx.clone(),
                 };
                 if is_handshake_barrier {
@@ -154,7 +155,8 @@ where
                     // and handshake completion finish strictly before subsequent calls dispatch.
                     let _permit =
                         acquire_permit_draining(&permits, &mut out_rx, &mut writer).await?;
-                    let barrier_fut = forward_single_frame(ctx, trimmed.to_string(), request_id);
+                    let barrier_fut =
+                        forward_single_frame(ctx, trimmed.to_string(), method, request_id);
                     tokio::pin!(barrier_fut);
                     loop {
                         tokio::select! {
@@ -176,7 +178,7 @@ where
                     let body = trimmed.to_string();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        forward_single_frame(ctx, body, request_id).await;
+                        forward_single_frame(ctx, body, method, request_id).await;
                     });
                 }
             }
@@ -190,42 +192,23 @@ where
     Ok(())
 }
 
-/// Acquires one concurrency permit while continuing to drain outbound frames onto `writer`,
-/// preventing circular wait when active tasks block on a full `out_tx` channel.
-async fn acquire_permit_draining<W: AsyncWrite + Unpin>(
-    permits: &Arc<Semaphore>,
-    out_rx: &mut mpsc::Receiver<String>,
-    writer: &mut W,
-) -> io::Result<OwnedSemaphorePermit> {
-    let acquire = Arc::clone(permits).acquire_owned();
-    tokio::pin!(acquire);
-    loop {
-        tokio::select! {
-            biased;
-            maybe_out = out_rx.recv() => {
-                if let Some(frame) = maybe_out {
-                    write_ndjson_line(writer, &frame).await?;
-                }
-            }
-            permit = &mut acquire => {
-                return permit.map_err(|_| io::Error::other("proxy semaphore closed"));
-            }
-        }
-    }
-}
-
 /// Shared state passed into each bounded concurrent HTTP proxy forward task.
 struct ProxyForwardContext {
     client: reqwest::Client,
     target_url: String,
     bearer_token: Option<String>,
-    session_id: Arc<RwLock<Option<String>>>,
+    session: Arc<HttpSessionRecoveryState>,
     out_tx: mpsc::Sender<String>,
 }
 
 /// Dispatches one JSON-RPC POST and streams JSON or SSE frames to `ctx.out_tx` immediately.
-async fn forward_single_frame(ctx: ProxyForwardContext, body: String, request_id: Option<Value>) {
-    if let Err(err) = stream_jsonrpc_http_post(&ctx, &body).await
+async fn forward_single_frame(
+    ctx: ProxyForwardContext,
+    body: String,
+    method: Option<String>,
+    request_id: Option<Value>,
+) {
+    if let Err(err) = stream_jsonrpc_http_post(&ctx, &body, method.as_deref()).await
         && let Some(id) = request_id
     {
         let error_frame = json!({
@@ -242,8 +225,12 @@ async fn forward_single_frame(ctx: ProxyForwardContext, body: String, request_id
     }
 }
 
-/// Sends one JSON-RPC payload to `ctx.target_url` and streams SSE `data:` frames incrementally.
-async fn stream_jsonrpc_http_post(ctx: &ProxyForwardContext, body: &str) -> Result<(), String> {
+/// Executes one loopback MCP HTTP POST with an explicit optional `Mcp-Session-Id`.
+async fn send_proxy_http_post(
+    ctx: &ProxyForwardContext,
+    session_id: Option<&str>,
+    body: &str,
+) -> Result<reqwest::Response, String> {
     let mut req = ctx
         .client
         .post(&ctx.target_url)
@@ -253,24 +240,95 @@ async fn stream_jsonrpc_http_post(ctx: &ProxyForwardContext, body: &str) -> Resu
     if let Some(token) = ctx.bearer_token.as_deref() {
         req = req.bearer_auth(token);
     }
-    let current_sid = ctx.session_id.read().expect("lock poisoned").clone();
-    if let Some(sid) = current_sid.as_deref() {
+    if let Some(sid) = session_id {
         req = req.header("Mcp-Session-Id", sid);
     }
-    let resp = tokio::time::timeout(BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, req.send())
+    tokio::time::timeout(BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, req.send())
         .await
         .map_err(|_| "Timed out waiting for loopback MCP HTTP headers".to_string())?
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| err.to_string())
+}
+
+/// Replays one cached handshake frame during 404 session recovery, discarding its response body.
+async fn replay_proxy_handshake_frame(
+    ctx: &ProxyForwardContext,
+    session_id: Option<String>,
+    body: String,
+) -> Result<Option<String>, String> {
+    let resp = send_proxy_http_post(ctx, session_id.as_deref(), &body).await?;
     let status = resp.status();
-    if let Some(next_sid) = resp
-        .headers()
+    let next_sid = extract_session_id(&resp);
+    let body_text = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES)
+        .await
+        .unwrap_or_default();
+    if !status.is_success() {
+        return Err(format_scrubbed_http_error(status, &body_text));
+    }
+    Ok(next_sid)
+}
+
+/// Extracts a non-empty `Mcp-Session-Id` response header if present.
+fn extract_session_id(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
         .get("mcp-session-id")
         .and_then(|val| val.to_str().ok())
         .map(str::trim)
         .filter(|val| !val.is_empty())
-    {
-        *ctx.session_id.write().expect("lock poisoned") = Some(next_sid.to_string());
+        .map(str::to_string)
+}
+
+/// Sends one JSON-RPC payload to `ctx.target_url`, recovering expired HTTP 404 sessions via
+/// single-flight re-handshake without silently replaying side-effecting tool calls.
+async fn stream_jsonrpc_http_post(
+    ctx: &ProxyForwardContext,
+    body: &str,
+    method: Option<&str>,
+) -> Result<(), String> {
+    let mut retried_readonly = false;
+    loop {
+        let (current_sid, current_gen) = ctx.session.current_session();
+        let send_sid = if method == Some("initialize") {
+            None
+        } else {
+            current_sid.as_deref()
+        };
+        let resp = send_proxy_http_post(ctx, send_sid, body).await?;
+        let status = resp.status();
+        let next_sid = extract_session_id(&resp);
+
+        if status == reqwest::StatusCode::NOT_FOUND
+            && send_sid.is_some()
+            && method != Some("initialize")
+            && !retried_readonly
+        {
+            drop(resp);
+            ctx.session
+                .reinitialize_on_404(current_gen, |sid, frame| {
+                    replay_proxy_handshake_frame(ctx, sid, frame)
+                })
+                .await
+                .map_err(|err| format!("HTTP 404 session re-handshake failed: {err}"))?;
+            if is_read_only_mcp_method(method) {
+                retried_readonly = true;
+                continue;
+            }
+            return Err(
+                "HTTP 404: MCP session expired and was re-initialized; verify side effects before retrying"
+                    .to_string(),
+            );
+        }
+
+        ctx.session.adopt_session_id(next_sid, current_gen);
+        return stream_proxy_response_body(ctx, resp).await;
     }
+}
+
+/// Streams a non-404 JSON or SSE HTTP response body onto `ctx.out_tx`.
+async fn stream_proxy_response_body(
+    ctx: &ProxyForwardContext,
+    resp: reqwest::Response,
+) -> Result<(), String> {
+    let status = resp.status();
     let content_type = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

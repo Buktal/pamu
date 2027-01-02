@@ -1643,6 +1643,7 @@ mod external_mcp_store_tests {
                     }],
                 }),
             },
+            |_| {},
         )
         .unwrap();
         assert!(!updated.enabled);
@@ -1660,8 +1661,8 @@ mod external_mcp_store_tests {
         assert_eq!(count_secret_entries(&secrets), 3);
 
         // Delete both servers -> zero secret entries remain in vault.
-        delete_user_external_mcp_server(&settings, &secrets, "corp-remote").unwrap();
-        delete_user_external_mcp_server(&settings, &secrets, &cloned.id).unwrap();
+        delete_user_external_mcp_server(&settings, &secrets, "corp-remote", |_| {}).unwrap();
+        delete_user_external_mcp_server(&settings, &secrets, &cloned.id, |_| {}).unwrap();
         assert_eq!(count_secret_entries(&secrets), 0);
 
         // Verify cloned auth config retained Bearer shape before deletion.
@@ -1836,6 +1837,7 @@ mod external_mcp_store_tests {
             &secrets,
             make_input("github", "secret-v1"),
             NativeMcpImportConflictStrategy::FailOnConflict,
+            |_| {},
         )
         .unwrap();
         assert!(!overwritten);
@@ -1857,6 +1859,7 @@ mod external_mcp_store_tests {
             &secrets,
             make_input("GitHub", "secret-should-not-stick"),
             NativeMcpImportConflictStrategy::FailOnConflict,
+            |_| {},
         )
         .unwrap_err();
         assert_eq!(
@@ -1874,6 +1877,7 @@ mod external_mcp_store_tests {
             &secrets,
             make_input("github", "secret-v2"),
             NativeMcpImportConflictStrategy::OverwriteExisting,
+            |_| {},
         )
         .unwrap();
         assert!(was_overwritten);
@@ -1893,6 +1897,7 @@ mod external_mcp_store_tests {
             &secrets,
             make_input("github-imported", "secret-v3"),
             NativeMcpImportConflictStrategy::FailOnConflict,
+            |_| {},
         )
         .unwrap();
         assert!(!renamed_overwritten);
@@ -2798,6 +2803,7 @@ mod external_mcp_store_tests {
                     },
                 )),
             },
+            |_| {},
         )
         .unwrap();
         let ExternalMcpTransportConfig::StreamableHttp(remote) = updated.transport else {

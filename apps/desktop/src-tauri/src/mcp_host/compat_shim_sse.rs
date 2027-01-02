@@ -2,7 +2,7 @@
 //! same-origin `event: endpoint` discovery, forwarding client JSON-RPC requests over `POST`,
 //! and normalizing `tools/list` responses arriving via SSE `event: message` or inline POST bodies.
 
-use std::{io, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use pamu_agent_runtime::extensions::is_same_origin;
@@ -12,7 +12,7 @@ use pamu_platform::http::{
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite, BufReader},
-    sync::mpsc,
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
 };
 
 use crate::mcp_host::{
@@ -22,8 +22,8 @@ use crate::mcp_host::{
     },
     framing::{
         BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
-        SameOriginRequestError, SseEvent, read_bounded_ndjson_line, send_same_origin_request,
-        write_ndjson_line,
+        MAX_INFLIGHT_PROXY_REQUESTS, PROXY_OUTBOUND_CHANNEL_CAPACITY, SameOriginRequestError,
+        SseEvent, read_bounded_ndjson_line, send_same_origin_request, write_ndjson_line,
     },
 };
 
@@ -144,27 +144,30 @@ async fn dispatch_legacy_sse_event(
     true
 }
 
-/// Dispatches one client NDJSON line over POST to the discovered legacy SSE message endpoint.
-async fn handle_sse_inbound_line<W: AsyncWrite + Unpin>(
-    trimmed: &str,
-    client: &reqwest::Client,
-    post_url: &reqwest::Url,
-    headers: &[(String, String)],
-    writer: &mut W,
-) -> io::Result<()> {
-    let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
-        return Ok(());
+/// Dispatches one client NDJSON line over POST to the discovered legacy SSE message endpoint,
+/// sending inline response frames or JSON-RPC `-32000` errors over `out_tx`.
+async fn forward_sse_inbound_line(
+    trimmed: String,
+    client: reqwest::Client,
+    post_url: reqwest::Url,
+    headers: Arc<[(String, String)]>,
+    out_tx: mpsc::Sender<String>,
+) {
+    let Ok(parsed) = serde_json::from_str::<Value>(&trimmed) else {
+        return;
     };
     let request_id = parsed
         .as_object()
         .and_then(|map| map.get("id"))
         .filter(|id| !id.is_null())
         .cloned();
-    match post_shim_http_frame(client, post_url, headers, None, trimmed).await {
+    match post_shim_http_frame(&client, &post_url, &headers, None, &trimmed).await {
         Ok((_, frames)) => {
             for frame in frames {
                 let out = normalize_json_string_for_antigravity(&frame);
-                write_ndjson_line(writer, &out).await?;
+                if out_tx.send(out).await.is_err() {
+                    return;
+                }
             }
         }
         Err(err) => {
@@ -178,16 +181,66 @@ async fn handle_sse_inbound_line<W: AsyncWrite + Unpin>(
                     }
                 });
                 if let Ok(encoded) = serde_json::to_string(&frame) {
-                    write_ndjson_line(writer, &encoded).await?;
+                    let _ = out_tx.send(encoded).await;
                 }
             }
         }
     }
-    Ok(())
 }
 
-/// Pumps NDJSON stdin/stdout over legacy MCP HTTP+SSE (`GET` + `event: endpoint` + `POST`),
-/// normalizing `tools/list` responses arriving via SSE or inline POST bodies.
+/// Acquires one POST concurrency permit while continuing to drain both outbound POST responses
+/// and inbound legacy SSE events onto `writer` so server-to-client requests never deadlock.
+async fn acquire_sse_permit_draining<W: AsyncWrite + Unpin>(
+    permits: &Arc<Semaphore>,
+    out_rx: &mut mpsc::Receiver<String>,
+    sse_rx: &mut mpsc::Receiver<SseStreamEvent>,
+    writer: &mut W,
+) -> io::Result<Option<OwnedSemaphorePermit>> {
+    let acquire = Arc::clone(permits).acquire_owned();
+    tokio::pin!(acquire);
+    loop {
+        tokio::select! {
+            biased;
+            maybe_out = out_rx.recv() => {
+                if let Some(frame) = maybe_out {
+                    write_ndjson_line(writer, &frame).await?;
+                }
+            }
+            sse_event = sse_rx.recv() => match sse_event {
+                Some(SseStreamEvent::Message(frame)) => {
+                    let out = normalize_json_string_for_antigravity(&frame);
+                    write_ndjson_line(writer, &out).await?;
+                }
+                Some(SseStreamEvent::Endpoint(_)) => {}
+                Some(SseStreamEvent::Closed(Some(err))) => return Err(io::Error::other(err)),
+                Some(SseStreamEvent::Closed(None)) | None => return Ok(None),
+            },
+            permit = &mut acquire => {
+                return permit
+                    .map(Some)
+                    .map_err(|_| io::Error::other("sse shim semaphore closed"));
+            }
+        }
+    }
+}
+
+/// Awaits the initial legacy SSE `event: endpoint` URL within `SSE_ENDPOINT_DISCOVERY_TIMEOUT`.
+async fn await_sse_endpoint_url(
+    rx: &mut mpsc::Receiver<SseStreamEvent>,
+) -> io::Result<reqwest::Url> {
+    match tokio::time::timeout(SSE_ENDPOINT_DISCOVERY_TIMEOUT, rx.recv()).await {
+        Ok(Some(SseStreamEvent::Endpoint(url))) => Ok(url),
+        Ok(Some(SseStreamEvent::Closed(Some(err)))) => Err(io::Error::other(err)),
+        Ok(_) => Err(io::Error::other("SSE stream ended before endpoint event")),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Timed out waiting for legacy SSE endpoint event",
+        )),
+    }
+}
+
+/// Pumps NDJSON stdin/stdout over legacy MCP HTTP+SSE (`GET` + `event: endpoint` + bounded
+/// concurrent `POST`), normalizing `tools/list` responses without deadlocking on server requests.
 pub async fn run_sse_compat_shim<R, W>(
     reader: R,
     mut writer: W,
@@ -216,46 +269,26 @@ where
         tx,
     ));
 
-    let post_url = match tokio::time::timeout(SSE_ENDPOINT_DISCOVERY_TIMEOUT, rx.recv()).await {
-        Ok(Some(SseStreamEvent::Endpoint(url))) => url,
-        Ok(Some(SseStreamEvent::Closed(Some(err)))) => {
+    let post_url = match await_sse_endpoint_url(&mut rx).await {
+        Ok(url) => url,
+        Err(err) => {
             pump_task.abort();
-            return Err(io::Error::other(err));
-        }
-        Ok(_) => {
-            pump_task.abort();
-            return Err(io::Error::other("SSE stream ended before endpoint event"));
-        }
-        Err(_) => {
-            pump_task.abort();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Timed out waiting for legacy SSE endpoint event",
-            ));
+            return Err(err);
         }
     };
 
     let mut buf_reader = BufReader::new(reader);
     let mut scratch = Vec::new();
+    let shared_headers: Arc<[(String, String)]> = Arc::from(headers.to_vec());
+    let permits = Arc::new(Semaphore::new(MAX_INFLIGHT_PROXY_REQUESTS));
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(PROXY_OUTBOUND_CHANNEL_CAPACITY);
 
     let result = loop {
         tokio::select! {
-            inbound = read_bounded_ndjson_line(&mut buf_reader, &mut scratch, MAX_BRIDGE_LINE_BYTES) => {
-                let Some(raw_line) = (match inbound { Ok(v) => v, Err(err) => break Err(err) }) else {
-                    break Ok(());
-                };
-                let trimmed = raw_line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if let Err(err) = handle_sse_inbound_line(
-                    trimmed,
-                    &client,
-                    &post_url,
-                    headers,
-                    &mut writer,
-                )
-                .await
+            biased;
+            maybe_out = out_rx.recv() => {
+                if let Some(frame) = maybe_out
+                    && let Err(err) = write_ndjson_line(&mut writer, &frame).await
                 {
                     break Err(err);
                 }
@@ -270,9 +303,46 @@ where
                 Some(SseStreamEvent::Endpoint(_)) => {}
                 Some(SseStreamEvent::Closed(Some(err))) => break Err(io::Error::other(err)),
                 Some(SseStreamEvent::Closed(None)) | None => break Ok(()),
+            },
+            inbound = read_bounded_ndjson_line(&mut buf_reader, &mut scratch, MAX_BRIDGE_LINE_BYTES) => {
+                let Some(raw_line) = (match inbound { Ok(v) => v, Err(err) => break Err(err) }) else {
+                    break Ok(());
+                };
+                let trimmed = raw_line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let permit = match acquire_sse_permit_draining(
+                    &permits,
+                    &mut out_rx,
+                    &mut rx,
+                    &mut writer,
+                )
+                .await
+                {
+                    Ok(Some(p)) => p,
+                    Ok(None) => break Ok(()),
+                    Err(err) => break Err(err),
+                };
+                let body = trimmed.to_string();
+                let post_client = client.clone();
+                let target_url = post_url.clone();
+                let req_headers = Arc::clone(&shared_headers);
+                let frame_tx = out_tx.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    forward_sse_inbound_line(body, post_client, target_url, req_headers, frame_tx)
+                        .await;
+                });
             }
         }
     };
+    drop(out_tx);
+    if result.is_ok() {
+        while let Some(frame) = out_rx.recv().await {
+            write_ndjson_line(&mut writer, &frame).await?;
+        }
+    }
     pump_task.abort();
     result
 }

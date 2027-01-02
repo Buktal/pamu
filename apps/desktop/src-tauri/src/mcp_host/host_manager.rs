@@ -276,6 +276,11 @@ impl LocalMcpHost {
             .map(|running| running.server.status().clone())
     }
 
+    /// Returns the currently recorded bound port for external HTTP Listener B, if active.
+    pub fn external_bound_port(&self) -> Option<u16> {
+        *self.external_bound_port.lock().expect("lock poisoned")
+    }
+
     /// Returns the latest external HTTP bind/auth error recorded during `sync_external_http`, if any.
     pub fn last_external_http_error(&self) -> Option<ExternalHttpError> {
         self.last_http_error.lock().expect("lock poisoned").clone()
@@ -306,7 +311,13 @@ impl LocalMcpHost {
             return Ok(None);
         }
 
-        let hydrated_token = self.hydrate_external_token(&cfg).await?;
+        let hydrated_token = match self.hydrate_external_token(&cfg).await {
+            Ok(token) => token,
+            Err(err) => {
+                self.stop_external_http().await;
+                return Err(err);
+            }
+        };
         let (status, port_to_persist) = {
             let mut running_slot = self.external_http.lock().await;
 
@@ -331,6 +342,9 @@ impl LocalMcpHost {
 
             if let Some(previous) = running_slot.take() {
                 self.clear_teardown_handle();
+                *self.external_bound_port.lock().expect("lock poisoned") = None;
+                self.set_external_http_active(false);
+                previous.verifier.disable();
                 previous.server.shutdown(Duration::from_secs(2)).await;
             }
 
@@ -338,7 +352,7 @@ impl LocalMcpHost {
                 Some(token) => SingleExternalTokenVerifier::require_token(token),
                 None => SingleExternalTokenVerifier::loopback_open(),
             });
-            let server = ExternalHttpServer::start_with_verifier(
+            let server = match ExternalHttpServer::start_with_verifier(
                 Arc::clone(&self.core),
                 cfg.http_bind_mode,
                 cfg.http_port,
@@ -346,7 +360,15 @@ impl LocalMcpHost {
                 None,
                 self.parent_shutdown.clone(),
             )
-            .await?;
+            .await
+            {
+                Ok(server) => server,
+                Err(err) => {
+                    *self.external_bound_port.lock().expect("lock poisoned") = None;
+                    self.set_external_http_active(false);
+                    return Err(err);
+                }
+            };
             let status = server.status().clone();
 
             self.install_teardown_handle(&server, &verifier);
@@ -366,28 +388,33 @@ impl LocalMcpHost {
         };
 
         if let Some(bound_port) = port_to_persist {
-            let settings = Arc::clone(&self.settings);
-            match tokio::task::spawn_blocking(move || {
-                settings.update(|desktop| {
-                    desktop.local_mcp.http_port = Some(bound_port);
-                })
-            })
-            .await
-            {
-                Ok(Ok(_)) => {}
-                Ok(Err(err)) => {
-                    log::warn!(
-                        "failed to persist auto-allocated local MCP HTTP port {bound_port}: {err:?}"
-                    );
-                }
-                Err(err) => {
-                    log::warn!(
-                        "settings persistence task aborted while saving local MCP HTTP port {bound_port}: {err}"
-                    );
-                }
-            }
+            self.persist_allocated_external_http_port(bound_port).await;
         }
         Ok(Some(status))
+    }
+
+    /// Persists an auto-allocated external MCP HTTP port into `settings.json` off the async worker.
+    async fn persist_allocated_external_http_port(&self, bound_port: u16) {
+        let settings = Arc::clone(&self.settings);
+        match tokio::task::spawn_blocking(move || {
+            settings.update(|desktop| {
+                desktop.local_mcp.http_port = Some(bound_port);
+            })
+        })
+        .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                log::warn!(
+                    "failed to persist auto-allocated local MCP HTTP port {bound_port}: {err:?}"
+                );
+            }
+            Err(err) => {
+                log::warn!(
+                    "settings persistence task aborted while saving local MCP HTTP port {bound_port}: {err}"
+                );
+            }
+        }
     }
 
     /// Rebinds external HTTP Listener B onto a freshly allocated free port and persists it.

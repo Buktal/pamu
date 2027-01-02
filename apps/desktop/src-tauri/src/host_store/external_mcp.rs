@@ -269,15 +269,20 @@ fn create_user_external_mcp_server_locked(
     Ok((saved, effects))
 }
 
-/// Updates an existing user-level external MCP server with 3-state secret patch semantics.
-/// Rolls back newly minted `sec_*` entries on failure and deletes obsolete ones only after commit.
+/// Updates an existing user-level external MCP server with 3-state secret patch semantics and
+/// invokes `on_committed` synchronously while holding `settings.lock_mutation()` so OAuth
+/// revocation cannot race stale saves.
 pub fn update_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateExternalMcpServerInput,
+    on_committed: impl FnOnce(&str),
 ) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
     run_locked_host_mutation(settings, |mutation_guard| {
-        update_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)
+        let (saved, effects) =
+            update_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)?;
+        on_committed(&saved.id);
+        Ok((saved, effects))
     })
 }
 
@@ -347,12 +352,13 @@ fn update_user_external_mcp_server_locked(
 }
 
 /// Imports a prepared native MCP server into user-level external MCP storage atomically under
-/// the host transaction lock, handling same-name conflicts via `FailOnConflict` or `OverwriteExisting`.
+/// `settings.lock_mutation()`, invoking `on_committed` synchronously when overwriting an existing entry.
 pub fn import_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
     conflict_strategy: NativeMcpImportConflictStrategy,
+    on_committed: impl FnOnce(&str),
 ) -> Result<(ExternalMcpServerConfig, bool, HostConfigEffects), ExternalMcpStoreError> {
     run_locked_host_mutation(settings, |mutation_guard| {
         let target_name = input.name.trim().to_string();
@@ -381,6 +387,7 @@ pub fn import_user_external_mcp_server(
                             transport: Some(input.transport),
                         },
                     )?;
+                    on_committed(&updated.id);
                     Ok((updated, true, effects))
                 }
             },
@@ -464,11 +471,13 @@ pub fn clone_user_external_mcp_server(
     Ok((saved, effects))
 }
 
-/// Deletes a user-level external MCP server and removes all `sec_*` vault entries it owned.
+/// Deletes a user-level external MCP server, removes all owned `sec_*` vault entries, and invokes
+/// `on_committed` synchronously while holding `settings.lock_mutation()`.
 pub fn delete_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     server_id: &str,
+    on_committed: impl FnOnce(&str),
 ) -> Result<HostConfigEffects, ExternalMcpStoreError> {
     execute_locked_settings_mutation(settings, || {
         let (_, owned_refs) =
@@ -482,6 +491,7 @@ pub fn delete_user_external_mcp_server(
                 Ok(existing.owned_secret_refs())
             })?;
         let _ = secrets.delete_many(&owned_refs);
+        on_committed(server_id);
         Ok(HostConfigEffects::default().notify_external_mcp(server_id))
     })
 }
