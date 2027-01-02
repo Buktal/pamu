@@ -18,15 +18,15 @@ export {
   validateExternalMcpDraft,
 } from "./mcpHelpers";
 export {
-  EMPTY_MCP_SECRET_SNAPSHOT,
-  MCP_MASKED_SECRET_SENTINEL,
-  parseMaskedMcpSnippetToDraft,
-  parseMcpJsonSnippet,
-  serializeMcpDraftToMaskedJson,
-} from "./mcpJsonPaste";
-export {
   buildNativeImportRequest,
   deriveNativeImportConflictContext,
   NativeMcpImportDialogBody,
   suggestUniqueNativeImportName,
 } from "./NativeMcpImportDialog";
+export {
+  EMPTY_MCP_SECRET_SNAPSHOT,
+  MCP_MASKED_SECRET_SENTINEL,
+  parseMaskedMcpSnippetToDraft,
+  parseMcpJsonSnippet,
+  serializeMcpDraftToMaskedJson,
+} from "./paste";

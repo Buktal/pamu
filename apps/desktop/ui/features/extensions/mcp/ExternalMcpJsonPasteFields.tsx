@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   AppTextarea,
+  FormField,
   FormFieldDescription,
   FormFieldLabel,
 } from "@/components/FormField";
@@ -15,7 +16,7 @@ import {
   MAX_MCP_JSON_PASTE_BYTES,
   MAX_MCP_JSON_PASTE_SERVERS,
   type McpJsonPasteParseResult,
-} from "./mcpJsonPaste";
+} from "./paste";
 
 export type ExternalMcpBatchCreateResult =
   | { status: "busy" }
@@ -149,7 +150,7 @@ export function JsonPasteFields({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5">
+      <FormField className="gap-1.5">
         <FormFieldLabel htmlFor="mcp-form-json">
           {mode === "edit"
             ? t("externalMcp.form.editJsonLabel")
@@ -174,7 +175,7 @@ export function JsonPasteFields({
               ? t("externalMcp.form.maskedSecretNotice")
               : t("externalMcp.form.smartPasteHint")}
         </FormFieldDescription>
-      </div>
+      </FormField>
 
       {parsedPreview?.ok && (
         <div

@@ -31,6 +31,7 @@ import { extractErrorMessage } from "@/i18n";
 import {
   appToast,
   EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  type NoticeErrorKey,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
 } from "@/state";
 import type { ExternalMcpBatchCreateResult } from "./ExternalMcpJsonPasteFields";
@@ -77,12 +78,16 @@ async function runTrackedServerIdAction(
   serverId: string,
   setIds: React.Dispatch<React.SetStateAction<Set<string>>>,
   operation: () => Promise<void>,
+  fallbackErrorKey: NoticeErrorKey = "errors.saveSettingsFailed",
+  shouldSuppressError?: () => boolean,
 ): Promise<void> {
   setIds((prev) => new Set(prev).add(serverId));
   try {
     await operation();
   } catch (error) {
-    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    if (!shouldSuppressError?.()) {
+      appToast.errorFromUnknown(error, fallbackErrorKey);
+    }
   } finally {
     setIds((prev) => {
       const next = new Set(prev);
@@ -166,25 +171,42 @@ async function executeBatchServerCreate(params: {
 function buildOAuthActionHandlers(params: {
   t: TFunction;
   setSigningInIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  cancelledOAuthIdsRef: React.RefObject<Set<string>>;
   runBusyMutation: (operation: () => Promise<void>) => Promise<void>;
   invalidateAll: () => Promise<void>;
 }) {
-  const { t, setSigningInIds, runBusyMutation, invalidateAll } = params;
+  const {
+    t,
+    setSigningInIds,
+    cancelledOAuthIdsRef,
+    runBusyMutation,
+    invalidateAll,
+  } = params;
   return {
-    handleOAuthSignIn: (server: McpServerState) =>
-      runTrackedServerIdAction(server.id, setSigningInIds, async () => {
-        await startExternalMcpOAuthLogin(server.id);
-        appToast.success(
-          t("externalMcp.oauth.signInSuccess", { name: server.name }),
-        );
-        await invalidateAll();
-      }),
+    handleOAuthSignIn: (server: McpServerState) => {
+      cancelledOAuthIdsRef.current.delete(server.id);
+      return runTrackedServerIdAction(
+        server.id,
+        setSigningInIds,
+        async () => {
+          await startExternalMcpOAuthLogin(server.id);
+          appToast.success(
+            t("externalMcp.oauth.signInSuccess", { name: server.name }),
+          );
+          await invalidateAll();
+        },
+        "errors.refreshExtensionsFailed",
+        () => cancelledOAuthIdsRef.current.delete(server.id),
+      );
+    },
     handleOAuthCancelSignIn: async (server: McpServerState) => {
+      cancelledOAuthIdsRef.current.add(server.id);
       try {
         await cancelExternalMcpOAuthLogin(server.id);
         await invalidateAll();
       } catch (error) {
-        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        cancelledOAuthIdsRef.current.delete(server.id);
+        appToast.errorFromUnknown(error, "errors.refreshExtensionsFailed");
       }
     },
     handleOAuthSignOut: (server: McpServerState) =>
@@ -270,14 +292,19 @@ function buildServerMutationHandlers(params: {
         await invalidateAll();
       }),
     handleProbe: (server: McpServerState) =>
-      runTrackedServerIdAction(server.id, params.setProbingIds, async () => {
-        await probeExternalMcp({
-          serverId: server.id,
-          workspaceId: scope.validWorkspaceId,
-          worktreePath: null,
-        });
-        await scope.refresh();
-      }),
+      runTrackedServerIdAction(
+        server.id,
+        params.setProbingIds,
+        async () => {
+          await probeExternalMcp({
+            serverId: server.id,
+            workspaceId: scope.validWorkspaceId,
+            worktreePath: null,
+          });
+          await scope.refresh();
+        },
+        "errors.refreshExtensionsFailed",
+      ),
   };
 }
 
@@ -304,6 +331,7 @@ export function useExternalMcpSectionController() {
   const [signingInIds, setSigningInIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const cancelledOAuthIdsRef = useRef<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
@@ -357,6 +385,7 @@ export function useExternalMcpSectionController() {
   const oauth = buildOAuthActionHandlers({
     t,
     setSigningInIds,
+    cancelledOAuthIdsRef,
     runBusyMutation,
     invalidateAll,
   });

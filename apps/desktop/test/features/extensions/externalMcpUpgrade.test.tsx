@@ -29,7 +29,7 @@ import {
   serializeMcpDraftToMaskedJson,
 } from "@/features/extensions/mcp";
 import { formatMcpJsonPasteError } from "@/features/extensions/mcp/ExternalMcpJsonPasteFields";
-import { resolveMaskedCreateBatch } from "@/features/extensions/mcp/mcpJsonPaste";
+import { resolveMaskedCreateBatch } from "@/features/extensions/mcp/paste";
 import i18n from "@/i18n";
 
 afterEach(async () => {
@@ -963,6 +963,69 @@ describe("External MCP OAuth inline sign-in/sign-out & zero healthy-state noise"
     expect(oauthParsed.ok).toBe(true);
     if (oauthParsed.ok) {
       expect(oauthParsed.servers[0]?.sensitiveFieldCount).toBe(1);
+    }
+
+    // 4. Clearing a stored masked env var or header to "" in JSON sets secretAction = "clear".
+    const clearedStdio = parseMaskedMcpSnippetToDraft({
+      rawInput: stdioJson.replace(MCP_MASKED_SECRET_SENTINEL, ""),
+      snapshot: stdioSnap,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(clearedStdio.ok).toBe(true);
+    if (clearedStdio.ok) {
+      expect(clearedStdio.draft.envRows[0]?.sensitive).toBe(true);
+      expect(clearedStdio.draft.envRows[0]?.secretAction).toBe("clear");
+      expect(clearedStdio.draft.envRows[0]?.value).toBe("");
+    }
+
+    const customRemote = draftFromExternalMcpConfig({
+      id: "remote-clear",
+      name: "remote-clear",
+      enabled: true,
+      transport: {
+        type: "streamable_http",
+        url: "https://mcp.example.com/mcp",
+        auth: { kind: "custom_headers" },
+        headers: [
+          {
+            name: "X-Api-Key",
+            sensitive: true,
+            value: null,
+            secretRef: "sec_hdr_1",
+          },
+        ],
+      },
+    });
+    const { json: remoteJson, snapshot: remoteSnap } =
+      serializeMcpDraftToMaskedJson(customRemote);
+    const clearedRemote = parseMaskedMcpSnippetToDraft({
+      rawInput: remoteJson.replace(MCP_MASKED_SECRET_SENTINEL, ""),
+      snapshot: remoteSnap,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(clearedRemote.ok).toBe(true);
+    if (clearedRemote.ok) {
+      expect(clearedRemote.draft.headerRows[0]?.sensitive).toBe(true);
+      expect(clearedRemote.draft.headerRows[0]?.secretAction).toBe("clear");
+      expect(clearedRemote.draft.headerRows[0]?.value).toBe("");
+    }
+
+    // 5. `claude mcp add --client-id <id>` configures OAuth when no explicit auth is present.
+    const cliOAuth = parseMcpJsonSnippet(
+      "claude mcp add --transport http --client-id my-oauth-client linear https://mcp.linear.app/mcp",
+    );
+    expect(cliOAuth.ok).toBe(true);
+    if (cliOAuth.ok) {
+      expect(cliOAuth.servers[0]?.input.transport).toMatchObject({
+        type: "streamable_http",
+        url: "https://mcp.linear.app/mcp",
+        auth: {
+          kind: "oauth",
+          clientId: "my-oauth-client",
+        },
+      });
     }
   });
 });
