@@ -16,6 +16,7 @@ pub mod scheduled_tasks;
 pub mod startup;
 pub mod subscriptions;
 pub mod tray;
+pub mod wake_monitor;
 pub mod window;
 
 #[cfg(test)]

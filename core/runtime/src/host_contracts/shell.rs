@@ -109,6 +109,15 @@ pub struct ScheduledTasksChangedEvent {
     pub task_id: Option<Uuid>,
 }
 
+/// Lightweight non-sensitive payload emitted on `pamu://host-wake` after an OS sleep/wake clock jump.
+/// Drives local relative-time and cached countdown recomputation without network or CLI polling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostWakeEvent {
+    pub wall_time_ms: i64,
+    pub sleep_delta_ms: i64,
+}
+
 /// Operating system family reported by the desktop host in diagnostics and About metadata.
 /// Serialized in lowercase to match renderer platform branching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

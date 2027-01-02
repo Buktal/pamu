@@ -33,6 +33,10 @@ import {
   useSettingsStore,
 } from "@/state";
 import { useShellRuntime } from "./lifecycle/shellRuntime";
+import {
+  resolveWindowTitleContext,
+  useWindowTitleSync,
+} from "./lifecycle/windowAttentionSync";
 import { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
 
 const EMPTY_ARCHIVED_THREADS: readonly Thread[] = [];
@@ -131,11 +135,15 @@ function useShellOnboardingState(
   };
 }
 
-// Coordinates shell-level background prefetching, runtime subscriptions, git sync, and external file sync.
+// Coordinates shell-level background prefetching, runtime subscriptions, window title sync, git sync, and external file sync.
 function useShellExecutionRootEffects(params: {
   instances: ReturnType<typeof useProviderInstances>["instances"];
   hydrated: boolean;
   workspacesReady: boolean;
+  activeView: ReturnType<typeof useNavigationStore.getState>["activeView"];
+  showOnboarding: boolean;
+  projectedActiveThread: Thread | null;
+  activeThreadWorkspace: Workspace | null;
   activeSidePaneWorkspace: Workspace | null;
   activeExecutionRoot: ReturnType<typeof deriveExecutionRootContext>;
   canShowSidePane: boolean;
@@ -144,6 +152,10 @@ function useShellExecutionRootEffects(params: {
     instances,
     hydrated,
     workspacesReady,
+    activeView,
+    showOnboarding,
+    projectedActiveThread,
+    activeThreadWorkspace,
     activeSidePaneWorkspace,
     activeExecutionRoot,
     canShowSidePane,
@@ -165,10 +177,34 @@ function useShellExecutionRootEffects(params: {
     activeExecutionRoot,
     canShowTerminal: canShowSidePane,
   });
+  useWindowTitleSync(
+    resolveWindowTitleContext({
+      activeView,
+      showOnboarding,
+      activeThread: projectedActiveThread,
+      activeWorkspace: activeThreadWorkspace,
+    }),
+  );
   useNarrowViewportAutoCollapse();
   const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
   useWorkspaceFileExternalSync(activeExecutionRoot);
   return { handleToggleTerminal, gitStatusByPath };
+}
+
+// Resolves the live structural projection and active/archived thread record for the primary stage.
+function useStageActiveThread(
+  stageThreadId: string | null,
+  threads: readonly Thread[],
+) {
+  const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
+  const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
+  const projectedArchivedThreads = useMemo(
+    () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
+    [projectedThread],
+  );
+  const activeThread = useActiveThread(threads, projectedArchivedThreads);
+  const projectedActiveThread = projectedThread ?? activeThread;
+  return { activeThreadProjection, activeThread, projectedActiveThread };
 }
 
 // Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
@@ -227,14 +263,8 @@ export function useAppShellStage() {
 
   const stageThreadId =
     activeView === "home" && !showOnboarding ? activeThreadId : null;
-  const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
-  const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
-  const projectedArchivedThreads = useMemo(
-    () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
-    [projectedThread],
-  );
-  const activeThread = useActiveThread(threads, projectedArchivedThreads);
-  const projectedActiveThread = projectedThread ?? activeThread;
+  const { activeThreadProjection, activeThread, projectedActiveThread } =
+    useStageActiveThread(stageThreadId, threads);
   const { activeThreadWorkspace, activeSidePaneWorkspace } =
     resolveStageWorkspaces(
       workspaces,
@@ -255,6 +285,10 @@ export function useAppShellStage() {
       instances,
       hydrated,
       workspacesReady: !workspacesLoading,
+      activeView,
+      showOnboarding,
+      projectedActiveThread,
+      activeThreadWorkspace,
       activeSidePaneWorkspace,
       activeExecutionRoot,
       canShowSidePane,

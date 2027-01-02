@@ -12,6 +12,7 @@ import {
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
+  HOST_WAKE_EVENT,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   PROVIDER_AUTH_CHANGED_EVENT,
@@ -152,6 +153,8 @@ import {
   reloadBrowserPreview,
   resetLocalData,
   restoreDatabaseSnapshot,
+  setUnreadBadge,
+  setWindowTitle,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
   testProviderConnection,
@@ -269,6 +272,10 @@ describe("generated IPC bindings dispatch coverage", () => {
     await checkForUpdates();
     await downloadUpdate();
     await installUpdateAndRestart({ confirmed: true });
+    await setUnreadBadge(3);
+    await setUnreadBadge(0);
+    await setWindowTitle("Active Thread");
+    await setWindowTitle(null);
 
     const commands = fake.invokes.map((entry) => entry.command);
     expect(commands).toEqual(
@@ -315,6 +322,8 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_check_for_updates",
         "shell_download_update",
         "shell_install_update_and_restart",
+        "shell_set_unread_badge",
+        "shell_set_window_title",
       ]),
     );
     const openEditorUser = fake.invokes.find(
@@ -692,7 +701,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 15 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 16 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -710,6 +719,10 @@ describe("generated IPC bindings dispatch coverage", () => {
       {
         name: GIT_CHANGED_EVENT,
         payload: { workspaceId: "ws-1", revision: 1 },
+      },
+      {
+        name: HOST_WAKE_EVENT,
+        payload: { wallTimeMs: 1_750_000_600_000, sleepDeltaMs: 600_000 },
       },
       { name: MENU_ACTION_EVENT, payload: "open-settings" },
       {

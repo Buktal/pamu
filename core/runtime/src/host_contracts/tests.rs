@@ -112,3 +112,22 @@ fn local_mcp_settings_enforces_bounds_lan_token_and_secret_ref_clearing() {
     assert!(!lan_valid.http_enabled);
     assert!(lan_valid.normalize_and_validate().is_ok());
 }
+
+/// Verifies `HostWakeEvent` serializes with camelCase wall-clock and sleep-delta fields.
+#[test]
+fn serializes_host_wake_event_wire_payload() {
+    let event = super::HostWakeEvent {
+        wall_time_ms: 1_750_000_600_000,
+        sleep_delta_ms: 600_000,
+    };
+    let value = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "wallTimeMs": 1_750_000_600_000_i64,
+            "sleepDeltaMs": 600_000_i64,
+        })
+    );
+    let round_trip: super::HostWakeEvent = serde_json::from_value(value).unwrap();
+    assert_eq!(round_trip, event);
+}

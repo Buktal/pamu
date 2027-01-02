@@ -2486,3 +2486,320 @@ mod background_and_cli_lifecycle_tests {
         assert!(triggered.load(Ordering::Acquire));
     }
 }
+
+mod wake_monitor_tests {
+    use std::{
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_agent_runtime::{
+        AUTO_UPDATE_CHECK_INTERVAL_MS, HostWakeEvent, RuntimeBuilder,
+        scheduled_tasks::{
+            CreateScheduledTaskInput, ScheduledTaskDestinationMode, ScheduledTaskWorktreeConfig,
+            TaskSchedule,
+        },
+    };
+    use pamu_provider_api::{
+        PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderDescription, ProviderError, ProviderFuture, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::{
+        scheduled_tasks::run_scheduled_task_loop,
+        wake_monitor::{HostWakeMonitor, WAKE_JUMP_THRESHOLD_MS, detect_wake_jump_ms},
+    };
+    use crate::updater::{
+        policy::is_periodic_update_check_overdue, service::run_periodic_check_loop,
+    };
+
+    /// Stub provider adapter counting probe invocations so tests assert zero wake quota polling.
+    struct ZeroProbeStubAdapter {
+        probe_calls: Arc<AtomicUsize>,
+    }
+
+    impl ProviderAdapter for ZeroProbeStubAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "claude",
+                name: "Claude Stub",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities::default(),
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            self.probe_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async {
+                Err(ProviderError::ConnectionFailed(
+                    "stub adapter does not spawn".into(),
+                ))
+            })
+        }
+    }
+
+    /// Verifies exact boundary conditions for monotonic-vs-wall-clock sleep/wake jump detection.
+    #[test]
+    fn detect_wake_jump_ms_enforces_exact_threshold_and_ignores_normal_or_backward_steps() {
+        assert_eq!(detect_wake_jump_ms(30_000, 30_000), None);
+        assert_eq!(detect_wake_jump_ms(60_000, 30_000), None);
+        assert_eq!(
+            detect_wake_jump_ms(30_000 + WAKE_JUMP_THRESHOLD_MS + 1, 30_000),
+            Some(WAKE_JUMP_THRESHOLD_MS + 1)
+        );
+        assert_eq!(detect_wake_jump_ms(-60_000, 30_000), None);
+        assert_eq!(detect_wake_jump_ms(3_600_000, 30_000), Some(3_570_000));
+    }
+
+    /// Shared test fixture bundling deterministic wall/monotonic clocks, monitor, and services.
+    struct WakeMonitorFixture {
+        _temp: tempfile::TempDir,
+        services: pamu_agent_runtime::RuntimeServices,
+        probe_calls: Arc<AtomicUsize>,
+        wall_ms: Arc<AtomicI64>,
+        mono_offset_ms: Arc<AtomicI64>,
+        monitor: HostWakeMonitor,
+        emitted_events: Arc<Mutex<Vec<HostWakeEvent>>>,
+        task_id: uuid::Uuid,
+        base_wall_ms: i64,
+        task_due_ms: i64,
+    }
+
+    /// Builds a deterministic runtime + scheduled task + `HostWakeMonitor` fixture.
+    async fn build_wake_monitor_fixture() -> WakeMonitorFixture {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace_dir = temp.path().join("workspace");
+        std::fs::create_dir_all(&workspace_dir).unwrap();
+        let db_path = temp.path().join("agent.sqlite3");
+
+        let probe_calls = Arc::new(AtomicUsize::new(0));
+        let services = RuntimeBuilder::new(
+            &db_path,
+            vec![Arc::new(ZeroProbeStubAdapter {
+                probe_calls: Arc::clone(&probe_calls),
+            }) as Arc<dyn ProviderAdapter>],
+        )
+        .build_services()
+        .unwrap();
+        let workspace = services
+            .runtime
+            .register_workspace(workspace_dir)
+            .await
+            .unwrap();
+
+        let base_wall_ms = pamu_agent_runtime::now_epoch_millis();
+        let base_mono = Instant::now();
+        let wall_ms = Arc::new(AtomicI64::new(base_wall_ms));
+        let mono_offset_ms = Arc::new(AtomicI64::new(0));
+        let task_due_ms = base_wall_ms + 2 * 60 * 60 * 1000;
+        let task = services
+            .scheduled_tasks
+            .create(CreateScheduledTaskInput {
+                workspace_id: workspace.id,
+                title: "Post-wake check".into(),
+                prompt: "Run smoke check".into(),
+                rich_prompt_json: None,
+                references: Vec::new(),
+                schedule: TaskSchedule::Once {
+                    run_at_ms: task_due_ms,
+                },
+                destination_mode: ScheduledTaskDestinationMode::FreshSession,
+                worktree_config: ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                instance_id: "claude".into(),
+                model_id: None,
+                reasoning_effort: None,
+                permission_mode: PermissionMode::ReadOnly,
+                gate_command: None,
+                enabled: true,
+            })
+            .await
+            .unwrap();
+
+        let emitted_events = Arc::new(Mutex::new(Vec::new()));
+        let (clock_wall, clock_mono) = (Arc::clone(&wall_ms), Arc::clone(&mono_offset_ms));
+        let observer_events = Arc::clone(&emitted_events);
+        let monitor = HostWakeMonitor::with_clock(
+            Arc::new(move || {
+                let w = clock_wall.load(Ordering::SeqCst);
+                let m = base_mono
+                    + Duration::from_millis(clock_mono.load(Ordering::SeqCst).max(0) as u64);
+                (w, m)
+            }),
+            Arc::new(move |ev| observer_events.lock().expect("lock").push(ev)),
+        );
+
+        WakeMonitorFixture {
+            _temp: temp,
+            services,
+            probe_calls,
+            wall_ms,
+            mono_offset_ms,
+            monitor,
+            emitted_events,
+            task_id: task.id,
+            base_wall_ms,
+            task_due_ms,
+        }
+    }
+
+    /// Spawns a test updater periodic+wake consumer tracking check invocations.
+    fn spawn_test_updater_consumer(
+        monitor: &HostWakeMonitor,
+        shutdown: CancellationToken,
+        base_wall_ms: i64,
+    ) -> (
+        tokio::task::JoinHandle<()>,
+        Arc<AtomicUsize>,
+        Arc<tokio::sync::Notify>,
+    ) {
+        let updater_interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+        let auto_check = Arc::new(AtomicBool::new(true));
+        let last_check = Arc::new(AtomicI64::new(base_wall_ms));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let handle = tokio::spawn({
+            let (checks, notify) = (Arc::clone(&checks), Arc::clone(&notify));
+            let wake_rx = monitor.subscribe();
+            run_periodic_check_loop(
+                Duration::from_millis(5),
+                Duration::from_secs(3600),
+                shutdown,
+                wake_rx,
+                || false,
+                || false,
+                move |wake_wall_ms| {
+                    is_periodic_update_check_overdue(
+                        auto_check.load(Ordering::SeqCst),
+                        Some(last_check.load(Ordering::SeqCst)),
+                        wake_wall_ms,
+                        updater_interval_ms,
+                    )
+                },
+                move || {
+                    let (checks, notify) = (Arc::clone(&checks), Arc::clone(&notify));
+                    async move {
+                        checks.fetch_add(1, Ordering::SeqCst);
+                        notify.notify_one();
+                    }
+                },
+            )
+        });
+        (handle, checks, notify)
+    }
+
+    /// Verifies one shared `HostWakeMonitor` coordinates scheduled-task wake settlement, stale
+    /// (>6h) updater checks, and frontend `HostWakeEvent` emission with zero background quota probes.
+    #[tokio::test]
+    async fn shared_wake_monitor_notifies_scheduled_tasks_stale_updater_and_frontend_without_quota_probes()
+     {
+        let fx = build_wake_monitor_fixture().await;
+        let shutdown = CancellationToken::new();
+        let sched_task = tokio::spawn({
+            let (scheduled_tasks, monitor, shutdown, wall_ms) = (
+                fx.services.scheduled_tasks.clone(),
+                fx.monitor.clone(),
+                shutdown.clone(),
+                Arc::clone(&fx.wall_ms),
+            );
+            async move {
+                run_scheduled_task_loop(
+                    scheduled_tasks,
+                    monitor,
+                    shutdown,
+                    Duration::from_millis(15),
+                    Duration::from_secs(3600),
+                    move || wall_ms.load(Ordering::SeqCst),
+                )
+                .await;
+            }
+        });
+        let (updater_task, updater_checks, updater_notify) =
+            spawn_test_updater_consumer(&fx.monitor, shutdown.clone(), fx.base_wall_ms);
+
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // Normal 30s tick must NOT emit any wake signal or trigger consumers.
+        fx.wall_ms.fetch_add(30_000, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        assert!(fx.monitor.check_now().is_none());
+        assert!(fx.emitted_events.lock().unwrap().is_empty());
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 0);
+
+        // 2-hour sleep (< 6h updater interval): settles due task + emits wake, skips updater check.
+        let wake1_wall = fx.task_due_ms + 5_000;
+        fx.wall_ms.store(wake1_wall, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        let sig1 = fx
+            .monitor
+            .check_now()
+            .expect("2-hour wall jump must emit wake signal");
+        assert_eq!(sig1.seq, 1);
+        assert_eq!(sig1.event.wall_time_ms, wake1_wall);
+
+        let mut runs = Vec::new();
+        for _ in 0..40 {
+            runs = fx
+                .services
+                .scheduled_tasks
+                .list_runs(fx.task_id)
+                .await
+                .unwrap();
+            if !runs.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            runs.len(),
+            1,
+            "due scheduled task must run after wake settle"
+        );
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 0);
+
+        // Stale >= 6h sleep jump triggers overdue updater check + second frontend wake event.
+        let wake2_wall = fx.base_wall_ms + AUTO_UPDATE_CHECK_INTERVAL_MS as i64 + 60_000;
+        fx.wall_ms.store(wake2_wall, Ordering::SeqCst);
+        fx.mono_offset_ms.fetch_add(30_000, Ordering::SeqCst);
+        assert_eq!(fx.monitor.check_now().expect("stale wake signal").seq, 2);
+
+        tokio::time::timeout(Duration::from_secs(2), updater_notify.notified())
+            .await
+            .expect("stale >=6h wake must trigger overdue updater check");
+        assert_eq!(updater_checks.load(Ordering::SeqCst), 1);
+
+        let events = fx.emitted_events.lock().unwrap().clone();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].wall_time_ms, wake1_wall);
+        assert_eq!(events[1].wall_time_ms, wake2_wall);
+        assert!(events[0].sleep_delta_ms > WAKE_JUMP_THRESHOLD_MS);
+        assert!(events[1].sleep_delta_ms > WAKE_JUMP_THRESHOLD_MS);
+        assert_eq!(
+            fx.probe_calls.load(Ordering::SeqCst),
+            0,
+            "host wake must never spawn provider probes or background quota polling"
+        );
+
+        shutdown.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(2), sched_task).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), updater_task).await;
+        fx.services.runtime.shutdown().await;
+    }
+}

@@ -1240,6 +1240,10 @@ mod ipc_glue_and_state_injection_tests {
                 allowlisted_provider_docs_url, shell_open_provider_docs,
                 shell_request_unfocused_attention, shell_reveal_workspace_path,
             },
+            window_attention::{
+                UNREAD_OVERLAY_ICON_SIZE, format_main_window_title, render_unread_dot_rgba,
+                shell_set_unread_badge, shell_set_window_title,
+            },
         },
         worktrees::agent_list_worktree_start_refs,
     };
@@ -1370,6 +1374,8 @@ mod ipc_glue_and_state_injection_tests {
         check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
             shell_request_unfocused_attention,
         );
+        check_sync_1::<u32, (), _>(shell_set_unread_badge);
+        check_sync_1::<Option<String>, (), _>(shell_set_window_title);
         check_async_0::<Option<String>, _, _>(shell_pick_provider_executable);
         check_async_state_2::<DesktopHost, Uuid, String, (), _, _>(|main, host, ws, rel| {
             shell_reveal_workspace_path(main, host, ws, rel, None)
@@ -1705,6 +1711,114 @@ mod ipc_glue_and_state_injection_tests {
         assert_eq!(
             super::super::host::data_recovery::compute_database_bytes(temp.path()),
             1024 + 256 + 64
+        );
+    }
+
+    /// Verifies `format_main_window_title` sanitizes control characters, bounds length, and falls back to `Pamu`.
+    #[test]
+    fn format_main_window_title_sanitizes_bounds_and_falls_back() {
+        assert_eq!(format_main_window_title(None), "Pamu");
+        assert_eq!(format_main_window_title(Some("")), "Pamu");
+        assert_eq!(
+            format_main_window_title(Some("   \r\n\t\u{0007}  ")),
+            "Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("Fix auth flow")),
+            "Fix auth flow — Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("  Line 1\n\tLine 2\u{0000}  ")),
+            "Line 1 Line 2 — Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("中文工作区 · Thread")),
+            "中文工作区 · Thread — Pamu"
+        );
+
+        let long_title = "a".repeat(150);
+        let formatted = format_main_window_title(Some(&long_title));
+        assert!(formatted.ends_with("… — Pamu"));
+        let prefix = formatted.strip_suffix("… — Pamu").unwrap();
+        assert_eq!(prefix.chars().count(), 120);
+    }
+
+    /// Verifies the 16x16 Windows taskbar unread overlay draws a symmetric, anti-aliased red dot on transparent pixels.
+    #[test]
+    fn render_unread_dot_rgba_draws_antialiased_symmetric_red_circle() {
+        let rgba = render_unread_dot_rgba();
+        let size = UNREAD_OVERLAY_ICON_SIZE as usize;
+        assert_eq!(size, 16);
+        assert_eq!(rgba.len(), size * size * 4);
+
+        let pixel = |x: usize, y: usize| -> [u8; 4] {
+            let offset = (y * size + x) * 4;
+            [
+                rgba[offset],
+                rgba[offset + 1],
+                rgba[offset + 2],
+                rgba[offset + 3],
+            ]
+        };
+
+        // All four corners are fully transparent.
+        for (cx, cy) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+            assert_eq!(
+                pixel(cx, cy),
+                [0, 0, 0, 0],
+                "corner ({cx},{cy}) must be clear"
+            );
+        }
+
+        // Center pixels are opaque status red (#E03131).
+        for (cx, cy) in [(7, 7), (8, 7), (7, 8), (8, 8)] {
+            assert_eq!(
+                pixel(cx, cy),
+                [0xE0, 0x31, 0x31, 255],
+                "center ({cx},{cy}) must be opaque status red"
+            );
+        }
+
+        // Must contain partial-alpha anti-aliased edge pixels, exact 4-way symmetry, and only status-red RGB on non-clear pixels.
+        let mut opaque_count = 0usize;
+        let mut antialiased_edge_count = 0usize;
+        let mut transparent_count = 0usize;
+        for y in 0..size {
+            for x in 0..size {
+                let p = pixel(x, y);
+                assert_eq!(
+                    p,
+                    pixel(size - 1 - x, y),
+                    "horizontal symmetry at ({x},{y})"
+                );
+                assert_eq!(p, pixel(x, size - 1 - y), "vertical symmetry at ({x},{y})");
+                match p[3] {
+                    0 => {
+                        assert_eq!(p, [0, 0, 0, 0]);
+                        transparent_count += 1;
+                    }
+                    255 => {
+                        assert_eq!(&p[0..3], &[0xE0, 0x31, 0x31]);
+                        opaque_count += 1;
+                    }
+                    _ => {
+                        assert_eq!(&p[0..3], &[0xE0, 0x31, 0x31]);
+                        antialiased_edge_count += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            opaque_count > 60,
+            "expected solid interior dot pixels, got {opaque_count}"
+        );
+        assert!(
+            antialiased_edge_count >= 16,
+            "expected smooth anti-aliased edge pixels, got {antialiased_edge_count}"
+        );
+        assert!(
+            transparent_count > 60,
+            "expected transparent margin, got {transparent_count}"
         );
     }
 }

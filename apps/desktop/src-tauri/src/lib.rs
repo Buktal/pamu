@@ -16,6 +16,10 @@ mod updater;
 #[cfg(test)]
 mod tests;
 
+pub use commands::shell::window_attention::{
+    APP_WINDOW_TITLE, MAX_WINDOW_TITLE_CONTEXT_CHARS, UNREAD_OVERLAY_ICON_SIZE,
+    format_main_window_title, render_unread_dot_rgba,
+};
 pub use lifecycle::autostart::{
     AUTOSTART_APP_NAME, InitialWindowAction, resolve_initial_window_action,
     should_mount_startup_tray,

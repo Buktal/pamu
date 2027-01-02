@@ -1,8 +1,8 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
-//! 211-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
-//! and all 15 typed events.
+//! 228-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! and all 16 typed events.
 
 #![expect(
     clippy::too_many_lines,
@@ -24,12 +24,12 @@ use pamu_agent_runtime::{
     host_contracts::{
         ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, BROWSER_PREVIEW_EVENT,
         BrowserPreviewEventPayload, EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT,
-        MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
-        PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT,
-        RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT, ScheduledTasksChangedEvent,
-        THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent, ThreadActivityStatus,
-        ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
-        WORKTREE_CREATION_PROGRESS_EVENT,
+        HOST_WAKE_EVENT, HostWakeEvent, MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT,
+        NotificationClickedEvent, PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent,
+        RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT,
+        ScheduledTasksChangedEvent, THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent,
+        ThreadActivityStatus, ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT,
+        WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
         CreateThread, RuntimeExitSummary, StreamMessage, Thread, ThreadDraftRecord,
@@ -58,7 +58,7 @@ use uuid::Uuid;
 use super::{
     events::{
         AntigravityAuthPushEvent, BrowserPreviewPushEvent, ExitPromptEvent, ExitSettlingEvent,
-        GitChangedPushEvent, MenuActionEvent, NotificationClickedPushEvent,
+        GitChangedPushEvent, HostWakePushEvent, MenuActionEvent, NotificationClickedPushEvent,
         ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
         ScheduledTasksChangedPushEvent, ThreadsAutoArchivedPushEvent, UpdaterStateEvent,
         WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
@@ -587,7 +587,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 229 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 231 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -599,8 +599,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        229,
-        "expected exact 229 Tauri IPC commands under src/commands/"
+        231,
+        "expected exact 231 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -848,15 +848,16 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     assert_eq!(child_envelope.code, CommandFailureCode::MainWindowRequired);
 }
 
-/// Mounts all 15 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 16 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_15_typed_events() {
+fn mock_app_emits_and_receives_all_16_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
     assert_eq!(BrowserPreviewPushEvent::NAME, BROWSER_PREVIEW_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
     assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
     assert_eq!(GitChangedPushEvent::NAME, GIT_CHANGED_EVENT);
+    assert_eq!(HostWakePushEvent::NAME, HOST_WAKE_EVENT);
     assert_eq!(MenuActionEvent::NAME, MENU_ACTION_EVENT);
     assert_eq!(
         NotificationClickedPushEvent::NAME,
@@ -959,6 +960,17 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
             revision: 7,
         }),
         |ev: &GitChangedPushEvent| assert_eq!(ev.0.revision, 7)
+    );
+    verify_event!(
+        HostWakePushEvent,
+        HostWakePushEvent(HostWakeEvent {
+            wall_time_ms: 1_750_000_600_000,
+            sleep_delta_ms: 600_000,
+        }),
+        |ev: &HostWakePushEvent| {
+            assert_eq!(ev.0.wall_time_ms, 1_750_000_600_000);
+            assert_eq!(ev.0.sleep_delta_ms, 600_000);
+        }
     );
     verify_event!(
         MenuActionEvent,
@@ -1075,7 +1087,7 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        15,
-        "all 15 typed events must fire and deserialize"
+        16,
+        "all 16 typed events must fire and deserialize"
     );
 }

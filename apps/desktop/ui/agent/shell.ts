@@ -9,6 +9,8 @@ import {
   type BrowserViewportBounds,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
+  HOST_WAKE_EVENT,
+  type HostWakeEvent,
   commands as ipcCommands,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
@@ -292,6 +294,22 @@ export const requestUnfocusedAttention = bindCommand(
         notification?.workspaceId ?? null,
       ),
     ),
+);
+
+export const setUnreadBadge = bindCommand("setUnreadBadge", (count: number) =>
+  unwrapVoidCommand(() => ipcCommands.shellSetUnreadBadge(count)),
+);
+
+export const setWindowTitle = bindCommand(
+  "setWindowTitle",
+  (title: string | null) =>
+    unwrapVoidCommand(() => ipcCommands.shellSetWindowTitle(title)),
+);
+
+export const subscribeHostWake = bindCommand(
+  "subscribeHostWake",
+  (onEvent: (event: HostWakeEvent) => void) =>
+    listenEvent(HOST_WAKE_EVENT, onEvent),
 );
 
 export const subscribeThreadActivity = bindCommand(

@@ -21,7 +21,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useEffect, useState } from "react";
+import type { KeyboardEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -38,6 +38,7 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import { useCountdownNow } from "@/lib/clock";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 import { HighQuotaSwitchHint, InstanceQuotaSummary } from "./ModelPickerQuota";
@@ -250,19 +251,12 @@ export function ModelPickerInstanceList({
   onOpenProviderSettings?: () => void;
 }) {
   const { t } = useTranslation();
-  const [liveNowMs, setLiveNowMs] = useState(() => nowMs ?? Date.now());
   const hasCountdown =
     nowMs === undefined &&
     switcher.options.some((opt) =>
       opt.quotaWindows?.some((slot) => slot.resetAtMs !== null),
     );
-
-  useEffect(() => {
-    if (!hasCountdown) return;
-    setLiveNowMs(Date.now());
-    const timer = setInterval(() => setLiveNowMs(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, [hasCountdown]);
+  const liveNowMs = useCountdownNow(hasCountdown);
 
   const effectiveNowMs = nowMs ?? liveNowMs;
   const activeOption = switcher.options.find(
