@@ -11,7 +11,7 @@ use pamu_agent_runtime::{
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio::sync::oneshot;
 
 use crate::{
     commands::{
@@ -20,7 +20,10 @@ use crate::{
     },
     host::DesktopHost,
     host_store::data_reset::{reset_credentials_vault_with_hook, reset_local_data},
-    lifecycle::{exit, startup::DATABASE_FILE_NAME},
+    lifecycle::{
+        exit::{self, DataActionGuard},
+        startup::DATABASE_FILE_NAME,
+    },
 };
 
 use super::dialogs::{file_path_to_string, pick_save_file_path};
@@ -248,7 +251,7 @@ pub async fn shell_reset_credentials_vault(
 }
 
 /// Admits one export, restore, or reset action before opening any native dialog.
-fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
+fn claim_data_action(app: &AppHandle) -> HostResult<DataActionGuard> {
     app.state::<DesktopHost>()
         .exit
         .try_begin_data_action()

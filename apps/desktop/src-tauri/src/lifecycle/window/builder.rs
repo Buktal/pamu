@@ -96,18 +96,43 @@ pub(in crate::lifecycle) fn build_main_window(
     #[cfg(windows)]
     {
         let host = app.clone();
-        let attached = window.hwnd().ok().and_then(|hwnd| {
-            pamu_platform::host::attach_window_session_end(hwnd.0 as isize, move || {
-                crate::lifecycle::exit::settle_system_session_end(&host);
-            })
-            .ok()
-        });
-        if attached.is_none() {
-            let _ = window.destroy();
-            return None;
-        }
+        let _ = attach_windows_session_end_hook(
+            window.hwnd().ok().map(|hwnd| hwnd.0 as isize),
+            move |hwnd| {
+                pamu_platform::host::attach_window_session_end(hwnd, move || {
+                    crate::lifecycle::exit::settle_system_session_end(&host);
+                })
+            },
+        );
     }
     Some(window)
+}
+
+/// Attaches the Windows session-end window subclass, degrading to a non-blocking diagnostic
+/// warning instead of aborting main-window startup when `hwnd` or `SetWindowSubclass` fails.
+pub fn attach_windows_session_end_hook<F>(hwnd: Option<isize>, attach: F) -> bool
+where
+    F: FnOnce(isize) -> std::io::Result<()>,
+{
+    let Some(handle) = hwnd else {
+        log::warn!(
+            target: pamu_agent_runtime::diagnostics::LOG_TARGET,
+            stage = pamu_agent_runtime::diagnostics::stage::WINDOW;
+            "无法获取主窗口句柄，已跳过 Windows 会话结束子类化挂接"
+        );
+        return false;
+    };
+    if let Err(error) = attach(handle) {
+        let os_error = error.raw_os_error().unwrap_or(0);
+        log::warn!(
+            target: pamu_agent_runtime::diagnostics::LOG_TARGET,
+            stage = pamu_agent_runtime::diagnostics::stage::WINDOW,
+            os_error = os_error;
+            "Windows 窗口子类化注册失败，已降级启动"
+        );
+        return false;
+    }
+    true
 }
 
 /// Permits only same-origin Tauri bundle navigations (plus the configured Vite dev server in debug builds).

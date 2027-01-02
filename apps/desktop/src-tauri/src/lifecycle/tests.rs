@@ -894,11 +894,33 @@ mod window_tests {
             None
         ));
     }
+    /// Verifies Windows session-end subclass registration failures degrade to a non-blocking
+    /// diagnostic warning instead of aborting main-window startup.
+    #[test]
+    fn windows_session_end_subclass_failure_degrades_without_aborting_startup() {
+        let mut invoked = false;
+        assert!(!attach_windows_session_end_hook(None, |_| {
+            invoked = true;
+            Ok(())
+        }));
+        assert!(!invoked);
+
+        assert!(!attach_windows_session_end_hook(Some(42), |hwnd| {
+            assert_eq!(hwnd, 42);
+            Err(std::io::Error::from_raw_os_error(5))
+        }));
+
+        assert!(attach_windows_session_end_hook(Some(99), |hwnd| {
+            assert_eq!(hwnd, 99);
+            Ok(())
+        }));
+    }
 }
 
 mod exit_tests {
     use pamu_agent_runtime::model::RuntimeExitSummary;
 
+    use super::super::exit::coordinator::ExitRequestDecision;
     use super::super::exit::*;
 
     /// Gives racing normal-exit and system-session-end callers one completed host cleanup.
@@ -969,6 +991,74 @@ mod exit_tests {
         // Final exit or restart marks READY_TO_EXIT cleanly.
         coordinator.mark_ready_to_exit();
         assert!(coordinator.is_ready_to_exit());
+    }
+
+    /// Verifies external exit requests are intercepted while a `data_action` guard is active
+    /// without blocking the holder's own internal cold-restart `begin_shutdown()` handoff.
+    #[test]
+    fn active_data_action_intercepts_external_exit_without_blocking_internal_cold_restart_handoff()
+    {
+        let coordinator = ExitCoordinator::default();
+        let active_summary = RuntimeExitSummary {
+            shutting_down: false,
+            active_turns: vec![pamu_agent_runtime::model::ActiveTurnSummary {
+                thread_id: uuid::Uuid::new_v4(),
+                turn_id: uuid::Uuid::new_v4(),
+                thread_title: Some("Running".into()),
+                provider: "claude".into(),
+                workspace_id: None,
+                side_chat_parent_thread_id: None,
+                status: pamu_provider_api::TurnStatus::Running,
+                pending_requests: 0,
+            }],
+            ..RuntimeExitSummary::default()
+        };
+
+        // 1. Hold a data_action guard (e.g. snapshot export or restore prep).
+        let guard = coordinator
+            .try_begin_data_action()
+            .expect("initial data action must be admitted");
+        assert!(coordinator.is_data_action_active());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::DataActionInProgress
+        );
+        assert_eq!(
+            coordinator.evaluate_exit_request(active_summary.clone(), true),
+            ExitRequestDecision::DataActionInProgress
+        );
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(!coordinator.begin_external_shutdown());
+        assert!(!coordinator.is_shutting_down());
+
+        // 2. Dropping the guard restores normal external exit admission immediately.
+        drop(guard);
+        assert!(!coordinator.is_data_action_active());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::ShutdownImmediately
+        );
+
+        // 3. While an exit prompt is active, new data actions are rejected cleanly.
+        let prompt_id = coordinator.begin_prompt().expect("prompt admitted");
+        assert!(coordinator.try_begin_data_action().is_none());
+        assert!(coordinator.cancel_prompt_for(prompt_id));
+
+        // 4. Internal cold-restart/update handoff holds DataActionGuard and MUST still succeed in begin_shutdown().
+        let restore_guard = coordinator
+            .try_begin_data_action()
+            .expect("restore data action admitted");
+        assert!(!coordinator.begin_external_shutdown());
+        assert!(
+            coordinator.begin_shutdown(),
+            "internal cold-restart handoff must not be blocked by its own data_action guard"
+        );
+        assert!(coordinator.is_shutting_down());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::AlreadyShuttingDown
+        );
+        drop(restore_guard);
     }
 
     // Verifies platform window close classification across macOS Dock hide and Windows/Linux closeToTray fallback.
@@ -1642,7 +1732,8 @@ mod lifecycle_health_and_exit_tests {
 
     use pamu_agent_runtime::model::RuntimeExitSummary;
 
-    use super::super::exit::{ExitCoordinator, ExitRequestDecision};
+    use super::super::exit::ExitCoordinator;
+    use super::super::exit::coordinator::ExitRequestDecision;
     use super::super::startup::Startup;
 
     /// Verifies reversible UI health transitions: Waiting -> Fallback -> Ready -> Fallback -> Ready.
@@ -1726,7 +1817,7 @@ mod lifecycle_health_and_exit_tests {
     /// rejects unsolicited confirmations when no prompt is active.
     #[tokio::test]
     async fn exit_prompt_monotonic_id_prevents_stale_confirm_cancel_and_handoff_races() {
-        use super::super::exit::{
+        use super::super::exit::coordinator::{
             EXIT_PROMPT_ACK_BUDGET, EXIT_PROMPT_HIDDEN_WAKE_ACK_BUDGET, exit_prompt_ack_budget,
         };
 
