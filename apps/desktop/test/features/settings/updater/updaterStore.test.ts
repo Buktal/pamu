@@ -337,14 +337,16 @@ describe("updaterFormat helpers", () => {
 
     expect(useLifecycleStore.getState().exitSettling).toBe(false);
     useLifecycleStore.getState().openExitPrompt({
-      shuttingDown: false,
-      activeTurns: [],
-      pendingInteractions: [],
-      activeGitDeliveries: [],
-      activeCompactions: [],
-
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
+      promptId: 1,
+      summary: {
+        shuttingDown: false,
+        activeTurns: [],
+        pendingInteractions: [],
+        activeGitDeliveries: [],
+        activeCompactions: [],
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+      },
     });
     await useLifecycleStore.getState().cancelExit();
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

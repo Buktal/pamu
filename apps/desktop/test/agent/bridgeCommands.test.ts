@@ -774,9 +774,9 @@ describe("In-memory desktop bridge command wrappers", () => {
       "docs-2",
     );
     await requestAppExit();
-    await cancelAppExit();
-    await confirmAppExit();
-    await ackExitPrompt();
+    await cancelAppExit(1);
+    await confirmAppExit(1);
+    await ackExitPrompt(1);
     await ackDraftsFlushed();
     expect(await getStartupRecovery()).toEqual({
       reconciledTurns: reconciled,
@@ -817,9 +817,9 @@ describe("In-memory desktop bridge command wrappers", () => {
         args: { request: mcpImportReq },
       },
       { command: "shell_request_exit", args: undefined },
-      { command: "shell_cancel_exit", args: undefined },
-      { command: "shell_confirm_exit", args: undefined },
-      { command: "shell_ack_exit_prompt", args: undefined },
+      { command: "shell_cancel_exit", args: { promptId: 1 } },
+      { command: "shell_confirm_exit", args: { promptId: 1 } },
+      { command: "shell_ack_exit_prompt", args: { promptId: 1 } },
       { command: "shell_ack_drafts_flushed", args: undefined },
       { command: "shell_startup_recovery", args: undefined },
       { command: "shell_dismiss_unclean_exit", args: undefined },

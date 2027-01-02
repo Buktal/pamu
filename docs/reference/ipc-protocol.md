@@ -12,34 +12,35 @@
 | `errorId` | `string`（UUID）     | 单次故障跨层诊断标识（`Pamu 错误编号`），与本地日志一一对应           |
 | `detail`  | `string \| null`     | 可选脱敏动态诊断详情（已折算 `~` 且 `≤ 1024 B`；纯状态错误为 `null`） |
 
-## IPC 命令双前缀约定（221 个）
+## IPC 命令双前缀约定（222 个）
 
 全部 `#[tauri::command]` 归位 `apps/desktop/src-tauri/src/commands/`，默认强制 `MainWindow` 提取器守卫：
 
 | 前缀      | 数量 | 覆盖域                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | --------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shell_*` | 76   | 宿主壳层、生命周期（含 `shell_ack_exit_prompt`、`shell_ack_drafts_flushed`）、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD 与 OAuth 登录控制（`shell_*_external_mcp_oauth*`）、本地 MCP 服务配置与外部客户端配置写入（`shell_*_local_mcp_*`）、自动更新、右栏内嵌浏览器预览与跨源 DOM 元素拾取                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `shell_*` | 77   | 宿主壳层、生命周期（含 `shell_ack_exit_prompt`、`shell_ack_drafts_flushed`）、设置（含 `shell_set_shortcut_recording` 与暴露 `trayAvailable` 的 `shell_host_info`）、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD 与 OAuth 登录控制（`shell_*_external_mcp_oauth*`）、本地 MCP 服务配置与外部客户端配置写入（`shell_*_local_mcp_*`）、自动更新、右栏内嵌浏览器预览与跨源 DOM 元素拾取                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `agent_*` | 145  | Runtime 会话与工作区（含 `agent_set_workspace_auto_run_worktree_setup`、`agent_preview_workspace_remove`）、线程与轮次（`agent_send`、`agent_steer_turn`、`agent_regenerate_turn`、`agent_rewind_thread`、`agent_archived_threads`、`agent_archived_thread_ids`；`TurnInput` 含 `skills` 与内部保留字段 `handoffContext`；`ContextHandoffStrategy` 含 `delta_resume`）、持久化待发追问队列（`agent_*_thread_followup*`）、调用轨迹（`agent_get_thread_trace`）、侧聊线程查询（`agent_list_side_chats`）、模型目录（`agent_list_provider_catalog` 仅传 `instanceId`）、工作区文件（含新建、重命名与移入回收站）、本地 Git 与远端同步/推送（`agent_git_*`，含 `agent_git_generate_commit_message`、`agent_git_log`、`agent_git_commit_files`、`agent_git_commit_diff`、`agent_git_delete_branch`、`agent_git_cancel_remote_sync`）、拉取请求（`agent_pr_*`，含 `agent_pr_generate_draft`）与无状态文本生成取消（`agent_cancel_text_generation`）、受管 Worktree（含 `agent_start_worktree_setup`、`agent_wait_worktree_setup`、`agent_merge_back_managed_worktree`、`agent_bulk_cleanup_managed_worktrees`）、检查点、扩展覆盖（含 `SkillEntry.userInvocable`、`userInvocationOnly` 与 `WorkspaceExtensionsSnapshot.activeProvider`）、集成终端、本地定时任务（`agent_*_scheduled_task*`） |
 
-## IPC 事件通道（15 个）
+## IPC 事件通道（16 个）
 
-| 通道名                              | 触发方       | 作用                                  |
-| ----------------------------------- | ------------ | ------------------------------------- |
-| `pamu://antigravity-auth-event`     | 桌面宿主     | Antigravity 应用内 OAuth 登录流程事件 |
-| `pamu://browser-preview-event`      | 桌面宿主     | 右栏内嵌浏览器导航、标题与元素拾取    |
-| `pamu://exit-requested`             | 桌面宿主     | 触发安全退出确认弹窗                  |
-| `pamu://exit-settling`              | 桌面宿主     | 进入退出结算阶段                      |
-| `pamu://git-changed`                | Runtime 监听 | `.git` 元数据变更通知                 |
-| `pamu://menu-action`                | 桌面宿主     | macOS 原生菜单栏动作                  |
-| `pamu://notification-clicked`       | 桌面宿主     | 点击未聚焦系统通知                    |
-| `pamu://provider-auth-changed`      | 桌面宿主     | 外部 Provider 凭据文件变更            |
-| `pamu://runtime-quota-updated`      | Runtime      | 带内配额窗口更新                      |
-| `pamu://runtime-thread-activity`    | Runtime      | 全局轻量线程活动状态变更              |
-| `pamu://scheduled-tasks-changed`    | Runtime      | 本地定时任务或运行记录变更通知        |
-| `pamu://threads-auto-archived`      | 桌面宿主     | 后台自动归档完成后的线程列表刷新通知  |
-| `pamu://updater-state`              | 桌面宿主     | 自动更新状态快照推送                  |
-| `pamu://workspace-dirs-changed`     | Runtime 监听 | 工作区目录变更通知                    |
-| `pamu://worktree-creation-progress` | Runtime      | 受管 Worktree 创建进度                |
+| 通道名                              | 触发方       | 作用                                     |
+| ----------------------------------- | ------------ | ---------------------------------------- |
+| `pamu://antigravity-auth-event`     | 桌面宿主     | Antigravity 应用内 OAuth 登录流程事件    |
+| `pamu://browser-preview-event`      | 桌面宿主     | 右栏内嵌浏览器导航、标题与元素拾取       |
+| `pamu://exit-prompt-dismissed`      | 桌面宿主     | 关闭过期或已转原生弹窗的退出确认弹窗     |
+| `pamu://exit-requested`             | 桌面宿主     | 触发带单调 `promptId` 的安全退出确认弹窗 |
+| `pamu://exit-settling`              | 桌面宿主     | 进入退出结算阶段                         |
+| `pamu://git-changed`                | Runtime 监听 | `.git` 元数据变更通知                    |
+| `pamu://menu-action`                | 桌面宿主     | macOS 原生菜单栏动作                     |
+| `pamu://notification-clicked`       | 桌面宿主     | 点击未聚焦系统通知                       |
+| `pamu://provider-auth-changed`      | 桌面宿主     | 外部 Provider 凭据文件变更               |
+| `pamu://runtime-quota-updated`      | Runtime      | 带内配额窗口更新                         |
+| `pamu://runtime-thread-activity`    | Runtime      | 全局轻量线程活动状态变更                 |
+| `pamu://scheduled-tasks-changed`    | Runtime      | 本地定时任务或运行记录变更通知           |
+| `pamu://threads-auto-archived`      | 桌面宿主     | 后台自动归档完成后的线程列表刷新通知     |
+| `pamu://updater-state`              | 桌面宿主     | 自动更新状态快照推送                     |
+| `pamu://workspace-dirs-changed`     | Runtime 监听 | 工作区目录变更通知                       |
+| `pamu://worktree-creation-progress` | Runtime      | 受管 Worktree 创建进度                   |
 
 ## `CommandFailureCode`（186 个）
 

@@ -44,6 +44,7 @@ const HOST_INFO: HostInfo = {
   version: "0.1.0",
   platform: "linux",
   logDir: "/home/u/.pamu/logs",
+  trayAvailable: true,
 };
 
 describe("isManualDownloadOnly", () => {

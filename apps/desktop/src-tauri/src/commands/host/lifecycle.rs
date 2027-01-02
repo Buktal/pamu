@@ -33,24 +33,40 @@ pub fn shell_request_exit(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
-/// Dismisses an active exit confirmation prompt so the user stays in the workbench.
+/// Dismisses an active exit confirmation prompt matching `prompt_id` so the user stays in the workbench.
 #[tauri::command]
-pub fn shell_cancel_exit(_main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
-    host.exit.cancel_prompt();
+pub fn shell_cancel_exit(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    prompt_id: u64,
+) -> HostResult<()> {
+    host.exit.cancel_prompt_for(prompt_id);
     Ok(())
 }
 
-/// Confirms exit from the confirmation dialog and starts bounded 15-second shutdown.
+/// Confirms an active exit confirmation prompt matching `prompt_id` and starts bounded 15-second shutdown.
+/// Verifies an exit prompt is actively open so stale or unsolicited confirmations never trigger shutdown.
 #[tauri::command]
-pub fn shell_confirm_exit(main: MainWindow) -> HostResult<()> {
-    exit::execute_shutdown(main.app_handle().clone());
+pub fn shell_confirm_exit(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+    prompt_id: u64,
+) -> HostResult<()> {
+    if !host.exit.is_prompting() || !host.exit.try_confirm_prompt(prompt_id) {
+        return Ok(());
+    }
+    exit::execute_shutdown_confirmed(main.app_handle().clone());
     Ok(())
 }
 
-/// Acknowledges that the frontend rendered the exit confirmation prompt.
+/// Acknowledges that the frontend rendered the exit confirmation prompt matching `prompt_id`.
 #[tauri::command]
-pub fn shell_ack_exit_prompt(_main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
-    host.exit.ack_exit_prompt();
+pub fn shell_ack_exit_prompt(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    prompt_id: u64,
+) -> HostResult<()> {
+    host.exit.ack_exit_prompt(prompt_id);
     Ok(())
 }
 

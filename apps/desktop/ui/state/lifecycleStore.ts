@@ -3,6 +3,7 @@
  * Lives in `ui/state/` so shell, threads, and updater share lifecycle state without cross-feature imports.
  */
 import type {
+  ExitPromptPayload,
   ReconciledTurn,
   RuntimeExitSummary,
   UncleanExitInfo,
@@ -16,6 +17,7 @@ import {
   dismissUncleanExit as dismissUncleanExitHost,
   getStartupRecovery,
   subscribeExitPrompt,
+  subscribeExitPromptDismissed,
   subscribeExitSettling,
 } from "@/agent/shell";
 import { upsertLruRecord } from "@/lib/utils";
@@ -47,6 +49,8 @@ function recordBoundedDismissal(
 
 interface LifecycleStoreState {
   exitPrompt: RuntimeExitSummary | null;
+  exitPromptId: number | null;
+  dismissedExitPromptId: number;
   exitSettling: boolean;
   reconciledTurns: ReconciledTurn[];
   uncleanExit: UncleanExitInfo | null;
@@ -58,7 +62,8 @@ interface LifecycleStoreState {
   dismissedProviderNoticeKeys: Record<string, true>;
   loadStartupRecovery: () => Promise<void>;
   subscribe: () => Promise<() => void>;
-  openExitPrompt: (summary: RuntimeExitSummary) => void;
+  openExitPrompt: (payload: ExitPromptPayload) => void;
+  dismissExitPrompt: (promptId: number) => void;
   markExitSettling: () => void;
   clearExitSettling: () => void;
   cancelExit: () => Promise<void>;
@@ -68,14 +73,17 @@ interface LifecycleStoreState {
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
 
-// Subscribes to host exit-prompt and exit-settling events, cleaning up partial listeners on failure.
+// Subscribes to host exit-prompt, dismissal, and exit-settling events, cleaning up partial listeners on failure.
 async function subscribeLifecycleEvents(
   get: () => LifecycleStoreState,
 ): Promise<() => void> {
   let active = true;
   const results = await Promise.allSettled([
-    subscribeExitPrompt((summary) => {
-      if (active) get().openExitPrompt(summary);
+    subscribeExitPrompt((payload) => {
+      if (active) get().openExitPrompt(payload);
+    }),
+    subscribeExitPromptDismissed((payload) => {
+      if (active) get().dismissExitPrompt(payload.promptId);
     }),
     subscribeExitSettling(() => {
       if (active) get().markExitSettling();
@@ -120,8 +128,101 @@ function notifySettingsRecoveryOnce(
   appToast.infoKey(noticeKey, { timeout: 8_000 });
 }
 
+type LifecycleStoreSetter = (
+  partial:
+    | Partial<LifecycleStoreState>
+    | ((state: LifecycleStoreState) => Partial<LifecycleStoreState>),
+) => void;
+
+// Opens one monotonic exit prompt when it has not already been dismissed or superseded.
+function openExitPromptState(
+  set: LifecycleStoreSetter,
+  get: () => LifecycleStoreState,
+  payload: ExitPromptPayload,
+) {
+  const state = get();
+  if (
+    payload.promptId <= state.dismissedExitPromptId ||
+    (state.exitPromptId !== null && payload.promptId < state.exitPromptId)
+  ) {
+    return;
+  }
+  void useDraftStore.getState().flushAllPendingDrafts();
+  set({
+    exitPrompt: payload.summary,
+    exitPromptId: payload.promptId,
+    exitSettling: payload.summary.shuttingDown,
+  });
+  void ackExitPrompt(payload.promptId).catch(() => {});
+}
+
+// Records a dismissed exit prompt watermark and clears any matching or older active prompt.
+function dismissExitPromptState(
+  state: LifecycleStoreState,
+  promptId: number,
+): Partial<LifecycleStoreState> {
+  const nextDismissed = Math.max(state.dismissedExitPromptId, promptId);
+  if (state.exitPromptId !== null && state.exitPromptId <= nextDismissed) {
+    return {
+      dismissedExitPromptId: nextDismissed,
+      exitPrompt: null,
+      exitPromptId: null,
+      exitSettling: false,
+    };
+  }
+  return { dismissedExitPromptId: nextDismissed };
+}
+
+// Cancels the currently visible exit prompt via host IPC and advances the dismissal watermark.
+async function cancelExitAction(
+  set: LifecycleStoreSetter,
+  get: () => LifecycleStoreState,
+) {
+  if (get().exitSettling) return;
+  const promptId = get().exitPromptId;
+  if (promptId === null) {
+    set({ exitPrompt: null });
+    return;
+  }
+  try {
+    await cancelAppExit(promptId);
+    set((state) => ({
+      exitPrompt: null,
+      exitPromptId: null,
+      dismissedExitPromptId: Math.max(state.dismissedExitPromptId, promptId),
+    }));
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+  }
+}
+
+// Flushes drafts and confirms the active exit prompt with the desktop host.
+async function confirmExitAction(
+  set: LifecycleStoreSetter,
+  get: () => LifecycleStoreState,
+) {
+  if (get().exitSettling) return;
+  const promptId = get().exitPromptId;
+  if (promptId === null) return;
+  set((state) => ({
+    exitSettling: true,
+    exitPrompt: state.exitPrompt
+      ? { ...state.exitPrompt, shuttingDown: true }
+      : null,
+  }));
+  try {
+    await useDraftStore.getState().flushAllPendingDrafts();
+    await confirmAppExit(promptId);
+  } catch (error) {
+    get().clearExitSettling();
+    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+  }
+}
+
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
+  exitPromptId: null,
+  dismissedExitPromptId: 0,
   exitSettling: false,
   reconciledTurns: [],
   uncleanExit: null,
@@ -148,11 +249,9 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
     }
   },
   subscribe: () => subscribeLifecycleEvents(get),
-  openExitPrompt: (exitPrompt) => {
-    void useDraftStore.getState().flushAllPendingDrafts();
-    set({ exitPrompt, exitSettling: exitPrompt.shuttingDown });
-    void ackExitPrompt().catch(() => {});
-  },
+  openExitPrompt: (payload) => openExitPromptState(set, get, payload),
+  dismissExitPrompt: (promptId) =>
+    set((state) => dismissExitPromptState(state, promptId)),
   markExitSettling: () => {
     set((state) => ({
       exitSettling: true,
@@ -175,31 +274,8 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
         ? { ...state.exitPrompt, shuttingDown: false }
         : null,
     })),
-  cancelExit: async () => {
-    if (get().exitSettling) return;
-    try {
-      await cancelAppExit();
-      set({ exitPrompt: null });
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-    }
-  },
-  confirmExit: async () => {
-    if (get().exitSettling) return;
-    set((state) => ({
-      exitSettling: true,
-      exitPrompt: state.exitPrompt
-        ? { ...state.exitPrompt, shuttingDown: true }
-        : null,
-    }));
-    try {
-      await useDraftStore.getState().flushAllPendingDrafts();
-      await confirmAppExit();
-    } catch (error) {
-      get().clearExitSettling();
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-    }
-  },
+  cancelExit: () => cancelExitAction(set, get),
+  confirmExit: () => confirmExitAction(set, get),
   dismissUncleanExit: () => {
     const previousRunId = get().uncleanExit?.previousRunId ?? null;
     set({

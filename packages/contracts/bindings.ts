@@ -17,15 +17,18 @@ export const commands = {
 	/** Initiates the unified exit barrier from explicit UI actions or `Mod+Q`. */
 	shellRequestExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_exit", undefined, options)),
-	/** Dismisses an active exit confirmation prompt so the user stays in the workbench. */
-	shellCancelExit: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_cancel_exit", undefined, options)),
-	/** Confirms exit from the confirmation dialog and starts bounded 15-second shutdown. */
-	shellConfirmExit: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", undefined, options)),
-	/** Acknowledges that the frontend rendered the exit confirmation prompt. */
-	shellAckExitPrompt: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_exit_prompt", undefined, options)),
+	/** Dismisses an active exit confirmation prompt matching `prompt_id` so the user stays in the workbench. */
+	shellCancelExit: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_cancel_exit", { promptId }, options)),
+	/**
+	 * Confirms an active exit confirmation prompt matching `prompt_id` and starts bounded 15-second shutdown.
+	 * Verifies an exit prompt is actively open so stale or unsolicited confirmations never trigger shutdown.
+	 */
+	shellConfirmExit: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", { promptId }, options)),
+	/** Acknowledges that the frontend rendered the exit confirmation prompt matching `prompt_id`. */
+	shellAckExitPrompt: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_exit_prompt", { promptId }, options)),
 	/** Acknowledges that pending frontend composer drafts finished flushing before shutdown. */
 	shellAckDraftsFlushed: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_drafts_flushed", undefined, options)),
@@ -74,13 +77,16 @@ export const commands = {
 	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),
+	/** Pauses or resumes native macOS menu accelerators while the user records a shortcut override. */
+	shellSetShortcutRecording: (recording: boolean, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_shortcut_recording", { recording }, options)),
 	/** Returns resolved default terminal shell precedence info (env override, setting, and auto-detect). */
 	shellGetTerminalShellInfo: (options?: InvokeOptions) =>
 		typedError<TerminalShellInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_terminal_shell_info", undefined, options)),
 	/** Returns resolved managed worktree root directory info (default, configured, effective, and history). */
 	shellGetWorktreesDirectoryInfo: (options?: InvokeOptions) =>
 		typedError<ManagedWorktreeRootsInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_worktrees_directory_info", undefined, options)),
-	/** Returns application version, runtime OS identifier, and the writable log directory if available. */
+	/** Returns application version, runtime OS identifier, log directory, and system tray availability. */
 	shellHostInfo: (options?: InvokeOptions) =>
 		typedError<HostInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_host_info", undefined, options)),
 	/** Opens the host-owned diagnostic log directory in the system file manager. */
@@ -764,6 +770,7 @@ export const commands = {
 export const events = {
 	pamuAntigravityAuthEvent: makeEvent<AntigravityAuthPushEvent, AntigravityAuthPushEvent>("pamu://antigravity-auth-event"),
 	pamuBrowserPreviewEvent: makeEvent<BrowserPreviewPushEvent, BrowserPreviewPushEvent>("pamu://browser-preview-event"),
+	pamuExitPromptDismissed: makeEvent<ExitPromptDismissedEvent, ExitPromptDismissedEvent>("pamu://exit-prompt-dismissed"),
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
@@ -1617,8 +1624,28 @@ export type ExecutionPlan = {
 	updatedAt: number,
 };
 
+/**  Typed backend push event for `pamu://exit-prompt-dismissed`. */
+export type ExitPromptDismissedEvent = ExitPromptDismissedPayload;
+
+/**
+ *  Event payload emitted on `pamu://exit-prompt-dismissed` dismissing a stale or superseded
+ *  WebView exit confirmation prompt.
+ */
+export type ExitPromptDismissedPayload = {
+	promptId: number,
+};
+
 /**  Typed backend push event for `pamu://exit-requested`. */
-export type ExitPromptEvent = RuntimeExitSummary;
+export type ExitPromptEvent = ExitPromptPayload;
+
+/**
+ *  Event payload emitted on `pamu://exit-requested` pairing a monotonic prompt ID
+ *  with the live runtime exit-blocker summary.
+ */
+export type ExitPromptPayload = {
+	promptId: number,
+	summary: RuntimeExitSummary,
+};
 
 /**  Typed backend push event for `pamu://exit-settling`. */
 export type ExitSettlingEvent = null;
@@ -2102,6 +2129,7 @@ export type HostInfo = {
 	platform: HostPlatform,
 	logDir: string | null,
 	windowsBuildNumber?: number | null,
+	trayAvailable: boolean,
 };
 
 /**

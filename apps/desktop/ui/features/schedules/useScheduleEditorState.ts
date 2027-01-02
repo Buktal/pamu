@@ -593,6 +593,9 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
   const tasksQuery = useScheduledTasksQuery(true);
   const mutations = useScheduledTaskMutations();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const trayAvailable = useSettingsStore(
+    (state) => state.hostInfo.trayAvailable,
+  );
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const toggleState = usePerItemToggleState(mutations.toggleMutation, t);
 
@@ -641,7 +644,10 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
     runs: runsQuery.data ?? [],
     runsLoading: runsQuery.isLoading,
     showCloseToTrayWarning:
-      platform !== "macos" && filters.enabledCount > 0 && !closeToTray,
+      platform !== "macos" &&
+      trayAvailable &&
+      filters.enabledCount > 0 &&
+      !closeToTray,
     togglingTaskIds: toggleState.togglingTaskIds,
     handleToggle: toggleState.handleToggle,
     ...editor,

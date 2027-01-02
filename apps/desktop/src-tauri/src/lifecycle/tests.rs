@@ -944,15 +944,17 @@ mod exit_tests {
         assert!(!coordinator.is_shutting_down());
         assert!(!coordinator.is_ready_to_exit());
 
-        assert!(coordinator.begin_prompt());
-        assert!(!coordinator.begin_prompt());
-        assert!(coordinator.cancel_prompt());
-        assert!(!coordinator.cancel_prompt());
+        let first_id = coordinator.begin_prompt().expect("first prompt ID");
+        assert_eq!(first_id, 1);
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(coordinator.cancel_prompt_for(first_id));
+        assert!(!coordinator.cancel_prompt_for(first_id));
 
-        assert!(coordinator.begin_prompt());
+        let second_id = coordinator.begin_prompt().expect("second prompt ID");
+        assert_eq!(second_id, 2);
         assert!(coordinator.begin_shutdown());
         assert!(coordinator.is_shutting_down());
-        assert!(!coordinator.cancel_prompt());
+        assert!(!coordinator.cancel_prompt_for(second_id));
         assert!(!coordinator.begin_shutdown());
 
         // Update handoff enters INSTALLING_UPDATE and never rolls back to IDLE after settlement.
@@ -962,7 +964,7 @@ mod exit_tests {
         coordinator.mark_host_settled();
         assert!(coordinator.is_host_settled());
         assert!(!coordinator.begin_shutdown());
-        assert!(!coordinator.cancel_prompt());
+        assert!(!coordinator.cancel_prompt_for(second_id));
 
         // Final exit or restart marks READY_TO_EXIT cleanly.
         coordinator.mark_ready_to_exit();
@@ -1061,18 +1063,20 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert_eq!(summary.active_worktree_creations, vec![creation]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active worktree creation, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1104,19 +1108,21 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert_eq!(summary.active_checkpoint_restores, vec![restore]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active checkpoint restore, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1149,20 +1155,22 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert!(summary.active_checkpoint_restores.is_empty());
                 assert_eq!(summary.active_git_deliveries, vec![delivery]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active git delivery, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1674,18 +1682,26 @@ mod lifecycle_health_and_exit_tests {
                 worktree_path: Some(r"D:\Worktrees\deadbeef\Pamu".into()),
             },
         );
-        assert!(matches!(
-            coordinator.evaluate_exit_request(summary.clone(), false),
-            ExitRequestDecision::NativePrompt(_)
-        ));
+        let prompt_id = match coordinator.evaluate_exit_request(summary.clone(), false) {
+            ExitRequestDecision::NativePrompt { prompt_id, .. } => prompt_id,
+            other => panic!("expected NativePrompt, got {other:?}"),
+        };
+        assert_eq!(prompt_id, 1);
         assert!(coordinator.is_prompting());
+        assert!(coordinator.is_prompting_id(prompt_id));
         assert!(matches!(
             coordinator.evaluate_exit_request(summary, false),
             ExitRequestDecision::AlreadyPrompting
         ));
 
-        coordinator.reset_exit_prompt_ack();
-        coordinator.ack_exit_prompt();
+        // Stale prompt ID ACK must be ignored while the active prompt ID ACKs cleanly.
+        assert!(!coordinator.ack_exit_prompt(prompt_id + 99));
+        assert!(
+            !coordinator
+                .wait_for_exit_prompt_ack(Duration::from_millis(20))
+                .await
+        );
+        assert!(coordinator.ack_exit_prompt(prompt_id));
         assert!(
             coordinator
                 .wait_for_exit_prompt_ack(Duration::from_millis(50))
@@ -1703,6 +1719,179 @@ mod lifecycle_health_and_exit_tests {
             coordinator
                 .wait_for_draft_flush(Duration::from_millis(50))
                 .await
+        );
+    }
+
+    /// Verifies monotonic exit `prompt_id` guards stale ACK/cancel/confirm/handoff races and
+    /// rejects unsolicited confirmations when no prompt is active.
+    #[tokio::test]
+    async fn exit_prompt_monotonic_id_prevents_stale_confirm_cancel_and_handoff_races() {
+        use super::super::exit::{
+            EXIT_PROMPT_ACK_BUDGET, EXIT_PROMPT_HIDDEN_WAKE_ACK_BUDGET, exit_prompt_ack_budget,
+        };
+
+        // Hidden-window wakeup widens ACK budget beyond the normal visible budget.
+        assert_eq!(exit_prompt_ack_budget(false), EXIT_PROMPT_ACK_BUDGET);
+        assert_eq!(
+            exit_prompt_ack_budget(true),
+            EXIT_PROMPT_HIDDEN_WAKE_ACK_BUDGET
+        );
+        assert!(exit_prompt_ack_budget(true) > exit_prompt_ack_budget(false));
+
+        let coordinator = ExitCoordinator::default();
+        // Unsolicited confirm while IDLE must be rejected without starting shutdown.
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(1));
+        assert!(!coordinator.is_shutting_down());
+
+        // Start prompt #1 and simulate ACK timeout handoff to native dialog (#2).
+        let webview_id = coordinator.begin_prompt().expect("prompt 1");
+        assert_eq!(webview_id, 1);
+        let native_id = coordinator
+            .handoff_prompt_to_native(webview_id)
+            .expect("native handoff allocates prompt 2");
+        assert_eq!(native_id, 2);
+        assert!(!coordinator.is_prompting_id(webview_id));
+        assert!(coordinator.is_prompting_id(native_id));
+
+        // Late WebView ACK, cancel, or confirm carrying prompt #1 must all be rejected.
+        assert!(!coordinator.ack_exit_prompt(webview_id));
+        assert!(!coordinator.cancel_prompt_for(webview_id));
+        assert!(!coordinator.try_confirm_prompt(webview_id));
+        assert!(coordinator.is_prompting_id(native_id));
+        assert!(!coordinator.is_shutting_down());
+
+        // Native Stay cancels prompt #2; next prompt allocates monotonic ID #3.
+        assert!(coordinator.cancel_prompt_for(native_id));
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(native_id));
+
+        let third_id = coordinator.begin_prompt().expect("prompt 3");
+        assert_eq!(third_id, 3);
+        assert!(!coordinator.try_confirm_prompt(webview_id));
+        assert!(!coordinator.try_confirm_prompt(native_id));
+        assert!(coordinator.try_confirm_prompt(third_id));
+        assert!(coordinator.is_shutting_down());
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(third_id));
+    }
+
+    /// Verifies platform tray availability classification across macOS, Windows, and Linux watcher states.
+    #[test]
+    fn tray_availability_classifies_macos_windows_and_linux_watcher_states() {
+        use super::super::tray::resolve_tray_availability;
+
+        // macOS relies on Dock residency rather than a tray icon.
+        assert!(!resolve_tray_availability(true, false, false, false, false));
+        // Windows supports system tray unless mounting actually failed.
+        assert!(resolve_tray_availability(false, false, false, false, false));
+        assert!(resolve_tray_availability(false, false, true, false, false));
+        assert!(!resolve_tray_availability(false, false, false, true, false));
+        // Linux requires an active StatusNotifierWatcher host (or an already-mounted tray).
+        assert!(!resolve_tray_availability(false, true, false, false, false));
+        assert!(resolve_tray_availability(false, true, false, false, true));
+        assert!(resolve_tray_availability(false, true, true, false, false));
+    }
+
+    /// Verifies macOS menu accelerators follow shortcut overrides, validate against Tauri's
+    /// Accelerator parser, and clear to `None` while shortcut recording is paused.
+    #[test]
+    fn macos_menu_accelerators_follow_overrides_and_pause_during_recording() {
+        use std::collections::BTreeMap;
+
+        use pamu_agent_runtime::host_contracts::ShortcutBindingOverride;
+
+        use super::super::window::{
+            MacOsMenuAccelerators, format_macos_menu_accelerator, resolve_macos_menu_accelerators,
+        };
+
+        let empty = BTreeMap::new();
+        assert_eq!(
+            resolve_macos_menu_accelerators(&empty, false),
+            MacOsMenuAccelerators {
+                settings: Some("CmdOrCtrl+,".into()),
+                quit: Some("CmdOrCtrl+Q".into()),
+                toggle_sidebar: Some("CmdOrCtrl+B".into()),
+            }
+        );
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "open-settings".into(),
+            ShortcutBindingOverride {
+                key: ";".into(),
+                requires_mod: true,
+                requires_alt: true,
+                requires_shift: false,
+            },
+        );
+        overrides.insert(
+            "toggle-sidebar".into(),
+            ShortcutBindingOverride {
+                key: "b".into(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
+        overrides.insert(
+            "quit-app".into(),
+            ShortcutBindingOverride {
+                key: "F10".into(),
+                requires_mod: false,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        let resolved = resolve_macos_menu_accelerators(&overrides, false);
+        assert_eq!(
+            resolved,
+            MacOsMenuAccelerators {
+                settings: Some("CmdOrCtrl+Alt+;".into()),
+                quit: Some("F10".into()),
+                toggle_sidebar: Some("CmdOrCtrl+Shift+B".into()),
+            }
+        );
+        for (idx, accel) in [&resolved.settings, &resolved.quit, &resolved.toggle_sidebar]
+            .into_iter()
+            .enumerate()
+        {
+            let text = accel.as_deref().expect("expected valid accelerator");
+            let app = tauri::test::mock_builder()
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .expect("build mock app");
+            assert!(
+                tauri::menu::MenuItem::with_id(
+                    &app,
+                    format!("item-{idx}"),
+                    "Label",
+                    true,
+                    Some(text)
+                )
+                .is_ok(),
+                "generated accelerator must be accepted by Tauri MenuItem: {text}"
+            );
+        }
+
+        // Recording mode pauses all custom native menu accelerators.
+        assert_eq!(
+            resolve_macos_menu_accelerators(&overrides, true),
+            MacOsMenuAccelerators {
+                settings: None,
+                quit: None,
+                toggle_sidebar: None,
+            }
+        );
+
+        // Unsupported/unrepresentable keys gracefully omit the accelerator instead of failing menu construction.
+        assert_eq!(
+            format_macos_menu_accelerator(&ShortcutBindingOverride {
+                key: "UnsupportedKey".into(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            }),
+            None
         );
     }
 }

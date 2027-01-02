@@ -2531,7 +2531,7 @@ mod external_mcp_store_tests {
         );
         assert_eq!(reloaded.current().shortcut_overrides.len(), 3);
 
-        // Reject locked `close-view`, unknown IDs, bare printable keys, bare Alt chords, and reserved Mod+Q.
+        // Reject locked `close-view`, unknown IDs, bare printable keys, bare Alt chords, and reserved Mod+Q/C/V/X/A/Z/W.
         let invalid_cases = [
             (
                 "close-view",
@@ -2578,6 +2578,69 @@ mod external_mcp_store_tests {
                     requires_shift: false,
                 },
             ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "c".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "v".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "x".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "a".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "z".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "w".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "quit-app",
+                ShortcutBindingOverride {
+                    key: "w".to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
         ];
         for (id, binding) in invalid_cases {
             let mut overrides = BTreeMap::new();
@@ -2601,6 +2664,106 @@ mod external_mcp_store_tests {
                 "expected InvalidSettings for {id}, got {err:?}"
             );
         }
+
+        // Reject duplicate bindings between two overrides.
+        let mut duplicate_overrides = BTreeMap::new();
+        duplicate_overrides.insert(
+            "new-thread".to_string(),
+            ShortcutBindingOverride {
+                key: "p".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
+        duplicate_overrides.insert(
+            "search-threads".to_string(),
+            ShortcutBindingOverride {
+                key: "P".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
+        let mut dup_candidate = store.current();
+        assert!(matches!(
+            apply_desktop_settings_patch(
+                &mut dup_candidate,
+                DesktopSettingsPatch {
+                    shortcut_overrides: Some(duplicate_overrides),
+                    ..DesktopSettingsPatch::default()
+                },
+                None,
+                None,
+            ),
+            Err(SettingsPatchError::Settings(SettingsError::InvalidSettings))
+        ));
+
+        // Reject overriding one shortcut to collide with another un-overridden shortcut's default chord.
+        let mut default_collision = BTreeMap::new();
+        default_collision.insert(
+            "search-threads".to_string(),
+            ShortcutBindingOverride {
+                key: "b".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        let mut col_candidate = store.current();
+        assert!(matches!(
+            apply_desktop_settings_patch(
+                &mut col_candidate,
+                DesktopSettingsPatch {
+                    shortcut_overrides: Some(default_collision),
+                    ..DesktopSettingsPatch::default()
+                },
+                None,
+                None,
+            ),
+            Err(SettingsPatchError::Settings(SettingsError::InvalidSettings))
+        ));
+
+        // Allow an atomic swap between two shortcuts (unique effective chords) and Mod+Shift+C.
+        let mut atomic_swap = BTreeMap::new();
+        atomic_swap.insert(
+            "search-threads".to_string(),
+            ShortcutBindingOverride {
+                key: "b".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        atomic_swap.insert(
+            "toggle-sidebar".to_string(),
+            ShortcutBindingOverride {
+                key: "k".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        atomic_swap.insert(
+            "new-thread".to_string(),
+            ShortcutBindingOverride {
+                key: "c".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
+        let mut swap_candidate = store.current();
+        apply_desktop_settings_patch(
+            &mut swap_candidate,
+            DesktopSettingsPatch {
+                shortcut_overrides: Some(atomic_swap),
+                ..DesktopSettingsPatch::default()
+            },
+            None,
+            None,
+        )
+        .expect("atomic swap and Mod+Shift+C must be accepted");
     }
 
     /// Verifies `validate_settings` and startup recovery enforce 1:1 `sec_*` ownership for

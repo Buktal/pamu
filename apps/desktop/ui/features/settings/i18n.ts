@@ -114,7 +114,9 @@ export const settingsLocale = defineLocaleBundle({
         closeToTray: {
           label: "关闭时最小化到托盘",
           description:
-            "点击关闭按钮时隐藏主窗口，后台任务继续运行，可从系统托盘完全退出。",
+            "点击关闭按钮时隐藏主窗口，后台任务继续运行，可从系统托盘或退出快捷键完全退出。",
+          unavailableDescription:
+            "当前桌面环境未提供系统托盘服务，暂不可用；关闭窗口将直接退出应用。",
         },
       },
       languageLabel: "界面语言",
@@ -369,7 +371,9 @@ export const settingsLocale = defineLocaleBundle({
         closeToTray: {
           label: "Minimize to tray on close",
           description:
-            "Hides the window when closed while background tasks continue running. Quit from the system tray.",
+            "Hides the window when closed while background tasks continue running. Quit from the system tray or the quit shortcut.",
+          unavailableDescription:
+            "Unavailable because this desktop environment does not provide a system tray host. Closing the window will quit Pamu.",
         },
       },
       languageLabel: "Interface language",
