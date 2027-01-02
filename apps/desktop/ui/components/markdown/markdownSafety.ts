@@ -2,12 +2,18 @@
  * Markdown image source classification, code-fence newline trimming, raw-HTML mdast neutralization,
  * and re-exports of the shared external URL allowlist validator.
  */
+import { isTauriBundleHost } from "@/lib/browser-preview";
 import { hasAsciiControlCharacter } from "@/lib/externalUrl";
 import { isCandidateMarkdownFileTarget } from "@/lib/markdown-links";
 
 export { classifyExternalUrl } from "@/lib/externalUrl";
 
 export type ClassifiedMarkdownImage =
+  | {
+      kind: "external-https";
+      url: string;
+      hostLabel: string;
+    }
   | {
       kind: "external";
       url: string;
@@ -37,7 +43,7 @@ const SAFE_DATA_IMAGE_PREFIX =
 const WORKSPACE_IMAGE_EXT_PATTERN =
   /\.(?:png|jpe?g|gif|webp|bmp|ico|svg)(?:[?#].*)?$/i;
 
-// Classifies Markdown image URLs so external http(s) images never fetch automatically and local paths stay bounded.
+// Classifies Markdown image URLs: https images render inline with no-referrer/lazy, http stays a card, and local paths stay bounded.
 export function classifyMarkdownImageSource(
   rawSrc: string | undefined,
 ): ClassifiedMarkdownImage {
@@ -59,12 +65,12 @@ export function classifyMarkdownImageSource(
   }
 
   if (parsed) {
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      if (!parsed.host) {
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      if (!parsed.host || isTauriBundleHost(parsed.hostname)) {
         return { kind: "blocked", raw };
       }
       return {
-        kind: "external",
+        kind: parsed.protocol === "https:" ? "external-https" : "external",
         url: parsed.toString(),
         hostLabel: parsed.host,
       };

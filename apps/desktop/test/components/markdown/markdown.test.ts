@@ -82,13 +82,20 @@ describe("markdownSafety", () => {
     }
   });
 
-  test("classifies external http(s) images as placeholder cards and blocks SVG/HTML/file sources", () => {
+  test("classifies https images for inline rendering, keeps http as link cards, and blocks unsafe sources", () => {
     expect(
       classifyMarkdownImageSource("https://cdn.example.com/assets/diagram.png"),
     ).toEqual({
-      kind: "external",
+      kind: "external-https",
       url: "https://cdn.example.com/assets/diagram.png",
       hostLabel: "cdn.example.com",
+    });
+    expect(
+      classifyMarkdownImageSource("http://insecure.example.com/diagram.png"),
+    ).toEqual({
+      kind: "external",
+      url: "http://insecure.example.com/diagram.png",
+      hostLabel: "insecure.example.com",
     });
     expect(
       classifyMarkdownImageSource(
@@ -105,6 +112,8 @@ describe("markdownSafety", () => {
     });
 
     for (const blocked of [
+      "https://tauri.localhost/secret.png",
+      "https://sub.tauri.localhost/secret.png",
       "data:image/svg+xml,<svg onload=alert(1)>",
       "data:text/html,<script>alert(1)</script>",
       "javascript:alert(1)",
@@ -393,8 +402,8 @@ describe("MarkdownContent end-to-end rendering and security", () => {
     expect(html).toContain("值 1");
   });
 
-  test("neutralizes raw HTML, javascript links, and external http(s) images without external img tags", () => {
-    const malicious = [
+  test("neutralizes raw HTML and javascript links, renders https images inline with no-referrer/lazy, and keeps http as cards", () => {
+    const sample = [
       '<script>alert("xss")</script>',
       "",
       '<img src="https://evil.example/tracker.png" onerror="alert(1)">',
@@ -404,20 +413,41 @@ describe("MarkdownContent end-to-end rendering and security", () => {
       "[Bad JS](javascript:alert(1)) and [Bad File](file:///etc/passwd) and [Good](https://docs.example.com/safe)",
       "",
       "![Architecture Diagram](https://cdn.example.com/arch.png)",
+      "",
+      "![Plain HTTP Image](http://insecure.example.com/pic.png)",
     ].join("\n");
 
-    const html = renderMarkdown(malicious, false);
+    const html = renderMarkdown(sample, false);
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<iframe");
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain('src="https://evil.example/tracker.png"');
     expect(html).not.toContain("javascript:alert");
     expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain(
+      "&lt;img src=&quot;https://evil.example/tracker.png&quot;",
+    );
     expect(html).toContain("data-markdown-blocked-link");
     expect(html).toContain('data-markdown-external-link=""');
     expect(html).toContain('href="https://docs.example.com/safe"');
+    expect(html).toContain('src="https://cdn.example.com/arch.png"');
+    expect(html).toContain('loading="lazy"');
+    expect(html.toLowerCase()).toContain('referrerpolicy="no-referrer"');
     expect(html).toContain('data-markdown-external-image=""');
-    expect(html).toContain('data-image-host="cdn.example.com"');
-    expect(html).toContain("Architecture Diagram");
+    expect(html).toContain('data-image-host="insecure.example.com"');
+    expect(html).toContain("Plain HTTP Image");
+
+    // Verify ExternalHttpsImage wires `onError` to fall back to the external link card.
+    const cardSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../ui/components/markdown/MarkdownExternalImageCard.tsx",
+      ),
+      "utf8",
+    );
+    expect(cardSource).toContain('referrerPolicy="no-referrer"');
+    expect(cardSource).toContain('loading="lazy"');
+    expect(cardSource).toContain("onError={() => setLoadFailed(true)}");
+    expect(cardSource).toContain("loadFailed");
   });
 
   test("marks unclosed streaming code fences as incomplete, activates closed fences mid-stream, and renders Mermaid as a code block", () => {

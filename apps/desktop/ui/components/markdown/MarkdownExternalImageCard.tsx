@@ -1,13 +1,14 @@
 /**
- * Renders Markdown images safely under strict CSP: external http(s) images stay domain-labeled
- * placeholder cards, inline safe & workspace-local images open in `ImageLightboxDialog`,
- * and SVG files render strictly via sandboxed base64 `<img>` data URIs.
+ * Renders Markdown images safely under strict CSP: `https://` images render inline with
+ * `no-referrer`, lazy loading, lightbox zoom, and fallback link cards on load error;
+ * plaintext `http://` images stay domain-labeled link cards; workspace-local images load on demand
+ * with file-change cache invalidation (never caching failures) and sandboxed SVG data URIs.
  */
 
 import { cn } from "cn";
 import { LRUCache } from "lru-cache";
 import { ExternalLink, Image as ImageIcon, ImageOff } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { readWorkspaceFilePreview } from "@/agent/workspaceClient";
@@ -15,6 +16,7 @@ import { Button, Pressable } from "@/components/Button";
 import { ImageLightboxDialog } from "@/components/image-preview";
 import { AppSpinner } from "@/components/Spinner";
 import { useCopyFeedback } from "@/lib/clipboard";
+import { getParentRelativeDir } from "@/lib/executionRoot";
 import { encodeUtf8ToBase64 } from "@/lib/format";
 import {
   resolveWorkspaceMarkdownTarget,
@@ -30,23 +32,87 @@ import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { classifyMarkdownImageSource } from "./markdownSafety";
 
 export const MAX_WORKSPACE_IMAGE_CACHE = 64;
-const workspaceImageCache = new LRUCache<string, { dataUrl: string | null }>({
+const workspaceImageCache = new LRUCache<string, string>({
   max: MAX_WORKSPACE_IMAGE_CACHE,
 });
+let workspaceImageCacheRevision = 0;
+const workspaceImageCacheListeners = new Set<() => void>();
+
+// Subscribes React views to local workspace image cache invalidations.
+function subscribeWorkspaceImageCache(listener: () => void): () => void {
+  workspaceImageCacheListeners.add(listener);
+  return () => {
+    workspaceImageCacheListeners.delete(listener);
+  };
+}
+
+// Returns the monotonic revision snapshot incremented on local workspace image invalidations.
+function getWorkspaceImageCacheRevision(): number {
+  return workspaceImageCacheRevision;
+}
+
+// Notifies mounted local image components after cache entries are evicted or cleared.
+function notifyWorkspaceImageCacheListeners(): void {
+  workspaceImageCacheRevision += 1;
+  for (const listener of workspaceImageCacheListeners) {
+    listener();
+  }
+}
 
 // Returns the current cached workspace image entry count (used to verify bounded eviction).
 export function getWorkspaceImageCacheSize(): number {
   return workspaceImageCache.size;
 }
 
-// Loads and LRU-caches a workspace-bounded local image or SVG data URI via `readWorkspaceFilePreview`.
+// Clears all cached local workspace Markdown images and bumps the revision counter.
+export function clearWorkspaceMarkdownImageCache(): void {
+  workspaceImageCache.clear();
+  notifyWorkspaceImageCacheListeners();
+}
+
+// Invalidates cached local Markdown images under `rootKey` (all entries or matching parent dirs).
+export function invalidateWorkspaceMarkdownImages(
+  rootKey: string,
+  relativeDirs?: readonly string[] | null,
+): void {
+  const prefix = `${rootKey}::`;
+  const dirSet =
+    relativeDirs && relativeDirs.length > 0
+      ? new Set(
+          relativeDirs.map((dir) =>
+            dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""),
+          ),
+        )
+      : null;
+  let removed = false;
+  for (const key of [...workspaceImageCache.keys()]) {
+    if (!key.startsWith(prefix)) continue;
+    const relPath = key.slice(prefix.length);
+    if (!dirSet) {
+      workspaceImageCache.delete(key);
+      removed = true;
+      continue;
+    }
+    const parentDir = getParentRelativeDir(relPath);
+    if (dirSet.has(parentDir) || dirSet.has(relPath)) {
+      workspaceImageCache.delete(key);
+      removed = true;
+    }
+  }
+  if (removed || workspaceImageCacheListeners.size > 0) {
+    notifyWorkspaceImageCacheListeners();
+  }
+}
+
+// Loads and LRU-caches a workspace-bounded local image or SVG data URI without caching failures.
 export async function loadWorkspaceMarkdownImageDataUrl(
   ctx: MarkdownWorkspaceContextValue,
   relativePath: string,
 ): Promise<string | null> {
   const cacheKey = `${ctx.rootKey}::${relativePath}`;
-  if (workspaceImageCache.has(cacheKey)) {
-    return workspaceImageCache.get(cacheKey)?.dataUrl ?? null;
+  const cached = workspaceImageCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
   }
   let resolved: string | null = null;
   try {
@@ -67,7 +133,9 @@ export async function loadWorkspaceMarkdownImageDataUrl(
   } catch {
     resolved = null;
   }
-  workspaceImageCache.set(cacheKey, { dataUrl: resolved });
+  if (resolved !== null) {
+    workspaceImageCache.set(cacheKey, resolved);
+  }
   return resolved;
 }
 
@@ -96,17 +164,93 @@ function BlockedImageBadge({
   );
 }
 
+// Renders a domain-labeled external image link card used for plaintext `http://` or failed `https://` loads.
+function ExternalImageLinkCard({
+  url,
+  hostLabel,
+  alt,
+  className,
+  loadFailed = false,
+}: {
+  url: string;
+  hostLabel: string;
+  alt?: string;
+  className?: string;
+  loadFailed?: boolean;
+}) {
+  const { t } = useTranslation();
+  const [copied, copyText] = useCopyFeedback();
+  const label = alt?.trim() || t("markdown.externalImageFallbackTitle");
+  const copyLabel = copied ? t("markdown.copied") : t("markdown.copyLink");
+  const hintKey = loadFailed
+    ? "markdown.externalImageLoadFailedHint"
+    : "markdown.externalImageHint";
+
+  return (
+    <span
+      data-markdown-external-image=""
+      data-image-host={hostLabel}
+      data-image-fallback={loadFailed ? "load-error" : undefined}
+      className={cn(
+        "my-2 flex w-full max-w-xl items-center justify-between gap-3 rounded-xl border border-border bg-panel px-3.5 py-2.5 text-left",
+        className,
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+          <ImageIcon className="size-4" />
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="truncate text-sm font-medium text-foreground">
+            {label}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {t(hintKey, { host: hostLabel })}
+          </span>
+        </span>
+      </span>
+
+      <span className="flex shrink-0 items-center gap-1">
+        <MarkdownCopyIconButton
+          copied={copied}
+          label={copyLabel}
+          onClick={() => void copyText(url)}
+        />
+
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={() =>
+            void openExternalUrl(url).catch((error) => {
+              appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
+            })
+          }
+          className="gap-1 text-xs"
+        >
+          <ExternalLink className="size-3" />
+          <span>{t("markdown.openExternalImage")}</span>
+        </Button>
+      </span>
+    </span>
+  );
+}
+
 // Renders an interactive thumbnail image opening the shared zoomable lightbox on click.
 function ZoomableInlineImage({
   src,
   alt,
   className,
   onOpenInSidePane,
+  onError,
+  dataExternalHost,
 }: {
   src: string;
   alt?: string;
   className?: string;
   onOpenInSidePane?: () => void;
+  onError?: () => void;
+  dataExternalHost?: string;
 }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   return (
@@ -114,6 +258,8 @@ function ZoomableInlineImage({
       <Pressable
         type="button"
         aria-label={alt?.trim() || src}
+        data-markdown-inline-image=""
+        data-image-host={dataExternalHost}
         onClick={() => setLightboxOpen(true)}
         className="my-2 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-border bg-card align-middle transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -121,6 +267,8 @@ function ZoomableInlineImage({
           src={src}
           alt={alt ?? ""}
           loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={onError}
           className={cn("block max-h-80 max-w-full object-contain", className)}
         />
       </Pressable>
@@ -135,7 +283,49 @@ function ZoomableInlineImage({
   );
 }
 
-// Hydrates a workspace-bounded local image or SVG lazily through `readWorkspaceFilePreview`.
+// Renders an `https://` image inline with `no-referrer` and lazy loading, falling back to a link card on error.
+function ExternalHttpsImage({
+  url,
+  hostLabel,
+  alt,
+  className,
+}: {
+  url: string;
+  hostLabel: string;
+  alt?: string;
+  className?: string;
+}) {
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    void url;
+    setLoadFailed(false);
+  }, [url]);
+
+  if (loadFailed) {
+    return (
+      <ExternalImageLinkCard
+        url={url}
+        hostLabel={hostLabel}
+        alt={alt}
+        className={className}
+        loadFailed
+      />
+    );
+  }
+
+  return (
+    <ZoomableInlineImage
+      src={url}
+      alt={alt}
+      className={className}
+      dataExternalHost={hostLabel}
+      onError={() => setLoadFailed(true)}
+    />
+  );
+}
+
+// Hydrates a workspace-bounded local image or SVG lazily and refreshes when workspace files change.
 function WorkspaceLocalImage({
   rawPath,
   alt,
@@ -146,6 +336,11 @@ function WorkspaceLocalImage({
   className?: string;
 }) {
   const workspaceCtx = useMarkdownWorkspaceContext();
+  const cacheRevision = useSyncExternalStore(
+    subscribeWorkspaceImageCache,
+    getWorkspaceImageCacheRevision,
+    getWorkspaceImageCacheRevision,
+  );
   const target = useMemo<WorkspaceMarkdownTarget | null>(
     () =>
       workspaceCtx
@@ -163,21 +358,17 @@ function WorkspaceLocalImage({
       : null;
 
   const [dataUrl, setDataUrl] = useState<string | null>(() =>
-    cacheKey ? (workspaceImageCache.get(cacheKey)?.dataUrl ?? null) : null,
+    cacheKey ? (workspaceImageCache.get(cacheKey) ?? null) : null,
   );
-  const [failed, setFailed] = useState(() =>
-    cacheKey
-      ? workspaceImageCache.has(cacheKey) &&
-        workspaceImageCache.get(cacheKey)?.dataUrl === null
-      : false,
-  );
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    void cacheRevision;
     if (!workspaceCtx || !target || !cacheKey) return;
-    if (workspaceImageCache.has(cacheKey)) {
-      const cached = workspaceImageCache.get(cacheKey)?.dataUrl ?? null;
+    const cached = workspaceImageCache.get(cacheKey);
+    if (cached !== undefined) {
       setDataUrl(cached);
-      setFailed(cached === null);
+      setFailed(false);
       return;
     }
     let active = true;
@@ -193,7 +384,7 @@ function WorkspaceLocalImage({
     return () => {
       active = false;
     };
-  }, [cacheKey, target, workspaceCtx]);
+  }, [cacheKey, cacheRevision, target, workspaceCtx]);
 
   if (!workspaceCtx || !target || failed) {
     return <BlockedImageBadge alt={alt} reason="missing-local" />;
@@ -227,20 +418,29 @@ interface MarkdownExternalImageCardProps {
   className?: string;
 }
 
-// Renders safe inline images, workspace-local images, external placeholder cards, or blocked badges.
+// Renders safe inline images, https images with fallback cards, workspace-local images, http cards, or blocked badges.
 export function MarkdownExternalImageCard({
   src,
   alt,
   className,
 }: MarkdownExternalImageCardProps) {
-  const { t } = useTranslation();
-  const [copied, copyText] = useCopyFeedback();
   const classified = classifyMarkdownImageSource(src);
 
   if (classified.kind === "inline-safe") {
     return (
       <ZoomableInlineImage
         src={classified.url}
+        alt={alt}
+        className={className}
+      />
+    );
+  }
+
+  if (classified.kind === "external-https") {
+    return (
+      <ExternalHttpsImage
+        url={classified.url}
+        hostLabel={classified.hostLabel}
         alt={alt}
         className={className}
       />
@@ -261,54 +461,12 @@ export function MarkdownExternalImageCard({
     return <BlockedImageBadge alt={alt} />;
   }
 
-  const label = alt?.trim() || t("markdown.externalImageFallbackTitle");
-  const copyLabel = copied ? t("markdown.copied") : t("markdown.copyLink");
-
   return (
-    <span
-      data-markdown-external-image=""
-      data-image-host={classified.hostLabel}
-      className={cn(
-        "my-2 flex w-full max-w-xl items-center justify-between gap-3 rounded-xl border border-border bg-panel px-3.5 py-2.5 text-left",
-        className,
-      )}
-    >
-      <span className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
-          <ImageIcon className="size-4" />
-        </span>
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground">
-            {label}
-          </span>
-          <span className="truncate text-xs text-muted-foreground">
-            {t("markdown.externalImageHint", { host: classified.hostLabel })}
-          </span>
-        </span>
-      </span>
-
-      <span className="flex shrink-0 items-center gap-1">
-        <MarkdownCopyIconButton
-          copied={copied}
-          label={copyLabel}
-          onClick={() => void copyText(classified.url)}
-        />
-
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() =>
-            void openExternalUrl(classified.url).catch((error) => {
-              appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
-            })
-          }
-          className="gap-1 text-xs"
-        >
-          <ExternalLink className="size-3" />
-          <span>{t("markdown.openExternalImage")}</span>
-        </Button>
-      </span>
-    </span>
+    <ExternalImageLinkCard
+      url={classified.url}
+      hostLabel={classified.hostLabel}
+      alt={alt}
+      className={className}
+    />
   );
 }
