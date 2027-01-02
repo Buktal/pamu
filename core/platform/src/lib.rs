@@ -18,9 +18,13 @@ pub mod http;
 #[cfg(feature = "runtime-primitives")]
 pub mod local_ipc;
 #[cfg(feature = "runtime-primitives")]
+pub mod login_shell_env;
+#[cfg(feature = "runtime-primitives")]
 pub mod paths;
 #[cfg(feature = "runtime-primitives")]
 pub mod process;
+#[cfg(feature = "runtime-primitives")]
+mod process_io;
 #[cfg(feature = "runtime-primitives")]
 mod process_tree;
 

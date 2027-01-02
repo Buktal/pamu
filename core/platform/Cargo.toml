@@ -22,6 +22,7 @@ allow_attributes_without_reason = "deny"
 default = ["runtime-primitives"]
 runtime-primitives = [
     "dep:arc-swap",
+    "dep:base64",
     "dep:dirs",
     "dep:dunce",
     "dep:hex",
@@ -30,6 +31,7 @@ runtime-primitives = [
     "dep:percent-encoding",
     "dep:process-wrap",
     "dep:reqwest",
+    "dep:rustls-native-certs",
     "dep:same-file",
     "dep:semver",
     "dep:serde",
@@ -45,12 +47,14 @@ runtime-primitives = [
 
 [dependencies]
 arc-swap = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dunce = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 process-wrap = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

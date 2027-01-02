@@ -752,6 +752,7 @@ mod settings_tests {
                     no_proxy: Some("localhost,127.0.0.1".into()),
                     username: None,
                     password_secret_ref: None,
+                    custom_ca_cert_path: None,
                 };
                 settings.disabled_user_skills = (0..MAX_DISABLED_USER_SKILLS)
                     .map(|i| format!("skill-{i}"))
@@ -814,6 +815,7 @@ mod settings_tests {
                         no_proxy: None,
                         username: None,
                         password_secret_ref: None,
+                        custom_ca_cert_path: None,
                     };
                 })
                 .unwrap_err();
@@ -2258,6 +2260,7 @@ mod external_mcp_store_tests {
                     no_proxy: None,
                     username: Some("corp-user".into()),
                     password: Some(Some("top-secret-pass".into())),
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -2404,6 +2407,7 @@ mod external_mcp_store_tests {
                     no_proxy: None,
                     username: Some("proxy-user".into()),
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 provider_defaults: Some(ProviderDefaultsPatch {
                     instance_id: "claude".into(),
@@ -2624,6 +2628,7 @@ mod external_mcp_store_tests {
                 no_proxy: None,
                 username: Some("proxy-user".to_string()),
                 password_secret_ref: Some(shared_ref.clone()),
+                custom_ca_cert_path: None,
             },
             local_mcp: LocalMcpSettings {
                 enabled: true,

@@ -23,78 +23,10 @@ import {
 import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import { OutboundProxyCustomFields } from "./OutboundProxyCustomFields";
-
-const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
-
-// Normalizes a user-entered proxy URL, prepending `http://` when no scheme is supplied.
-export function normalizeCustomProxyUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes("://")) return trimmed;
-  return `http://${trimmed}`;
-}
-
-// Validates a custom outbound proxy URL at the UI boundary mirroring Rust OutboundProxySettings.
-export function isValidCustomProxyUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false;
-  const hasScheme = trimmed.includes("://");
-  const isBareHostPort = /^(\[[^\]]+\]|[^/\s:?#]+):\d+$/.test(trimmed);
-  if (!hasScheme && !isBareHostPort) return false;
-  try {
-    const parsed = new URL(normalizeCustomProxyUrl(trimmed));
-    return (
-      ALLOWED_PROXY_SCHEMES.includes(parsed.protocol) &&
-      Boolean(parsed.hostname) &&
-      parsed.username === "" &&
-      parsed.password === ""
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Builds a safe outbound proxy update patch, scrubbing invalid custom URLs when switching off custom mode.
-export function buildOutboundProxySavePayload(params: {
-  nextMode: OutboundProxyMode;
-  draftCustomUrl: string;
-  draftNoProxy: string;
-  draftUsername?: string;
-  draftPassword?: string;
-  clearPassword?: boolean;
-  persistedCustomUrl: string | null;
-}): OutboundProxySettingsPatch {
-  const noProxy = params.draftNoProxy.trim() || null;
-  const username = params.draftUsername?.trim() || null;
-  const password = params.clearPassword
-    ? null
-    : params.draftPassword && params.draftPassword.length > 0
-      ? params.draftPassword
-      : undefined;
-  if (params.nextMode === "custom") {
-    const trimmedUrl = params.draftCustomUrl.trim();
-    return {
-      mode: "custom",
-      customUrl: trimmedUrl ? normalizeCustomProxyUrl(trimmedUrl) : null,
-      noProxy,
-      username,
-      ...(password !== undefined ? { password } : {}),
-    };
-  }
-  const trimmedDraftUrl = params.draftCustomUrl.trim();
-  const customUrl = isValidCustomProxyUrl(trimmedDraftUrl)
-    ? normalizeCustomProxyUrl(trimmedDraftUrl)
-    : params.persistedCustomUrl &&
-        isValidCustomProxyUrl(params.persistedCustomUrl)
-      ? normalizeCustomProxyUrl(params.persistedCustomUrl)
-      : null;
-  return {
-    mode: params.nextMode,
-    customUrl,
-    noProxy,
-    username,
-    ...(password !== undefined ? { password } : {}),
-  };
-}
+import {
+  buildOutboundProxySavePayload,
+  isValidCustomProxyUrl,
+} from "./outboundProxySetting";
 
 // Settings row allowing immediate outbound proxy policy selection and custom proxy configuration.
 export function OutboundProxySettingRow() {

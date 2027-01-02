@@ -21,8 +21,8 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_platform::http::{
-    OutboundProxyConfig, OutboundProxyCredentials, OutboundProxyMode,
-    current_outbound_proxy_with_credentials,
+    OutboundProxyConfig, OutboundProxyCredentials, OutboundProxyMode, apply_custom_root_certs,
+    current_outbound_proxy_with_credentials, current_outbound_proxy_with_credentials_and_certs,
 };
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
@@ -515,7 +515,8 @@ impl UpdateManager {
                     .exit
                     .mark_ready_to_exit();
             });
-        let (proxy_cfg, proxy_creds) = current_outbound_proxy_with_credentials();
+        let (proxy_cfg, proxy_creds, custom_certs) =
+            current_outbound_proxy_with_credentials_and_certs();
         let custom_proxy = build_updater_proxy(&proxy_cfg, proxy_creds.as_ref())
             .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e)))?;
         if matches!(
@@ -525,6 +526,7 @@ impl UpdateManager {
             builder = builder.no_proxy();
         }
         builder = builder.configure_client(move |mut client| {
+            client = apply_custom_root_certs(client, &custom_certs);
             client = client.redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 10 {
                     attempt.error("too many redirects")

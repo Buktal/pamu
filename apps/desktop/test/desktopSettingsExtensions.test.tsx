@@ -15,9 +15,11 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GeneralSettingsSection } from "@/features/settings/general";
 import {
+  buildCustomCaCertSavePayload,
   buildOutboundProxySavePayload,
+  isValidCustomCaCertPath,
   isValidCustomProxyUrl,
-} from "@/features/settings/general/OutboundProxySettingRow";
+} from "@/features/settings/general/outboundProxySetting";
 import {
   filterSettingsNavItems,
   SettingsSidebar,
@@ -122,6 +124,7 @@ describe("desktop settings extensions", () => {
       noProxy: "localhost,127.0.0.1",
       username: null,
       passwordSecretRef: null,
+      customCaCertPath: null,
     });
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
   });
@@ -135,6 +138,10 @@ describe("desktop settings extensions", () => {
     );
     expect(generalHtml).toContain("outbound-proxy-setting-row");
     expect(generalHtml).toContain("outbound-proxy-mode-select");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-row");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-input");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-browse");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-save");
     expect(generalHtml).toContain("terminal-shell-preset-trigger");
     expect(generalHtml).not.toContain("terminal-shell-input");
     expect(generalHtml).not.toContain("terminal-shell-browse");
@@ -185,6 +192,7 @@ describe("desktop settings extensions", () => {
       expect(enGeneralHtml).toContain("start-minimized-to-tray-setting-row");
       expect(enGeneralHtml).toContain("Launch at login");
       expect(enGeneralHtml).toContain("Start minimized to tray");
+      expect(enGeneralHtml).toContain("Custom root CA certificate");
     } finally {
       await i18n.changeLanguage("zh-CN");
     }
@@ -391,5 +399,88 @@ describe("desktop settings extensions", () => {
       noProxy: null,
       username: null,
     });
+  });
+
+  test("validates custom root CA paths, builds non-destructive patches, and rolls back on invalid PEM failure", async () => {
+    expect(isValidCustomCaCertPath("")).toBe(true);
+    expect(isValidCustomCaCertPath("/etc/ssl/certs/corp-root.pem")).toBe(true);
+    expect(isValidCustomCaCertPath(' "C:\\certs\\corp-root.pem" ')).toBe(true);
+    expect(isValidCustomCaCertPath("relative/corp-root.pem")).toBe(false);
+    expect(isValidCustomCaCertPath("/etc/ssl/bad\npath.pem")).toBe(false);
+    expect(isValidCustomCaCertPath(`/${"a".repeat(1025)}.pem`)).toBe(false);
+
+    const existingProxy = {
+      mode: "custom" as const,
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost",
+      username: "corp-user",
+      passwordSecretRef: "sec_proxy_demo",
+      customCaCertPath: "/etc/ssl/old-ca.pem",
+    };
+    const nextPatch = buildCustomCaCertSavePayload(
+      existingProxy,
+      ' "/etc/ssl/new-ca.pem" ',
+    );
+    expect(nextPatch).toEqual({
+      mode: "custom",
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost",
+      username: "corp-user",
+      customCaCertPath: "/etc/ssl/new-ca.pem",
+    });
+
+    const clearedPatch = buildCustomCaCertSavePayload(existingProxy, null);
+    expect(clearedPatch.customCaCertPath).toBeNull();
+
+    const patched = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+      outboundProxy: {
+        mode: "system",
+        customCaCertPath: ' "/etc/ssl/corp-root.pem" ',
+      },
+    });
+    expect(patched.outboundProxy.customCaCertPath).toBe(
+      "/etc/ssl/corp-root.pem",
+    );
+
+    const preserved = applySettingsPatch(patched, {
+      outboundProxy: {
+        mode: "direct",
+        customUrl: null,
+        noProxy: null,
+        username: null,
+      },
+    });
+    expect(preserved.outboundProxy.mode).toBe("direct");
+    expect(preserved.outboundProxy.customCaCertPath).toBe(
+      "/etc/ssl/corp-root.pem",
+    );
+
+    const cleared = applySettingsPatch(preserved, {
+      outboundProxy: {
+        mode: "direct",
+        customCaCertPath: null,
+      },
+    });
+    expect(cleared.outboundProxy.customCaCertPath).toBeNull();
+
+    // Backend rejection of a corrupt PEM file rolls back the optimistic settings mirror.
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async () => {
+          throw createCommandFailure("invalid_settings");
+        },
+      },
+    });
+    const prevCa =
+      useSettingsStore.getState().settings.outboundProxy.customCaCertPath;
+    expect(
+      await useSettingsStore.getState().setOutboundProxy({
+        mode: "system",
+        customCaCertPath: "/etc/ssl/corrupt.pem",
+      }),
+    ).toBe(false);
+    expect(
+      useSettingsStore.getState().settings.outboundProxy.customCaCertPath,
+    ).toBe(prevCa);
   });
 });

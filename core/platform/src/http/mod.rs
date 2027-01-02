@@ -1,18 +1,32 @@
-//! Shared process-wide `reqwest::Client` pool and outbound proxy configuration.
+//! Shared process-wide `reqwest::Client` pool, outbound proxy configuration, and enterprise custom
+//! `.pem` root CA management.
 //!
-//! Centralizes HTTP client construction so connection pools, TLS configuration, user agent,
-//! and outbound proxy policies (`system`, `direct`, `custom` + `NO_PROXY`) remain consistent
-//! across runtime pricing, remote MCP probes, provider transports, and updater checks.
+//! Centralizes HTTP client construction so connection pools, TLS root trust (`native-tls` +
+//! optional custom `.pem` via `tls_certs_merge`), user agent, and outbound proxy policies
+//! (`system`, `direct`, `custom` + `NO_PROXY`) remain consistent across runtime pricing, remote
+//! MCP probes, endpoint probes, remote skills downloads, provider transports, and updater checks.
+
+mod ca_certs;
 
 use std::{
-    sync::{Arc, OnceLock},
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock, RwLock},
     time::Duration,
 };
 
 use arc_swap::{ArcSwap, Guard};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy};
+use reqwest::{
+    Certificate, Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy,
+};
 use serde::{Deserialize, Serialize};
+
+pub use ca_certs::{
+    LoadedCustomCaCerts, MAX_CUSTOM_CA_CERT_BYTES, MAX_CUSTOM_CA_CERT_PATH_CHARS,
+    MERGED_CA_BUNDLE_FILENAME, build_merged_ca_bundle_pem, encode_der_as_pem,
+    load_custom_ca_pem_file, load_system_root_certs_der, normalize_custom_ca_cert_path,
+    parse_custom_ca_pem_bytes, validate_custom_ca_cert_path_syntax, write_merged_ca_bundle_atomic,
+};
 
 /// Outbound network proxy policy for Pamu HTTP requests and child CLI environments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +38,7 @@ pub enum OutboundProxyMode {
     Custom,
 }
 
-/// Configured outbound proxy policy and optional custom proxy URL / bypass list.
+/// Configured outbound proxy policy, optional custom proxy URL / bypass list, and optional custom `.pem` CA path.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundProxyConfig {
@@ -34,6 +48,8 @@ pub struct OutboundProxyConfig {
     pub custom_url: Option<String>,
     #[serde(default)]
     pub no_proxy: Option<String>,
+    #[serde(default)]
+    pub custom_ca_cert_path: Option<String>,
 }
 
 const PROXY_ENV_KEYS: &[&str] = &[
@@ -166,14 +182,17 @@ fn encode_proxy_cred_component(raw: &str) -> String {
 }
 
 impl OutboundProxyConfig {
-    /// Validates proxy fields and custom proxy URL syntax, scheme, host, and absence of embedded
-    /// credentials without echoing the raw `customUrl` in error diagnostics.
+    /// Validates proxy fields, custom proxy URL syntax/scheme/host/credentials, and custom CA path
+    /// syntax without echoing the raw `customUrl` in error diagnostics.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(url) = self.custom_url.as_deref() {
             reject_control_chars("customUrl", url)?;
         }
         if let Some(no_proxy) = self.no_proxy.as_deref() {
             reject_control_chars("noProxy", no_proxy)?;
+        }
+        if let Some(ca_path) = self.custom_ca_cert_path.as_deref() {
+            validate_custom_ca_cert_path_syntax(ca_path)?;
         }
         if self.mode == OutboundProxyMode::Custom {
             let raw = self
@@ -231,7 +250,7 @@ impl OutboundProxyConfig {
 
     /// Computes environment variable overrides (`Some` = set, `None` = remove) for child processes.
     pub fn child_env_overrides(&self) -> Vec<(&'static str, Option<String>)> {
-        self.child_env_overrides_with_credentials(None)
+        self.child_env_overrides_with_credentials_and_ca(None, None)
     }
 
     /// Computes child-process proxy env overrides including optional hydrated proxy credentials
@@ -240,42 +259,67 @@ impl OutboundProxyConfig {
         &self,
         credentials: Option<&OutboundProxyCredentials>,
     ) -> Vec<(&'static str, Option<String>)> {
-        match self.mode {
+        self.child_env_overrides_with_credentials_and_ca(credentials, None)
+    }
+
+    /// Computes child-process proxy and custom CA env overrides.
+    /// When `custom_ca_cert_path` is active, sets `NODE_EXTRA_CA_CERTS` directly to the user `.pem`
+    /// and `SSL_CERT_FILE` strictly to the host-merged OS + custom bundle (never the raw `.pem`).
+    pub fn child_env_overrides_with_credentials_and_ca(
+        &self,
+        credentials: Option<&OutboundProxyCredentials>,
+        merged_ca_bundle_path: Option<&Path>,
+    ) -> Vec<(&'static str, Option<String>)> {
+        let mut overrides: Vec<(&'static str, Option<String>)> = match self.mode {
             OutboundProxyMode::System => Vec::new(),
             OutboundProxyMode::Direct => PROXY_ENV_KEYS.iter().map(|&key| (key, None)).collect(),
             OutboundProxyMode::Custom => {
-                let Some(raw) = trimmed_non_empty(self.custom_url.as_deref()) else {
-                    return Vec::new();
-                };
-                let normalized = normalize_custom_proxy_url(raw);
-                let effective_url = if let Some(creds) = credentials
-                    && (!creds.username.is_empty() || !creds.password.is_empty())
-                    && let Some((scheme, rest)) = normalized.split_once("://")
-                {
-                    format!(
-                        "{scheme}://{}:{}@{rest}",
-                        encode_proxy_cred_component(&creds.username),
-                        encode_proxy_cred_component(&creds.password)
-                    )
+                if let Some(raw) = trimmed_non_empty(self.custom_url.as_deref()) {
+                    let normalized = normalize_custom_proxy_url(raw);
+                    let effective_url = if let Some(creds) = credentials
+                        && (!creds.username.is_empty() || !creds.password.is_empty())
+                        && let Some((scheme, rest)) = normalized.split_once("://")
+                    {
+                        format!(
+                            "{scheme}://{}:{}@{rest}",
+                            encode_proxy_cred_component(&creds.username),
+                            encode_proxy_cred_component(&creds.password)
+                        )
+                    } else {
+                        normalized
+                    };
+                    let mut list: Vec<(&'static str, Option<String>)> = PROXY_ENV_KEYS
+                        .iter()
+                        .map(|&key| (key, Some(effective_url.clone())))
+                        .collect();
+                    let no_proxy = merge_loopback_no_proxy(self.no_proxy.as_deref());
+                    list.push(("NO_PROXY", Some(no_proxy.clone())));
+                    list.push(("no_proxy", Some(no_proxy)));
+                    list
                 } else {
-                    normalized
-                };
-                let mut overrides: Vec<(&'static str, Option<String>)> = PROXY_ENV_KEYS
-                    .iter()
-                    .map(|&key| (key, Some(effective_url.clone())))
-                    .collect();
-                let no_proxy = merge_loopback_no_proxy(self.no_proxy.as_deref());
-                overrides.push(("NO_PROXY", Some(no_proxy.clone())));
-                overrides.push(("no_proxy", Some(no_proxy)));
-                overrides
+                    Vec::new()
+                }
+            }
+        };
+
+        if let Some(raw_ca) = normalize_custom_ca_cert_path(self.custom_ca_cert_path.as_deref()) {
+            overrides.push(("NODE_EXTRA_CA_CERTS", Some(raw_ca)));
+            if let Some(merged_path) = merged_ca_bundle_path {
+                overrides.push((
+                    "SSL_CERT_FILE",
+                    Some(merged_path.to_string_lossy().into_owned()),
+                ));
             }
         }
+        overrides
     }
 }
 
 struct SharedHttpPool {
     config: OutboundProxyConfig,
     credentials: Option<OutboundProxyCredentials>,
+    custom_root_certs: Vec<Certificate>,
+    merged_ca_bundle_path: Option<PathBuf>,
     outbound: Client,
     outbound_no_redirect: Client,
     outbound_same_origin_redirect: Client,
@@ -284,13 +328,37 @@ struct SharedHttpPool {
 }
 
 static SHARED_HTTP_POOL: OnceLock<ArcSwap<SharedHttpPool>> = OnceLock::new();
+static CA_BUNDLE_CACHE_DIR: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
 
-/// Returns the default shared HTTP client honoring the configured outbound proxy policy.
+/// Configures the host-owned cache directory (`<data_dir>/cache`) where `ca-bundle.pem` is stored.
+pub fn set_ca_bundle_cache_dir(cache_dir: PathBuf) {
+    let slot = CA_BUNDLE_CACHE_DIR.get_or_init(|| RwLock::new(None));
+    if let Ok(mut guard) = slot.write() {
+        *guard = Some(cache_dir);
+    }
+}
+
+/// Resolves the effective cache directory for `ca-bundle.pem` (explicit override > configured host
+/// cache dir > OS cache dir fallback).
+fn resolve_ca_bundle_cache_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = explicit {
+        return Some(dir.to_path_buf());
+    }
+    if let Some(slot) = CA_BUNDLE_CACHE_DIR.get()
+        && let Ok(guard) = slot.read()
+        && let Some(dir) = guard.as_ref()
+    {
+        return Some(dir.clone());
+    }
+    dirs::cache_dir().map(|dir| dir.join("pamu"))
+}
+
+/// Returns the default shared HTTP client honoring the configured outbound proxy and custom CA policy.
 pub fn shared_http_client() -> Client {
     pool_load().outbound.clone()
 }
 
-/// Returns a shared HTTP client with redirects disabled that honors the outbound proxy policy.
+/// Returns a shared HTTP client with redirects disabled that honors the outbound proxy and custom CA policy.
 pub fn shared_no_redirect_http_client() -> Client {
     pool_load().outbound_no_redirect.clone()
 }
@@ -322,22 +390,55 @@ pub fn current_outbound_proxy_with_credentials()
     (pool.config.clone(), pool.credentials.clone())
 }
 
-/// Computes child-process proxy environment overrides from an atomic snapshot of config and credentials.
+/// Returns an atomic snapshot of proxy config, credentials, and effective custom root certificates
+/// for external `reqwest::ClientBuilder` consumers (such as `tauri-plugin-updater`).
+pub fn current_outbound_proxy_with_credentials_and_certs() -> (
+    OutboundProxyConfig,
+    Option<OutboundProxyCredentials>,
+    Vec<Certificate>,
+) {
+    let pool = pool_load();
+    (
+        pool.config.clone(),
+        pool.credentials.clone(),
+        pool.custom_root_certs.clone(),
+    )
+}
+
+/// Returns the path of the cached merged OS + custom `.pem` bundle when custom CA is active.
+pub fn current_merged_ca_bundle_path() -> Option<PathBuf> {
+    pool_load().merged_ca_bundle_path.clone()
+}
+
+/// Computes child-process proxy and CA environment overrides from an atomic pool snapshot.
 pub fn current_outbound_proxy_child_env_overrides() -> Vec<(&'static str, Option<String>)> {
     let pool = pool_load();
-    pool.config
-        .child_env_overrides_with_credentials(pool.credentials.as_ref())
+    pool.config.child_env_overrides_with_credentials_and_ca(
+        pool.credentials.as_ref(),
+        pool.merged_ca_bundle_path.as_deref(),
+    )
 }
 
-/// Validates and updates the global outbound proxy policy without separate credentials.
+/// Validates and updates the global outbound proxy and custom CA policy without separate credentials.
 pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
-    configure_outbound_proxy_with_credentials(config, None)
+    configure_outbound_proxy_with_credentials_and_cache_dir(config, None, None)
 }
 
-/// Validates and updates the global outbound proxy policy and credentials, rebuilding clients atomically.
+/// Validates and updates the global outbound proxy policy, credentials, and custom `.pem` root CA,
+/// rebuilding clients and cached merged CA bundle atomically without disrupting the existing pool on error.
 pub fn configure_outbound_proxy_with_credentials(
     config: OutboundProxyConfig,
     credentials: Option<OutboundProxyCredentials>,
+) -> Result<(), String> {
+    configure_outbound_proxy_with_credentials_and_cache_dir(config, credentials, None)
+}
+
+/// Validates and updates proxy settings, credentials, custom `.pem` root certificates, and the
+/// merged `<cache_dir>/ca-bundle.pem` cache atomically, leaving the prior pool intact on failure.
+pub fn configure_outbound_proxy_with_credentials_and_cache_dir(
+    config: OutboundProxyConfig,
+    credentials: Option<OutboundProxyCredentials>,
+    cache_dir: Option<&Path>,
 ) -> Result<(), String> {
     let normalized = normalize_config(config);
     normalized.validate()?;
@@ -346,16 +447,63 @@ pub fn configure_outbound_proxy_with_credentials(
     } else {
         None
     };
-    let next = Arc::new(build_pool(normalized, effective_credentials)?);
+    let resolved_cache_dir = resolve_ca_bundle_cache_dir(cache_dir);
+    let (custom_certs, custom_pem_bytes) = match normalized.custom_ca_cert_path.as_deref() {
+        Some(path) => {
+            let loaded = load_custom_ca_pem_file(Path::new(path))?;
+            (loaded.certs, Some(loaded.raw_pem_bytes))
+        }
+        None => (Vec::new(), None),
+    };
+
+    let mut effective_certs = custom_certs;
+    effective_certs.extend(ca_certs::load_hydrated_login_shell_extra_certs());
+
+    let merged_ca_bundle_path = match custom_pem_bytes.as_deref() {
+        Some(pem_bytes) => {
+            let dir = resolved_cache_dir.as_deref().ok_or_else(|| {
+                "Could not resolve cache directory for merged CA certificate bundle".to_string()
+            })?;
+            Some(write_merged_ca_bundle_atomic(dir, pem_bytes)?)
+        }
+        None => None,
+    };
+
+    let next = Arc::new(build_pool(
+        normalized,
+        effective_credentials,
+        effective_certs,
+        merged_ca_bundle_path,
+    )?);
     shared_pool_slot().store(next);
+    if custom_pem_bytes.is_none()
+        && let Some(dir) = resolved_cache_dir.as_deref()
+    {
+        ca_certs::remove_merged_ca_bundle(dir);
+    }
     Ok(())
+}
+
+/// Best-effort rebuilds the shared HTTP pool after macOS/Linux login-shell env hydration completes
+/// so newly discovered shell `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` take effect without disruption.
+pub(crate) fn refresh_after_login_shell_hydration() {
+    let Some(slot) = SHARED_HTTP_POOL.get() else {
+        return;
+    };
+    let current = slot.load();
+    let _ = configure_outbound_proxy_with_credentials_and_cache_dir(
+        current.config.clone(),
+        current.credentials.clone(),
+        None,
+    );
 }
 
 /// Returns the initialized lock-free `ArcSwap` slot holding the shared HTTP client pool.
 fn shared_pool_slot() -> &'static ArcSwap<SharedHttpPool> {
     SHARED_HTTP_POOL.get_or_init(|| {
+        let hydrated_certs = ca_certs::load_hydrated_login_shell_extra_certs();
         ArcSwap::from_pointee(
-            build_pool(OutboundProxyConfig::default(), None)
+            build_pool(OutboundProxyConfig::default(), None, hydrated_certs, None)
                 .expect("default shared HTTP client pool must build"),
         )
     })
@@ -388,21 +536,33 @@ fn same_origin_redirect_policy() -> Policy {
     })
 }
 
-/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
+/// Applies optional custom root CA certificates onto `builder` via `tls_certs_merge`, keeping
+/// native OS root trust intact so public HTTPS endpoints continue to validate normally.
+pub fn apply_custom_root_certs(builder: ClientBuilder, certs: &[Certificate]) -> ClientBuilder {
+    if certs.is_empty() {
+        builder
+    } else {
+        builder.tls_certs_merge(certs.iter().cloned())
+    }
+}
+
+/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver, active proxy policy,
+/// and active custom root CA certificates (preserving system root trust).
 pub fn build_no_redirect_http_client_with_dns_resolver(
     loopback: bool,
     connect_timeout: Duration,
     resolver: Arc<dyn reqwest::dns::Resolve>,
 ) -> Result<Client, String> {
+    let pool = pool_load();
     let mut builder = Client::builder()
         .user_agent(user_agent())
         .connect_timeout(connect_timeout)
         .redirect(Policy::none())
         .dns_resolver(resolver);
+    builder = apply_custom_root_certs(builder, &pool.custom_root_certs);
     if loopback {
         builder = builder.no_proxy();
     } else {
-        let pool = pool_load();
         builder = apply_proxy(builder, &pool.config, pool.credentials.as_ref())?;
     }
     builder
@@ -410,39 +570,62 @@ pub fn build_no_redirect_http_client_with_dns_resolver(
         .map_err(|err| format!("Failed to build pinned-DNS HTTP client: {err}"))
 }
 
-/// Builds all shared `reqwest::Client` instances for the given normalized proxy config and credentials.
+/// Builds all shared `reqwest::Client` instances for the given normalized proxy config, credentials,
+/// and merged custom root certificates.
 fn build_pool(
     config: OutboundProxyConfig,
     credentials: Option<OutboundProxyCredentials>,
+    custom_root_certs: Vec<Certificate>,
+    merged_ca_bundle_path: Option<PathBuf>,
 ) -> Result<SharedHttpPool, String> {
     let creds = credentials.as_ref();
-    let outbound =
-        build_outbound_client(&config, creds, Duration::from_secs(15), Policy::default())?;
-    let outbound_no_redirect =
-        build_outbound_client(&config, creds, Duration::from_secs(3), Policy::none())?;
+    let certs = custom_root_certs.as_slice();
+    let outbound = build_outbound_client(
+        &config,
+        creds,
+        certs,
+        Duration::from_secs(15),
+        Policy::default(),
+    )?;
+    let outbound_no_redirect = build_outbound_client(
+        &config,
+        creds,
+        certs,
+        Duration::from_secs(3),
+        Policy::none(),
+    )?;
     let outbound_same_origin_redirect = build_outbound_client(
         &config,
         creds,
+        certs,
         Duration::from_secs(10),
         same_origin_redirect_policy(),
     )?;
-    let loopback_no_redirect = Client::builder()
-        .user_agent(user_agent())
-        .connect_timeout(Duration::from_secs(3))
-        .redirect(Policy::none())
-        .no_proxy()
-        .build()
-        .map_err(|err| format!("Failed to build loopback HTTP client: {err}"))?;
-    let loopback_same_origin_redirect = Client::builder()
-        .user_agent(user_agent())
-        .connect_timeout(Duration::from_secs(10))
-        .redirect(same_origin_redirect_policy())
-        .no_proxy()
-        .build()
-        .map_err(|err| format!("Failed to build loopback same-origin HTTP client: {err}"))?;
+    let loopback_no_redirect = apply_custom_root_certs(
+        Client::builder()
+            .user_agent(user_agent())
+            .connect_timeout(Duration::from_secs(3))
+            .redirect(Policy::none())
+            .no_proxy(),
+        certs,
+    )
+    .build()
+    .map_err(|err| format!("Failed to build loopback HTTP client: {err}"))?;
+    let loopback_same_origin_redirect = apply_custom_root_certs(
+        Client::builder()
+            .user_agent(user_agent())
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(same_origin_redirect_policy())
+            .no_proxy(),
+        certs,
+    )
+    .build()
+    .map_err(|err| format!("Failed to build loopback same-origin HTTP client: {err}"))?;
     Ok(SharedHttpPool {
         config,
         credentials,
+        custom_root_certs,
+        merged_ca_bundle_path,
         outbound,
         outbound_no_redirect,
         outbound_same_origin_redirect,
@@ -451,10 +634,11 @@ fn build_pool(
     })
 }
 
-/// Builds an outbound client with explicit connect timeout, redirect policy, and proxy config.
+/// Builds an outbound client with explicit connect timeout, redirect policy, proxy, and custom CAs.
 fn build_outbound_client(
     config: &OutboundProxyConfig,
     credentials: Option<&OutboundProxyCredentials>,
+    custom_root_certs: &[Certificate],
     connect_timeout: Duration,
     redirect_policy: Policy,
 ) -> Result<Client, String> {
@@ -462,6 +646,7 @@ fn build_outbound_client(
         .user_agent(user_agent())
         .connect_timeout(connect_timeout)
         .redirect(redirect_policy);
+    builder = apply_custom_root_certs(builder, custom_root_certs);
     builder = apply_proxy(builder, config, credentials)?;
     builder
         .build()
@@ -489,6 +674,7 @@ fn normalize_config(config: OutboundProxyConfig) -> OutboundProxyConfig {
         mode: config.mode,
         custom_url: trimmed_non_empty(config.custom_url.as_deref()).map(str::to_string),
         no_proxy: trimmed_non_empty(config.no_proxy.as_deref()).map(str::to_string),
+        custom_ca_cert_path: normalize_custom_ca_cert_path(config.custom_ca_cert_path.as_deref()),
     }
 }
 

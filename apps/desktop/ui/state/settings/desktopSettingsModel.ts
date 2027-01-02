@@ -95,6 +95,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     noProxy: null,
     username: null,
     passwordSecretRef: null,
+    customCaCertPath: null,
   },
   disabledUserSkills: [],
   workspaceReasoningEfforts: {},
@@ -365,6 +366,12 @@ export function applySettingsPatch(
             patch.outboundProxy.password === null
               ? null
               : current.outboundProxy.passwordSecretRef,
+          customCaCertPath:
+            patch.outboundProxy.customCaCertPath !== undefined
+              ? patch.outboundProxy.customCaCertPath !== null
+                ? normalizePathInput(patch.outboundProxy.customCaCertPath)
+                : null
+              : current.outboundProxy.customCaCertPath,
         }
       : current.outboundProxy,
     disabledUserSkills:

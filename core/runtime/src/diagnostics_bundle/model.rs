@@ -94,6 +94,8 @@ pub struct DiagnosticSettingsSnapshot {
     pub outbound_proxy_custom_url: Option<String>,
     pub outbound_proxy_no_proxy: Option<String>,
     pub outbound_proxy_has_password: bool,
+    #[serde(default)]
+    pub outbound_proxy_custom_ca_cert_path: Option<String>,
     pub disabled_user_skills: Vec<String>,
     pub provider_instance_count: usize,
     pub external_mcp_server_count: usize,

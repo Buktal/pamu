@@ -197,6 +197,7 @@ mod process {
             mode: OutboundProxyMode::Custom,
             custom_url: Some("http://127.0.0.1:7890".into()),
             no_proxy: Some("localhost".into()),
+            custom_ca_cert_path: None,
         })
         .expect("valid custom proxy should configure");
         let cmd = std_command(Path::new("echo"));
@@ -525,6 +526,7 @@ mod http {
                 mode: OutboundProxyMode::Direct,
                 custom_url: None,
                 no_proxy: Some("localhost,127.0.0.1".into()),
+                custom_ca_cert_path: None,
             }
             .validate()
             .is_ok()
@@ -540,6 +542,7 @@ mod http {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some(valid_url.into()),
                     no_proxy: None,
+                    custom_ca_cert_path: None,
                 }
                 .validate()
                 .is_ok(),
@@ -553,6 +556,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some(cred_url.into()),
             no_proxy: None,
+            custom_ca_cert_path: None,
         }
         .validate()
         .unwrap_err();
@@ -566,6 +570,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some(user_only_url.into()),
             no_proxy: None,
+            custom_ca_cert_path: None,
         }
         .validate()
         .unwrap_err();
@@ -580,6 +585,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some(bad_url.into()),
             no_proxy: None,
+            custom_ca_cert_path: None,
         }
         .validate()
         .unwrap_err();
@@ -598,6 +604,7 @@ mod http {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some(invalid.into()),
                     no_proxy: None,
+                    custom_ca_cert_path: None,
                 }
                 .validate()
                 .is_err()
@@ -615,6 +622,7 @@ mod http {
             mode: OutboundProxyMode::Direct,
             custom_url: None,
             no_proxy: None,
+            custom_ca_cert_path: None,
         };
         let direct_env = direct.child_env_overrides();
         assert_eq!(direct_env.len(), 6);
@@ -624,6 +632,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some(" http://127.0.0.1:7890 ".into()),
             no_proxy: Some(" localhost,127.0.0.1 ".into()),
+            custom_ca_cert_path: None,
         };
         let custom_env = custom.child_env_overrides();
         assert!(custom_env.contains(&("HTTPS_PROXY", Some("http://127.0.0.1:7890".into()))));
@@ -637,6 +646,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some(" http://127.0.0.1:7890 ".into()),
             no_proxy: Some("localhost".into()),
+            custom_ca_cert_path: None,
         };
         configure_outbound_proxy(custom).expect("valid proxy should apply");
         assert_eq!(current_outbound_proxy().mode, OutboundProxyMode::Custom);
@@ -659,6 +669,7 @@ mod http {
             mode: OutboundProxyMode::Custom,
             custom_url: Some("http://127.0.0.1:7890".into()),
             no_proxy: None,
+            custom_ca_cert_path: None,
         };
         let overrides = cfg.child_env_overrides();
         assert!(overrides.contains(&("HTTP_PROXY", Some("http://127.0.0.1:7890".into()))));
@@ -1267,7 +1278,10 @@ mod file_limit_tests {
 }
 
 mod platform_primitives_tests {
-    use std::{path::Path, time::Duration};
+    use std::{
+        path::{Path, PathBuf},
+        time::Duration,
+    };
 
     use crate::{
         command_resolve::{extract_cmd_shim_candidates_with_vars, tokenize_cli_args},
@@ -1277,7 +1291,10 @@ mod platform_primitives_tests {
             shared_same_origin_redirect_http_client,
         },
         paths::is_symlink_or_name_surrogate,
-        process::bounded_timeout_from_env,
+        process::{
+            bounded_timeout_from_env, command, find_executable_in_path, read_bounded_output_within,
+            std_command,
+        },
     };
 
     /// Verifies Windows `.cmd` SET variable expansion resolves chained targets like `npx.cmd`.
@@ -1346,6 +1363,7 @@ SET "TARGET=%NPX_CLI_JS%"
             mode: OutboundProxyMode::Custom,
             custom_url: Some("127.0.0.1:7890".into()),
             no_proxy: Some("internal.local".into()),
+            custom_ca_cert_path: None,
         };
         let creds = OutboundProxyCredentials {
             username: "user@corp".into(),
@@ -1558,5 +1576,519 @@ SET "TARGET=%NPX_CLI_JS%"
         assert!(truncated);
         assert!(utf8.ends_with(&tail));
         assert!(!tail.is_empty());
+    }
+
+    /// Public-only self-signed X.509 v3 Root CA test fixture (`CN=Pamu Test Enterprise Root CA`, 2020–2099).
+    const TEST_ENTERPRISE_ROOT_CA_PEM: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNVBAMTHFBhbXUg\n\
+VGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwIBcNMjAwMTAxMDAwMDAwWhgPMjA5OTAxMDEwMDAwMDBa\n\
+MCcxJTAjBgNVBAMTHFBhbXUgVGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEB\n\
+AQUAA4IBDwAwggEKAoIBAQDQn19xkHr04Z0j/6X9GgWsGBbdce+VIaoRRRdWzyHd7tEmCzaMSEwR\n\
+aoD8iCHZCs9DkjgQJl43zOtFMFripl6o4RBgPmqpDKQPoar70B9fWxQ6Fkc7y3vcupotPd/iHoaL\n\
+7YQbRkm7RJDgxD5zLg4biY4fUxz5bsWWQXbsXIKtpc3pIW/el+4wyw1XUqIlxMd3Ljec3u4TdCBn\n\
+sadJksdzzTIb9uVU5FVrZFi8eIbfOGp2jPQ5+oIdsoP+uXIg7o0EtSCyDAKwVxwRjdS/MF/x+HVF\n\
+DYvFAH1LKUsbIni8j/GukF/P2dk7ymkLAfWt0520f4aFRV6pPgK6hshiqfIJAgMBAAGjEzARMA8G\n\
+A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABuktZbOigQ7GjFYQaJD6+QIR1wmqV3A\n\
+dhoY90Al+NcZmpLTA0Vv1ivQYUOMmOkH78oGWqDUMJW7lzOguQ6+Xka5zVvc69JgLpXON1bOLoZ/\n\
+EpWL5rCDaRO0KIyYLMNJXiV4qKEj4360YO2AWMrlbzwZB1/ZiwWquxEJ3b4vmHIMBoxkWq/3DfM2\n\
+sgSUl8gHzCj3qSfJ4a6soapFJhfgifNa1JO6FAjHj7ur7Q5b6ndGJyy5J5nPklfAnMbZf4QNdC/7\n\
+277GJmgwzC/HX2qTp/ObiHrEUc3WvLckc1hj+qHWAoP/IFb6qeKd+2VXOZ9Kdf/6pE1CIFa1apOt\n\
+w7iyKU0=\n\
+-----END CERTIFICATE-----\n";
+
+    static GLOBAL_HTTP_AND_ENV_TEST_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
+
+    /// Verifies custom `.pem` path syntax validation and bounded PEM file parsing errors.
+    #[test]
+    fn validates_custom_ca_pem_syntax_and_file_bounds() {
+        use crate::http::{
+            MAX_CUSTOM_CA_CERT_BYTES, load_custom_ca_pem_file, validate_custom_ca_cert_path_syntax,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let valid_pem_path = dir.path().join("enterprise-root.pem");
+        let bom_crlf_pem = format!(
+            "\u{FEFF}{}",
+            TEST_ENTERPRISE_ROOT_CA_PEM.replace('\n', "\r\n")
+        );
+        std::fs::write(&valid_pem_path, bom_crlf_pem.as_bytes()).unwrap();
+
+        assert!(validate_custom_ca_cert_path_syntax("relative/root.pem").is_err());
+        assert!(validate_custom_ca_cert_path_syntax("/tmp/bad\nroot.pem").is_err());
+        let long_path = format!("/{}.pem", "a".repeat(1025));
+        assert!(validate_custom_ca_cert_path_syntax(&long_path).is_err());
+
+        assert!(load_custom_ca_pem_file(&dir.path().join("missing.pem")).is_err());
+        assert!(load_custom_ca_pem_file(dir.path()).is_err());
+
+        let empty_path = dir.path().join("empty.pem");
+        std::fs::write(&empty_path, b"").unwrap();
+        assert!(load_custom_ca_pem_file(&empty_path).is_err());
+
+        let garbage_path = dir.path().join("garbage.pem");
+        std::fs::write(&garbage_path, b"not a pem certificate").unwrap();
+        assert!(load_custom_ca_pem_file(&garbage_path).is_err());
+
+        let corrupt_path = dir.path().join("corrupt.pem");
+        std::fs::write(
+            &corrupt_path,
+            b"-----BEGIN CERTIFICATE-----\n!!!INVALID_BASE64!!!\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        assert!(load_custom_ca_pem_file(&corrupt_path).is_err());
+
+        let oversized_path = dir.path().join("oversized.pem");
+        std::fs::write(
+            &oversized_path,
+            vec![b'A'; (MAX_CUSTOM_CA_CERT_BYTES + 1) as usize],
+        )
+        .unwrap();
+        assert!(load_custom_ca_pem_file(&oversized_path).is_err());
+
+        let loaded = load_custom_ca_pem_file(&valid_pem_path).expect("valid PEM must parse");
+        assert_eq!(loaded.certs.len(), 1);
+    }
+
+    /// Verifies custom `.pem` applies across all host `reqwest` clients, writes a merged OS +
+    /// custom `ca-bundle.pem`, preserves the working pool on corrupt PEM, and cleans up on clear.
+    #[test]
+    fn applies_custom_ca_to_clients_and_preserves_pool_on_error() {
+        use std::sync::Arc;
+
+        use crate::http::{
+            MERGED_CA_BUNDLE_FILENAME, OutboundProxyConfig, OutboundProxyMode,
+            apply_custom_root_certs, build_no_redirect_http_client_with_dns_resolver,
+            configure_outbound_proxy_with_credentials_and_cache_dir, current_merged_ca_bundle_path,
+            current_outbound_proxy, current_outbound_proxy_with_credentials_and_certs,
+            load_system_root_certs_der, parse_custom_ca_pem_bytes, shared_http_client,
+            shared_loopback_http_client, shared_no_redirect_http_client,
+        };
+
+        struct DummyResolver;
+        impl reqwest::dns::Resolve for DummyResolver {
+            fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(async move {
+                    let addrs: reqwest::dns::Addrs = Box::new(std::iter::empty());
+                    Ok(addrs)
+                })
+            }
+        }
+
+        let _guard = GLOBAL_HTTP_AND_ENV_TEST_LOCK.blocking_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let cache_dir = dir.path().join("cache");
+        let valid_pem_path = dir.path().join("enterprise-root.pem");
+        std::fs::write(&valid_pem_path, TEST_ENTERPRISE_ROOT_CA_PEM.as_bytes()).unwrap();
+        let corrupt_path = dir.path().join("corrupt.pem");
+        std::fs::write(
+            &corrupt_path,
+            b"-----BEGIN CERTIFICATE-----\n!!!INVALID_BASE64!!!\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+
+        let valid_cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::System,
+            custom_url: None,
+            no_proxy: None,
+            custom_ca_cert_path: Some(valid_pem_path.to_string_lossy().into_owned()),
+        };
+        configure_outbound_proxy_with_credentials_and_cache_dir(
+            valid_cfg.clone(),
+            None,
+            Some(&cache_dir),
+        )
+        .expect("valid custom CA must apply");
+
+        let _ = (
+            shared_http_client(),
+            shared_no_redirect_http_client(),
+            shared_loopback_http_client(),
+        );
+        let probe_client = build_no_redirect_http_client_with_dns_resolver(
+            false,
+            Duration::from_secs(5),
+            Arc::new(DummyResolver),
+        )
+        .expect("pinned-DNS probe client must build with custom CA");
+        drop(probe_client);
+
+        let (snap_cfg, _, snap_certs) = current_outbound_proxy_with_credentials_and_certs();
+        assert_eq!(snap_cfg, valid_cfg);
+        assert!(!snap_certs.is_empty());
+        let updater_client = apply_custom_root_certs(reqwest::Client::builder(), &snap_certs)
+            .build()
+            .expect("updater client builder must merge custom root certs cleanly");
+        drop(updater_client);
+
+        let merged_path = current_merged_ca_bundle_path().expect("merged CA bundle path set");
+        assert_eq!(merged_path, cache_dir.join(MERGED_CA_BUNDLE_FILENAME));
+        let merged_bytes = std::fs::read(&merged_path).expect("merged CA bundle must exist");
+        let merged_parsed =
+            parse_custom_ca_pem_bytes(&merged_bytes).expect("merged CA bundle must be valid PEM");
+        let system_count = load_system_root_certs_der().len();
+        assert!(system_count > 0 && merged_parsed.certs.len() >= 2);
+        assert!(
+            String::from_utf8_lossy(&merged_bytes)
+                .contains("MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNV")
+        );
+
+        let corrupt_cfg = OutboundProxyConfig {
+            custom_ca_cert_path: Some(corrupt_path.to_string_lossy().into_owned()),
+            ..OutboundProxyConfig::default()
+        };
+        assert!(
+            configure_outbound_proxy_with_credentials_and_cache_dir(
+                corrupt_cfg,
+                None,
+                Some(&cache_dir)
+            )
+            .is_err()
+        );
+        assert_eq!(current_outbound_proxy(), valid_cfg);
+        assert_eq!(current_merged_ca_bundle_path(), Some(merged_path.clone()));
+        assert!(merged_path.is_file());
+
+        configure_outbound_proxy_with_credentials_and_cache_dir(
+            OutboundProxyConfig::default(),
+            None,
+            Some(&cache_dir),
+        )
+        .expect("clearing custom CA must succeed");
+        assert!(current_merged_ca_bundle_path().is_none());
+        assert!(!merged_path.exists());
+    }
+
+    /// Verifies `build_merged_ca_bundle_pem` fails closed when system roots are empty and
+    /// deduplicates repeated system DER certificates before appending the custom `.pem`.
+    #[test]
+    fn build_merged_ca_bundle_pem_fails_closed_without_system_roots_and_deduplicates() {
+        use crate::http::{
+            build_merged_ca_bundle_pem, load_system_root_certs_der, parse_custom_ca_pem_bytes,
+        };
+
+        assert!(build_merged_ca_bundle_pem(&[], TEST_ENTERPRISE_ROOT_CA_PEM.as_bytes()).is_err());
+
+        let system_der = load_system_root_certs_der();
+        assert!(!system_der.is_empty(), "OS must expose system root CAs");
+        let first_sys = system_der[0].clone();
+        let merged = build_merged_ca_bundle_pem(
+            &[first_sys.clone(), first_sys],
+            TEST_ENTERPRISE_ROOT_CA_PEM.as_bytes(),
+        )
+        .expect("deduplicated merged bundle must build");
+        let parsed = parse_custom_ca_pem_bytes(&merged).expect("merged bundle must parse");
+        assert_eq!(parsed.certs.len(), 2);
+    }
+
+    /// Verifies child process env injection sets `NODE_EXTRA_CA_CERTS` to raw `.pem`, sets
+    /// `SSL_CERT_FILE` strictly to the merged OS + custom bundle, and never clobbers explicit
+    /// provider instance env overrides applied afterward.
+    #[tokio::test]
+    async fn custom_ca_child_env_uses_merged_bundle_and_respects_instance_overrides() {
+        use crate::http::{
+            OutboundProxyConfig, OutboundProxyMode,
+            configure_outbound_proxy_with_credentials_and_cache_dir, current_merged_ca_bundle_path,
+        };
+
+        let _guard = GLOBAL_HTTP_AND_ENV_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache_dir = dir.path().join("cache");
+        let custom_pem_path = dir.path().join("corp-ca.pem");
+        std::fs::write(&custom_pem_path, TEST_ENTERPRISE_ROOT_CA_PEM.as_bytes()).unwrap();
+        let custom_pem_str = custom_pem_path.to_string_lossy().into_owned();
+
+        configure_outbound_proxy_with_credentials_and_cache_dir(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::System,
+                custom_url: None,
+                no_proxy: None,
+                custom_ca_cert_path: Some(custom_pem_str.clone()),
+            },
+            None,
+            Some(&cache_dir),
+        )
+        .expect("custom CA should configure");
+
+        let merged_bundle_path =
+            current_merged_ca_bundle_path().expect("merged bundle path should exist");
+        let merged_bundle_str = merged_bundle_path.to_string_lossy().into_owned();
+        assert_ne!(merged_bundle_str, custom_pem_str);
+
+        let cmd = std_command(Path::new("echo"));
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&(
+            "NODE_EXTRA_CA_CERTS".to_string(),
+            Some(custom_pem_str.clone())
+        )));
+        assert!(envs.contains(&("SSL_CERT_FILE".to_string(), Some(merged_bundle_str.clone()))));
+
+        if let Some(node) = find_executable_in_path("node") {
+            let script = "process.stdout.write(JSON.stringify({ssl:process.env.SSL_CERT_FILE||'',node:process.env.NODE_EXTRA_CA_CERTS||''}))";
+
+            // 1. Default child receives merged SSL_CERT_FILE and raw NODE_EXTRA_CA_CERTS.
+            let mut default_cmd = command(&node);
+            default_cmd.args(["-e", script]);
+            let (out, _, status) = read_bounded_output_within(
+                default_cmd,
+                "node-ca-default",
+                Duration::from_secs(5),
+                4096,
+                false,
+            )
+            .await
+            .unwrap();
+            assert!(status.success());
+            let parsed_default = String::from_utf8(out).unwrap();
+            assert!(parsed_default.contains(&merged_bundle_str.replace('\\', "\\\\")));
+            assert!(parsed_default.contains(&custom_pem_str.replace('\\', "\\\\")));
+
+            // 2. Explicit Provider instance env vars override Pamu defaults cleanly.
+            let mut override_cmd = command(&node);
+            override_cmd
+                .args(["-e", script])
+                .env("SSL_CERT_FILE", "/instance/explicit-ssl.pem")
+                .env("NODE_EXTRA_CA_CERTS", "/instance/explicit-node.pem");
+            let (out_ov, _, status_ov) = read_bounded_output_within(
+                override_cmd,
+                "node-ca-override",
+                Duration::from_secs(5),
+                4096,
+                false,
+            )
+            .await
+            .unwrap();
+            assert!(status_ov.success());
+            let parsed_override = String::from_utf8(out_ov).unwrap();
+            assert!(parsed_override.contains("/instance/explicit-ssl.pem"));
+            assert!(parsed_override.contains("/instance/explicit-node.pem"));
+        }
+
+        configure_outbound_proxy_with_credentials_and_cache_dir(
+            OutboundProxyConfig::default(),
+            None,
+            Some(&cache_dir),
+        )
+        .expect("restore default proxy pool");
+    }
+
+    /// Verifies login-shell classification and POSIX / fish / nushell / exotic-shell fallback
+    /// command construction.
+    #[test]
+    fn login_shell_env_classifies_shells_and_builds_invocations() {
+        use crate::login_shell_env::{
+            DEFAULT_LOGIN_ENV_END_SENTINEL, DEFAULT_LOGIN_ENV_START_SENTINEL, LoginShellFlavor,
+            build_login_shell_invocation, classify_login_shell,
+        };
+
+        assert_eq!(
+            classify_login_shell(Path::new("/bin/zsh")),
+            LoginShellFlavor::Zsh
+        );
+        assert_eq!(
+            classify_login_shell(Path::new("/usr/bin/bash")),
+            LoginShellFlavor::Bash
+        );
+        assert_eq!(
+            classify_login_shell(Path::new("/bin/dash")),
+            LoginShellFlavor::PosixSh
+        );
+        assert_eq!(
+            classify_login_shell(Path::new("/opt/homebrew/bin/fish")),
+            LoginShellFlavor::Fish
+        );
+        assert_eq!(
+            classify_login_shell(Path::new("/usr/local/bin/nu")),
+            LoginShellFlavor::Nushell
+        );
+        assert_eq!(
+            classify_login_shell(Path::new("/bin/tcsh")),
+            LoginShellFlavor::FallbackPosix
+        );
+
+        let fallbacks = [Path::new("/bin/zsh"), Path::new("/bin/sh")];
+        let fish_inv = build_login_shell_invocation(
+            Some(Path::new("/opt/homebrew/bin/fish")),
+            &fallbacks,
+            DEFAULT_LOGIN_ENV_START_SENTINEL,
+            DEFAULT_LOGIN_ENV_END_SENTINEL,
+        )
+        .unwrap();
+        assert_eq!(fish_inv.flavor, LoginShellFlavor::Fish);
+        assert!(
+            fish_inv
+                .args
+                .last()
+                .unwrap()
+                .contains("string join : -- $PATH")
+        );
+
+        let nu_inv = build_login_shell_invocation(
+            Some(Path::new("/usr/bin/nu")),
+            &fallbacks,
+            DEFAULT_LOGIN_ENV_START_SENTINEL,
+            DEFAULT_LOGIN_ENV_END_SENTINEL,
+        )
+        .unwrap();
+        assert_eq!(nu_inv.flavor, LoginShellFlavor::Nushell);
+        assert!(nu_inv.args.last().unwrap().contains("^env -0"));
+
+        let exotic_inv = build_login_shell_invocation(
+            Some(Path::new("/usr/bin/elvish")),
+            &fallbacks,
+            DEFAULT_LOGIN_ENV_START_SENTINEL,
+            DEFAULT_LOGIN_ENV_END_SENTINEL,
+        )
+        .unwrap();
+        assert_eq!(exotic_inv.program, Path::new("/bin/zsh"));
+        assert!(exotic_inv.args.contains(&"-l".to_string()));
+    }
+
+    /// Verifies sentinel-framed `env -0` parsing with banner noise, strict 5-key allowlisting,
+    /// malformed input rejection, and smart `PATH` merging.
+    #[test]
+    fn login_shell_env_parses_sentinel_env_zero_and_merges_paths() {
+        use std::ffi::OsStr;
+
+        use crate::login_shell_env::{
+            DEFAULT_LOGIN_ENV_END_SENTINEL, DEFAULT_LOGIN_ENV_START_SENTINEL,
+            LoginShellEnvSnapshot, merge_path_entries, parse_sentinel_env_zero,
+        };
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"\x1b[33m[oh-my-zsh] Would you like to update? [Y/n]\x1b[0m\n");
+        raw.extend_from_slice(DEFAULT_LOGIN_ENV_START_SENTINEL.as_bytes());
+        raw.extend_from_slice(b"HOME=/Users/dev\0");
+        raw.extend_from_slice(b"AWS_SECRET_ACCESS_KEY=should-not-be-captured\0");
+        raw.extend_from_slice(b"PATH=/opt/homebrew/bin:/Users/dev/bin:/usr/bin\0");
+        raw.extend_from_slice(b"SSL_CERT_FILE=/etc/ssl/corp.pem\0");
+        raw.extend_from_slice(b"SSL_CERT_DIR=/etc/ssl/certs\0");
+        raw.extend_from_slice(b"NODE_EXTRA_CA_CERTS=/etc/ssl/node-ca.pem\0");
+        raw.extend_from_slice(b"SSH_AUTH_SOCK=/tmp/ssh-agent.sock\0");
+        raw.extend_from_slice(b"MALFORMED_NO_EQUALS\0");
+        raw.extend_from_slice(b"BAD_UTF8=\xFF\xFE\0");
+        raw.extend_from_slice(b"SSL_CERT_FILE=ignored\nmultiline\0");
+        raw.extend_from_slice(DEFAULT_LOGIN_ENV_END_SENTINEL.as_bytes());
+        raw.extend_from_slice(b"\nlogout banner noise\n");
+
+        let parsed = parse_sentinel_env_zero(
+            &raw,
+            DEFAULT_LOGIN_ENV_START_SENTINEL.as_bytes(),
+            DEFAULT_LOGIN_ENV_END_SENTINEL.as_bytes(),
+        )
+        .expect("valid framed env -0 must parse");
+        assert_eq!(
+            parsed,
+            LoginShellEnvSnapshot {
+                path: Some("/opt/homebrew/bin:/Users/dev/bin:/usr/bin".to_string()),
+                ssl_cert_file: Some("/etc/ssl/corp.pem".to_string()),
+                ssl_cert_dir: Some("/etc/ssl/certs".to_string()),
+                node_extra_ca_certs: Some("/etc/ssl/node-ca.pem".to_string()),
+                ssh_auth_sock: Some("/tmp/ssh-agent.sock".to_string()),
+            }
+        );
+
+        assert!(
+            parse_sentinel_env_zero(
+                b"PATH=/usr/bin\0",
+                DEFAULT_LOGIN_ENV_START_SENTINEL.as_bytes(),
+                DEFAULT_LOGIN_ENV_END_SENTINEL.as_bytes(),
+            )
+            .is_none()
+        );
+
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let gui_proc = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(sep);
+        let login_p = ["/opt/homebrew/bin", "/Users/dev/bin", "/usr/bin", "/bin"].join(sep);
+        let gui_merged = merge_path_entries(Some(OsStr::new(&gui_proc)), Some(&login_p)).unwrap();
+        let gui_dirs: Vec<PathBuf> = std::env::split_paths(&gui_merged).collect();
+        assert_eq!(gui_dirs[0], PathBuf::from("/opt/homebrew/bin"));
+        assert_eq!(gui_dirs[1], PathBuf::from("/Users/dev/bin"));
+
+        let term_proc = ["/tmp/custom-venv/bin", "/usr/bin", "/bin"].join(sep);
+        let term_merged = merge_path_entries(Some(OsStr::new(&term_proc)), Some(&login_p)).unwrap();
+        let term_dirs: Vec<PathBuf> = std::env::split_paths(&term_merged).collect();
+        assert_eq!(term_dirs[0], PathBuf::from("/tmp/custom-venv/bin"));
+        assert_eq!(term_dirs[1], PathBuf::from("/opt/homebrew/bin"));
+    }
+
+    /// Verifies bounded login-shell env capture handles banner noise, closes stdin to prevent
+    /// interactive prompt hangs, and gracefully falls back on timeout without hanging startup.
+    #[tokio::test]
+    async fn login_shell_env_capture_handles_eof_stdin_and_timeout_gracefully() {
+        use crate::login_shell_env::{
+            DEFAULT_LOGIN_ENV_END_SENTINEL, DEFAULT_LOGIN_ENV_START_SENTINEL,
+            LoginShellEnvSnapshot, capture_login_shell_env_from_command, install_login_shell_env,
+        };
+
+        let Some(node) = find_executable_in_path("node") else {
+            return;
+        };
+
+        // 1. Child reads stdin until EOF (simulating Oh-My-Zsh update prompt), then prints framed env -0.
+        let mut eof_cmd = command(&node);
+        eof_cmd.args([
+            "-e",
+            "process.stdin.resume(); process.stdin.on('end', () => { \
+             process.stdout.write('banner\\n__PAMU_LOGIN_ENV_START__PATH=/opt/tool/bin\\0SSH_AUTH_SOCK=/tmp/sock\\0__PAMU_LOGIN_ENV_END__trailing'); \
+             });",
+        ]);
+        let captured = capture_login_shell_env_from_command(
+            eof_cmd,
+            DEFAULT_LOGIN_ENV_START_SENTINEL,
+            DEFAULT_LOGIN_ENV_END_SENTINEL,
+            Duration::from_secs(3),
+        )
+        .await
+        .expect("stdin EOF must unblock immediately and return parsed snapshot");
+        assert_eq!(captured.path.as_deref(), Some("/opt/tool/bin"));
+        assert_eq!(captured.ssh_auth_sock.as_deref(), Some("/tmp/sock"));
+
+        // 2. Hanging child exceeds bounded timeout and gracefully returns None without blocking.
+        let mut hang_cmd = command(&node);
+        hang_cmd.args(["-e", "setTimeout(() => {}, 15000);"]);
+        let started = std::time::Instant::now();
+        let timed_out = capture_login_shell_env_from_command(
+            hang_cmd,
+            DEFAULT_LOGIN_ENV_START_SENTINEL,
+            DEFAULT_LOGIN_ENV_END_SENTINEL,
+            Duration::from_millis(250),
+        )
+        .await;
+        assert!(timed_out.is_none());
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        // 3. Installed snapshot propagates SSH_AUTH_SOCK onto spawned child commands and clears cleanly.
+        let _guard = GLOBAL_HTTP_AND_ENV_TEST_LOCK.lock().await;
+        install_login_shell_env(LoginShellEnvSnapshot {
+            ssh_auth_sock: Some("/tmp/pamu-hydrated-ssh.sock".to_string()),
+            ..LoginShellEnvSnapshot::default()
+        });
+        let probe = std_command(Path::new("echo"));
+        let envs: Vec<(String, Option<String>)> = probe
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        if std::env::var_os("SSH_AUTH_SOCK").is_none_or(|v| v.is_empty()) {
+            assert!(envs.contains(&(
+                "SSH_AUTH_SOCK".to_string(),
+                Some("/tmp/pamu-hydrated-ssh.sock".to_string())
+            )));
+        }
+        install_login_shell_env(LoginShellEnvSnapshot::default());
     }
 }

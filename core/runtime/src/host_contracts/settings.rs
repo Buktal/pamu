@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 
 use super::double_option;
 
+pub use pamu_platform::{
+    http::{MAX_CUSTOM_CA_CERT_BYTES, MAX_CUSTOM_CA_CERT_PATH_CHARS},
+    login_shell_env::LOGIN_SHELL_ENV_TIMEOUT_MS,
+};
+
 /// Current settings schema version supported by this desktop build.
 pub const CURRENT_SETTINGS_VERSION: u32 = 1;
 
@@ -257,10 +262,12 @@ pub struct OutboundProxySettings {
     pub username: Option<String>,
     #[serde(default)]
     pub password_secret_ref: Option<String>,
+    #[serde(default)]
+    pub custom_ca_cert_path: Option<String>,
 }
 
 /// Partial update patch for outbound proxy settings accepting an optional plaintext password
-/// written exclusively into `InstanceSecretStore` (`secrets.enc`).
+/// written exclusively into `InstanceSecretStore` (`secrets.enc`) and an optional custom `.pem` CA path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundProxySettingsPatch {
@@ -275,6 +282,9 @@ pub struct OutboundProxySettingsPatch {
     #[serde(default, with = "double_option")]
     #[specta(optional, type = Option<String>)]
     pub password: Option<Option<String>>,
+    #[serde(default, with = "double_option")]
+    #[specta(optional, type = Option<String>)]
+    pub custom_ca_cert_path: Option<Option<String>>,
 }
 
 impl From<OutboundProxySettings> for pamu_platform::http::OutboundProxyConfig {
@@ -288,6 +298,7 @@ impl From<OutboundProxySettings> for pamu_platform::http::OutboundProxyConfig {
             },
             custom_url: value.custom_url,
             no_proxy: value.no_proxy,
+            custom_ca_cert_path: value.custom_ca_cert_path,
         }
     }
 }
@@ -303,7 +314,8 @@ impl OutboundProxySettings {
         usize::from(self.password_secret_ref.take().is_some())
     }
 
-    /// Normalizes blank optional fields to `None` and validates proxy URL, username, and `secretRef`.
+    /// Normalizes blank optional fields to `None` and validates proxy URL, username, `secretRef`,
+    /// and custom `.pem` CA certificate path syntax.
     pub fn normalize_and_validate(self) -> Result<Self, String> {
         let trim_opt = |raw: Option<String>| {
             raw.as_deref()
@@ -318,6 +330,9 @@ impl OutboundProxySettings {
             no_proxy: trim_opt(self.no_proxy),
             username: trim_opt(self.username),
             password_secret_ref: trim_opt(self.password_secret_ref),
+            custom_ca_cert_path: pamu_platform::http::normalize_custom_ca_cert_path(
+                self.custom_ca_cert_path.as_deref(),
+            ),
         };
         if let Some(username) = normalized.username.as_deref()
             && (username.chars().any(char::is_control) || username.len() > 256)

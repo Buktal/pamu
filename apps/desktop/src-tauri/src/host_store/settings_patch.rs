@@ -18,7 +18,8 @@ use pamu_agent_runtime::{
     normalize_terminal_shell_input, resolve_canonical_repo_root_key, strip_outer_quotes,
 };
 use pamu_platform::http::{
-    OutboundProxyConfig, OutboundProxyCredentials, configure_outbound_proxy_with_credentials,
+    OutboundProxyConfig, OutboundProxyCredentials,
+    configure_outbound_proxy_with_credentials_and_cache_dir,
     current_outbound_proxy_with_credentials,
 };
 use pamu_provider_api::PermissionMode;
@@ -46,6 +47,7 @@ pub(crate) enum SettingsPatchError {
     SecretStore(SecretStoreError),
     ProviderInstanceNotFound(String),
     ProxyApplyFailed,
+    CustomCaApplyFailed(String),
 }
 
 impl From<SettingsError> for SettingsPatchError {
@@ -90,18 +92,17 @@ struct PreparedProxyPatch {
     credentials: Option<OutboundProxyCredentials>,
 }
 
-/// Applies and persists `patch` using the production global outbound proxy builder and secret vault.
+/// Applies and persists `patch` using the production global outbound proxy builder, host cache
+/// directory for merged CA bundles, and secret vault.
 pub(crate) fn commit_desktop_settings_patch(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     patch: DesktopSettingsPatch,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
-    commit_desktop_settings_patch_with_proxy(
-        settings,
-        secrets,
-        patch,
-        configure_outbound_proxy_with_credentials,
-    )
+    let cache_dir = settings.data_directory().join("cache");
+    commit_desktop_settings_patch_with_proxy(settings, secrets, patch, move |config, creds| {
+        configure_outbound_proxy_with_credentials_and_cache_dir(config, creds, Some(&cache_dir))
+    })
 }
 
 /// Prepares `OutboundProxySettings` + `SecretBatchPatch` for an incoming proxy patch.
@@ -141,15 +142,26 @@ fn prepare_proxy_patch(
             }
         }
     };
+    let next_custom_ca_cert_path = match patch.custom_ca_cert_path {
+        None => current.custom_ca_cert_path.clone(),
+        Some(updated) => updated,
+    };
     let next_settings = OutboundProxySettings {
         mode: patch.mode,
         custom_url: patch.custom_url,
         no_proxy: patch.no_proxy,
         username: patch.username,
         password_secret_ref: next_secret_ref,
+        custom_ca_cert_path: next_custom_ca_cert_path,
     }
     .normalize_and_validate()
-    .map_err(|_| SettingsPatchError::ProxyApplyFailed)?;
+    .map_err(|detail| {
+        if detail.contains("CA certificate") || detail.contains("CA bundle") {
+            SettingsPatchError::CustomCaApplyFailed(detail)
+        } else {
+            SettingsPatchError::ProxyApplyFailed
+        }
+    })?;
     let username = next_settings.username.clone().unwrap_or_default();
     let credentials = if next_settings.mode != OutboundProxyMode::Custom
         || (username.is_empty() && next_password.is_empty())
@@ -231,10 +243,16 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                 if let Some(prepared) = prepared_proxy {
                     current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
-                    if apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
-                        .is_err()
+                    if let Err(detail) =
+                        apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
                     {
-                        return Err(SettingsPatchError::ProxyApplyFailed);
+                        return Err(
+                            if detail.contains("CA certificate") || detail.contains("CA bundle") {
+                                SettingsPatchError::CustomCaApplyFailed(detail)
+                            } else {
+                                SettingsPatchError::ProxyApplyFailed
+                            },
+                        );
                     }
                     proxy_applied = true;
                 } else {

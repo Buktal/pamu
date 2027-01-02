@@ -47,7 +47,10 @@ pub(crate) fn resolve_local_command_path_with_env(
     let mut path_parts: Vec<PathBuf> = custom_path
         .map(std::env::split_paths)
         .map(|it| it.collect())
-        .or_else(|| std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()))
+        .or_else(|| {
+            pamu_platform::login_shell_env::effective_path_env()
+                .map(|p| std::env::split_paths(&p).collect())
+        })
         .unwrap_or_default();
     if let Some(local_bin) = platform_paths::local_bin_dir()
         && !path_parts.contains(&local_bin)
