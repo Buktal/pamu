@@ -36,34 +36,21 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - name: Check whether HEAD already has all four platform package artifacts
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check whether HEAD already has active package artifacts and passing checks
         id: check
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
-        run: |
-          all_present=true
-          for artifact in \
-            "pamu-windows-x64-${COMMIT_SHA}" \
-            "pamu-macos-arm64-${COMMIT_SHA}" \
-            "pamu-macos-x64-${COMMIT_SHA}" \
-            "pamu-ubuntu-x64-${COMMIT_SHA}"; do
-            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
-            if [[ "$count" -eq 0 ]]; then
-              all_present=false
-              break
-            fi
-          done
-          if [[ "$all_present" == "true" ]]; then
-            echo "HEAD (${COMMIT_SHA}) already has all four platform package artifacts; skipping nightly build."
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
+        run: bash scripts/packaging/check-nightly-freshness.sh
 
   build-frontend-assets:
     name: Build shared frontend & Claude bridge assets
