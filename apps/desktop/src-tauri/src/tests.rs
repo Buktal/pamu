@@ -953,8 +953,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            241,
-            "expected exact 241 production #[tauri::command] handlers under src/commands/"
+            244,
+            "expected exact 244 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [

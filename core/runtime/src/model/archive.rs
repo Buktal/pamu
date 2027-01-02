@@ -72,11 +72,27 @@ pub struct BatchThreadDeletePreview {
     pub pending_interaction_count: usize,
 }
 
-/// Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages.
+/// Outcome reported after batch-deleting threads and reclaiming freed SQLite pages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchDeleteThreadsResult {
     pub deleted_thread_ids: Vec<Uuid>,
     pub skipped_thread_ids: Vec<Uuid>,
     pub reclaimed_pages: u64,
+}
+
+/// Outcome reported after batch-archiving idle threads while skipping active or ineligible ones.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchArchiveThreadsResult {
+    pub archived_thread_ids: Vec<Uuid>,
+    pub skipped_thread_ids: Vec<Uuid>,
+}
+
+/// Outcome reported after adding/removing custom tags across one or more threads.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchUpdateThreadTagsResult {
+    pub updated_threads: Vec<Thread>,
+    pub skipped_thread_ids: Vec<Uuid>,
 }

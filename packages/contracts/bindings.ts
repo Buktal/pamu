@@ -661,6 +661,12 @@ export const commands = {
 	/** Archives an idle thread, automatically unpinning it and tearing down any idle provider session. */
 	agentArchiveThread: (threadId: string, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_archive_thread", { threadId }, options)),
+	/** Archives a batch of idle threads while skipping running, pending-approval, archived, or missing threads. */
+	agentArchiveThreadsBatch: (threadIds: string[], options?: InvokeOptions) =>
+		typedError<BatchArchiveThreadsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_archive_threads_batch", { threadIds }, options)),
+	/** Adds and/or removes custom tags across one or more threads in one transaction. */
+	agentBatchUpdateThreadTags: (threadIds: string[], addTags: string[], removeTags: string[], options?: InvokeOptions) =>
+		typedError<BatchUpdateThreadTagsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_batch_update_thread_tags", { threadIds, addTags, removeTags }, options)),
 	/** Restores an archived thread back to its workspace's active thread list. */
 	agentRestoreThread: (threadId: string, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_restore_thread", { threadId }, options)),
@@ -676,6 +682,9 @@ export const commands = {
 	/** Permanently deletes a batch of archived threads and runs bounded incremental vacuum. */
 	agentDeleteArchivedThreads: (threadIds: string[], options?: InvokeOptions) =>
 		typedError<BatchDeleteThreadsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_archived_threads", { threadIds }, options)),
+	/** Permanently deletes a batch of active or archived threads in one transaction and reclaims SQLite pages. */
+	agentDeleteThreadsBatch: (threadIds: string[], options?: InvokeOptions) =>
+		typedError<BatchDeleteThreadsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_threads_batch", { threadIds }, options)),
 	/**
 	 * Returns local turn count, active execution state, native session binding, and optional
 	 * exclusive managed worktree metadata before thread deletion.
@@ -1100,7 +1109,13 @@ export type ArchivedWorkspaceCount = {
 	count: number,
 };
 
-/**  Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages. */
+/**  Outcome reported after batch-archiving idle threads while skipping active or ineligible ones. */
+export type BatchArchiveThreadsResult = {
+	archivedThreadIds: string[],
+	skippedThreadIds: string[],
+};
+
+/**  Outcome reported after batch-deleting threads and reclaiming freed SQLite pages. */
 export type BatchDeleteThreadsResult = {
 	deletedThreadIds: string[],
 	skippedThreadIds: string[],
@@ -1114,6 +1129,12 @@ export type BatchThreadDeletePreview = {
 	nativeSessionCount: number,
 	activeTurnCount: number,
 	pendingInteractionCount: number,
+};
+
+/**  Outcome reported after adding/removing custom tags across one or more threads. */
+export type BatchUpdateThreadTagsResult = {
+	updatedThreads: Thread[],
+	skippedThreadIds: string[],
 };
 
 /**  Branch pull-request status response with provider readiness, cached snapshot, or fallback compare URL. */
@@ -4151,6 +4172,7 @@ export type Thread = {
 	reasoningEffort: string | null,
 	pinnedAt: number | null,
 	archivedAt: number | null,
+	tags?: string[],
 	createdAt: number,
 	updatedAt: number,
 };

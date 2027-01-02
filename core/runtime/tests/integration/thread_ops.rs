@@ -1186,3 +1186,148 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
     assert_eq!(alpha_ids.len(), 3);
     runtime.shutdown().await;
 }
+
+/// Verifies batch tag updates persist across threads, deduplicate case-insensitively,
+/// and validate max tag length.
+#[tokio::test]
+async fn batch_update_thread_tags_persists_deduplicates_and_validates() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("tags-repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-tags"));
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
+
+    let t1 = new_thread(&runtime, &workspace, "org-tags").await;
+    let t2 = new_thread(&runtime, &workspace, "org-tags").await;
+
+    let added = runtime
+        .batch_update_thread_tags(
+            vec![t1, t2],
+            vec!["BugFix".into(), "  bugfix ".into(), "release".into()],
+            vec![],
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.updated_threads.len(), 2);
+    for thread in &added.updated_threads {
+        assert_eq!(
+            thread.tags,
+            vec!["BugFix".to_string(), "release".to_string()]
+        );
+    }
+
+    // Remove a tag case-insensitively from t1 only.
+    let removed = runtime
+        .batch_update_thread_tags(vec![t1], vec![], vec!["BUGFIX".into()])
+        .await
+        .unwrap();
+    assert_eq!(removed.updated_threads.len(), 1);
+    assert_eq!(removed.updated_threads[0].tags, vec!["release".to_string()]);
+
+    // Verify list_threads reflects the persisted tags.
+    let listed = runtime.threads().await.unwrap();
+    let listed_t1 = listed.iter().find(|t| t.id == t1).unwrap();
+    let listed_t2 = listed.iter().find(|t| t.id == t2).unwrap();
+    assert_eq!(listed_t1.tags, vec!["release".to_string()]);
+    assert_eq!(
+        listed_t2.tags,
+        vec!["BugFix".to_string(), "release".to_string()]
+    );
+
+    // Tags at MAX_THREAD_TAG_CHARS (32) are stored; tags exceeding 32 chars are ignored.
+    let exact_32 = "a".repeat(pamu_agent_runtime::MAX_THREAD_TAG_CHARS);
+    let too_long = "x".repeat(pamu_agent_runtime::MAX_THREAD_TAG_CHARS + 1);
+    let bounded = runtime
+        .batch_update_thread_tags(vec![t1], vec![exact_32.clone(), too_long], vec![])
+        .await
+        .unwrap();
+    assert_eq!(
+        bounded.updated_threads[0].tags,
+        vec!["release".to_string(), exact_32]
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies `archive_threads_batch` archives idle threads while skipping threads with
+/// running turns or pending approvals.
+#[tokio::test]
+async fn archive_threads_batch_archives_idle_and_skips_active_threads() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("batch-archive-repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-batch-archive"));
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
+
+    let idle_a = new_thread(&runtime, &workspace, "org-batch-archive").await;
+    let idle_b = new_thread(&runtime, &workspace, "org-batch-archive").await;
+    let active = new_thread(&runtime, &workspace, "org-batch-archive").await;
+
+    let mut sub = runtime.subscribe(active).await.unwrap();
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send(active, turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        let ev = recv_event(&mut sub).await;
+        if matches!(ev.change, ThreadChange::InteractionOpened { .. }) {
+            break;
+        }
+    }
+
+    let result = runtime
+        .archive_threads_batch(vec![idle_a, active, idle_b])
+        .await
+        .unwrap();
+    assert_eq!(result.archived_thread_ids, vec![idle_a, idle_b]);
+    assert_eq!(result.skipped_thread_ids, vec![active]);
+
+    // Only the active thread remains in the active thread list.
+    let remaining = runtime.threads().await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, active);
+
+    runtime.shutdown().await;
+}
+
+/// Verifies `delete_threads_batch` deletes active (non-archived) threads in one transaction
+/// and cascades tag cleanup.
+#[tokio::test]
+async fn delete_threads_batch_deletes_active_threads_in_single_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("batch-delete-repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-batch-delete"));
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
+
+    let t1 = new_thread(&runtime, &workspace, "org-batch-delete").await;
+    let t2 = new_thread(&runtime, &workspace, "org-batch-delete").await;
+    let keep = new_thread(&runtime, &workspace, "org-batch-delete").await;
+
+    runtime
+        .batch_update_thread_tags(vec![t1, t2], vec!["cleanup".into()], vec![])
+        .await
+        .unwrap();
+
+    let deleted = runtime.delete_threads_batch(vec![t1, t2]).await.unwrap();
+    assert_eq!(deleted.deleted_thread_ids.len(), 2);
+    assert!(deleted.deleted_thread_ids.contains(&t1));
+    assert!(deleted.deleted_thread_ids.contains(&t2));
+    assert!(deleted.skipped_thread_ids.is_empty());
+
+    let remaining = runtime.threads().await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, keep);
+
+    runtime.shutdown().await;
+}

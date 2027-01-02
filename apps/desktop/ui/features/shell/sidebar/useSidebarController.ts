@@ -1,8 +1,8 @@
 /**
  * Stateful controller hooks for the workspace sidebar: persisted collapse state and
- * single-shot active-thread auto-expansion, attention-only filtering, unmatched-thread
- * fallback grouping, pagination state, multi-select state machine with Escape & stale-ID
- * convergence, single-thread mutations, and floating batch actions.
+ * single-shot active-thread auto-expansion, attention-only & status/tag filtering,
+ * unmatched-thread fallback grouping, pagination state, multi-select state machines,
+ * single-thread mutations, tag editing, and floating batch actions.
  */
 
 import type {
@@ -53,7 +53,6 @@ import {
 } from "@/features/workspace/workspaceCommands";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
-  groupThreadsByWorkspace,
   SHOW_MORE_THREADS_STEP,
   type WorkspaceThreadGroup,
 } from "@/features/workspace/workspaceUtils";
@@ -71,7 +70,6 @@ import {
   type PendingWorkspaceRemoval,
   requestRemoveWorkspace,
 } from "./SidebarDialogs";
-import { findOwningSidebarGroupId } from "./SidebarWorkspaceList";
 import {
   countAttentionThreads,
   filterAttentionWorkspaceGroups,
@@ -89,6 +87,10 @@ import {
   removeSidebarSelectionIds,
   type SidebarThreadSelectionState,
 } from "./sidebarSelectionModel";
+import {
+  useSidebarBulkWorkflow,
+  useSidebarFilters,
+} from "./useSidebarFiltersAndBulk";
 
 export { requestRemoveWorkspace };
 
@@ -705,48 +707,25 @@ export function useSidebarController() {
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
 
-  const grouped = useMemo(
-    () => groupThreadsByWorkspace(workspaces, threads, ""),
-    [threads, workspaces],
-  );
-  const threadsById = useMemo(
-    () => new Map(threads.map((thread) => [thread.id, thread])),
-    [threads],
-  );
-  const effectiveActiveThreadId =
-    stores.activeView === "home" ? stores.activeThreadId : null;
-  const activeThreadOwnerGroupId = useMemo(
-    () =>
-      findOwningSidebarGroupId(
-        grouped.groups,
-        grouped.unmatchedThreads,
-        effectiveActiveThreadId,
-      ),
-    [effectiveActiveThreadId, grouped.groups, grouped.unmatchedThreads],
-  );
-
-  useEffect(() => {
-    if (stores.activeView !== "home") return;
-    stores.autoExpandWorkspaceForActiveThread(
-      stores.activeThreadId,
-      activeThreadOwnerGroupId,
-    );
-  }, [
-    activeThreadOwnerGroupId,
-    stores.activeThreadId,
-    stores.activeView,
-    stores.autoExpandWorkspaceForActiveThread,
-  ]);
+  const filters = useSidebarFilters({
+    workspaces,
+    threads,
+    activitySnapshot: stores.activitySnapshot,
+    activeView: stores.activeView,
+    activeThreadId: stores.activeThreadId,
+    autoExpandWorkspaceForActiveThread:
+      stores.autoExpandWorkspaceForActiveThread,
+  });
 
   const filter = useSidebarListFilter({
-    allGroups: grouped.groups,
-    unmatchedThreads: grouped.unmatchedThreads,
+    allGroups: filters.grouped.groups,
+    unmatchedThreads: filters.grouped.unmatchedThreads,
     collapsedIds: stores.collapsedIds,
     activitySnapshot: stores.activitySnapshot,
   });
   const selection = useSidebarMultiSelection({
     orderedVisibleThreadIds: filter.orderedVisibleThreadIds,
-    threadsById,
+    threadsById: filters.threadsById,
     activitySnapshot: stores.activitySnapshot,
     activeView: stores.activeView,
     activeWorkspaceId: stores.activeWorkspaceId,
@@ -756,9 +735,16 @@ export function useSidebarController() {
   });
   const batch = useSidebarBatchActions({
     batchSummary: selection.batchSummary,
-    threadsById,
+    threadsById: filters.threadsById,
     setSelection: selection.setSelection,
     clearSelection: selection.clearSelection,
+  });
+  const bulk = useSidebarBulkWorkflow({
+    threads,
+    visibleThreadIds: filters.visibleThreadIds,
+    batchPendingDelete: batch.pendingBatchDelete,
+    onConfirmBatchDelete: batch.handleConfirmBatchDelete,
+    onCloseBatchDelete: batch.closeBatchDelete,
   });
   const mutations = useSidebarThreadMutations({
     setWorkspaceCollapsed: stores.setWorkspaceCollapsed,
@@ -769,21 +755,20 @@ export function useSidebarController() {
 
   return {
     ...stores,
-    effectiveActiveThreadId,
     exportingThreadId,
     availableInstanceIds,
     hostActionsAvailable,
-    hasWorkspaces: grouped.groups.length > 0,
-    hasGroups: grouped.groups.length > 0 || grouped.unmatchedThreads.length > 0,
     workspacesLoading,
     threadsLoading,
     workspacesError,
     threadsError,
     refetchWorkspaces,
     refetchThreads,
+    ...filters,
     ...filter,
     ...selection,
     ...batch,
+    ...bulk,
     ...mutations,
   };
 }

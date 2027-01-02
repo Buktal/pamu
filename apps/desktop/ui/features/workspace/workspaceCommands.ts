@@ -131,7 +131,7 @@ export const useWorkspaceCommandStore = create<WorkspaceCommandStoreState>(
 );
 
 // Runs one workspace/thread command while maintaining scoped busy counts and unified error reporting.
-async function runWorkspaceCommand<T>(
+export async function runWorkspaceCommand<T>(
   scope: WorkspaceCommandScope,
   fallbackErrorKey: NoticeErrorKey,
   task: () => Promise<T>,
@@ -149,7 +149,9 @@ async function runWorkspaceCommand<T>(
 }
 
 // Resolves the target QueryClient, defaulting to the shared application singleton.
-function resolveQueryClient(options?: WorkspaceCommandOptions): QueryClient {
+export function resolveQueryClient(
+  options?: WorkspaceCommandOptions,
+): QueryClient {
   return options?.queryClient ?? appQueryClient;
 }
 
@@ -246,7 +248,9 @@ export function selectRelocatedWorkspace(workspaceId: string): boolean {
 }
 
 // Evicts renderer projection caches and invokes all registered ephemeral cleaners for a removed or archived thread.
-async function purgeThreadRendererState(threadId: string): Promise<void> {
+export async function purgeThreadRendererState(
+  threadId: string,
+): Promise<void> {
   await threadProjectionStore.getState().evictThread(threadId);
   useDraftStore.getState().clearThreadEphemeralState(threadId);
 }
@@ -292,7 +296,7 @@ async function purgeThreadAndSelectFallback(
 }
 
 // Invalidates all workspace, active-thread, and archived-thread queries in parallel.
-async function invalidateWorkspaceThreadQueries(
+export async function invalidateWorkspaceThreadQueries(
   queryClient: QueryClient,
 ): Promise<void> {
   await Promise.all([

@@ -183,6 +183,24 @@ impl AgentRuntime {
         &self,
         thread_ids: Vec<Uuid>,
     ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
+        self.delete_threads_batch_inner(thread_ids, true).await
+    }
+
+    /// Permanently deletes a batch of active or archived threads in one transaction off-lock,
+    /// stopping active turns and reclaiming SQLite pages. Missing or already-deleting IDs are skipped.
+    pub async fn delete_threads_batch(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
+        self.delete_threads_batch_inner(thread_ids, false).await
+    }
+
+    /// Shared batch deletion pipeline supporting archived-only or active-plus-archived thread sets.
+    async fn delete_threads_batch_inner(
+        &self,
+        thread_ids: Vec<Uuid>,
+        archived_only: bool,
+    ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
@@ -192,17 +210,20 @@ impl AgentRuntime {
             .into_iter()
             .filter(|id| seen.insert(*id))
             .collect();
-        let archived_flags = self
+        let eligibility = self
             .inner
             .store
             .read(move |store| {
                 let mut rows = Vec::with_capacity(unique_ids.len());
                 for thread_id in unique_ids {
-                    let is_archived = store
-                        .thread(thread_id)
-                        .ok()
-                        .is_some_and(|thread| thread.archived_at.is_some());
-                    rows.push((thread_id, is_archived));
+                    let eligible = store.thread(thread_id).ok().is_some_and(|thread| {
+                        if archived_only {
+                            thread.archived_at.is_some()
+                        } else {
+                            true
+                        }
+                    });
+                    rows.push((thread_id, eligible));
                 }
                 Ok(rows)
             })
@@ -213,8 +234,8 @@ impl AgentRuntime {
             state.ensure_not_shutting_down()?;
             let mut targets = Vec::new();
             let mut skipped = Vec::new();
-            for (thread_id, is_archived) in archived_flags {
-                if !is_archived || state.deleting_threads.contains(&thread_id) {
+            for (thread_id, eligible) in eligibility {
+                if !eligible || state.deleting_threads.contains(&thread_id) {
                     skipped.push(thread_id);
                     continue;
                 }

@@ -23,6 +23,7 @@ export type BatchDeleteScope = "archived" | "active";
 export interface BatchThreadDeleteDialogBodyProps {
   target: BatchDeleteTarget;
   scope?: BatchDeleteScope;
+  mode?: BatchDeleteScope;
   preview: BatchThreadDeletePreview | null;
   loadingPreview: boolean;
   previewError: string | null;
@@ -33,6 +34,7 @@ export interface BatchThreadDeleteDialogBodyProps {
 interface BatchThreadDeleteDialogProps {
   target: BatchDeleteTarget | null;
   scope?: BatchDeleteScope;
+  mode?: BatchDeleteScope;
   onInspectImpact: (threadIds: string[]) => Promise<BatchThreadDeletePreview>;
   onConfirmDelete: (threadIds: string[]) => Promise<boolean>;
   onClose: () => void;
@@ -50,7 +52,8 @@ export function isBatchThreadDeleteConfirmDisabled(params: {
 // Pure dialog body shared between BatchThreadDeleteDialog and static-markup unit tests.
 export function BatchThreadDeleteDialogBody({
   target,
-  scope = "archived",
+  scope,
+  mode,
   preview,
   loadingPreview,
   previewError,
@@ -58,9 +61,10 @@ export function BatchThreadDeleteDialogBody({
   onRetryPreview,
 }: BatchThreadDeleteDialogBodyProps) {
   const { t } = useTranslation();
+  const resolvedScope = scope ?? mode ?? "archived";
   const resolvedSessionCount =
     sessionCount ?? preview?.threadCount ?? target.threadIds.length;
-  const isActiveScope = scope === "active";
+  const isActiveScope = resolvedScope === "active";
   const hasLiveWork =
     preview !== null &&
     (preview.activeTurnCount > 0 || preview.pendingInteractionCount > 0);
@@ -148,7 +152,8 @@ export function BatchThreadDeleteDialogBody({
 // Renders the aggregated impact confirmation dialog before permanently deleting multiple sessions.
 export function BatchThreadDeleteDialog({
   target,
-  scope = "archived",
+  scope,
+  mode,
   onInspectImpact,
   onConfirmDelete,
   onClose,
@@ -239,8 +244,8 @@ export function BatchThreadDeleteDialog({
     }
   };
 
-  const isActiveScope = scope === "active";
-
+  const resolvedScope = scope ?? mode ?? "archived";
+  const isActiveScope = resolvedScope === "active";
   return (
     <ConfirmDialog
       open={target !== null}
@@ -300,7 +305,7 @@ export function BatchThreadDeleteDialog({
       {target && (
         <BatchThreadDeleteDialogBody
           target={target}
-          scope={scope}
+          scope={resolvedScope}
           preview={preview}
           loadingPreview={loadingPreview}
           previewError={previewError}

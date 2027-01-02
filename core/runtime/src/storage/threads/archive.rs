@@ -397,9 +397,10 @@ impl Store {
             filter.join_clause, filter.where_clause
         );
         let mut stmt = self.connection.prepare(&sql)?;
-        let rows = stmt
+        let mut rows: Vec<Thread> = stmt
             .query_map(params_from_iter(bind), read_archived_thread)?
             .collect::<Result<_, _>>()?;
+        self.attach_tags_to_threads(&mut rows)?;
         Ok(rows)
     }
 }

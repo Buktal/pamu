@@ -40,6 +40,7 @@
 | 常量                                                                                                    | 值                                  |
 | ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                                | `120` / `80` 字符                   |
+| `MAX_THREAD_TAG_CHARS` / `MAX_TAGS_PER_THREAD`                                                          | `32` 字符 / `16` 个                 |
 | `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                                     | `200` 轮 / `2 MiB`                  |
 | `DEFAULT_ARCHIVED_THREADS_PAGE_SIZE` / `MAX_ARCHIVED_THREADS_PAGE_SIZE`（`model/archive.rs`）           | `50` / `200` 条                     |
 | `MAX_ARCHIVED_BATCH_IDS`（`model/archive.rs`）                                                          | `10,000` 条                         |

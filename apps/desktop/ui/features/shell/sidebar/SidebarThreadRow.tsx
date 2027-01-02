@@ -17,6 +17,7 @@ import { type MouseEvent, memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import {
   AppTooltipContent,
   Tooltip,
@@ -84,6 +85,8 @@ interface SidebarThreadRowProps {
   thread: Thread;
   workspace?: Workspace;
   isSelected: boolean;
+  selectionMode?: boolean;
+  isBulkSelected?: boolean;
   isMultiSelected?: boolean;
   isMultiSelectMode?: boolean;
   liveStatus?: ThreadLiveStatus;
@@ -102,6 +105,8 @@ interface SidebarThreadRowProps {
   locale: string;
   nowMs?: number;
   onSelect: (thread: Thread, event?: MouseEvent<HTMLButtonElement>) => void;
+  onToggleBulkSelect?: (thread: Thread, shiftKey: boolean) => void;
+  onEditTags?: (thread: Thread) => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
   onFork?: (
     thread: Thread,
@@ -355,6 +360,33 @@ function SidebarThreadTrailingSlot({
   );
 }
 
+// Renders up to one compact inline tag chip plus a "+N" overflow badge on a sidebar thread row.
+function SidebarThreadTagChips({ tags }: { tags?: readonly string[] }) {
+  if (!tags || tags.length === 0) return null;
+  const firstTag = tags[0];
+  if (!firstTag) return null;
+  const extraCount = tags.length - 1;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <span
+        data-testid="sidebar-thread-tag"
+        title={tags.map((tag) => `#${tag}`).join(" ")}
+        className="max-w-18 truncate rounded-full border border-border/60 bg-surface-recessed px-1.5 py-0 text-xs leading-4 text-muted-foreground"
+      >
+        #{firstTag}
+      </span>
+      {extraCount > 0 ? (
+        <span
+          data-testid="sidebar-thread-tag-overflow"
+          className="text-xs leading-4 text-subtle-foreground tabular-nums"
+        >
+          +{extraCount}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 // Renders a subtle monochrome source icon with tooltip for threads created by external MCP clients.
 function SidebarThreadMcpSourceIndicator({ thread }: { thread: Thread }) {
   const { t } = useTranslation();
@@ -403,6 +435,7 @@ interface SidebarThreadRowContextMenuProps {
   isExporting: boolean;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onBeginRename: () => void;
+  onEditTags?: (thread: Thread) => void;
   onFork?: (
     thread: Thread,
     target: ForkThreadTarget,
@@ -430,6 +463,7 @@ function SidebarThreadRowContextMenu({
   isExporting,
   onTogglePin,
   onBeginRename,
+  onEditTags,
   onFork,
   onArchive,
   onExport,
@@ -476,6 +510,7 @@ function SidebarThreadRowContextMenu({
       isExporting={isExporting}
       onTogglePin={onTogglePin}
       onBeginRename={onBeginRename}
+      onEditTags={onEditTags}
       onFork={onFork}
       onArchive={onArchive}
       {...sharedMenuCallbacks}
@@ -491,6 +526,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
   thread,
   workspace,
   isSelected,
+  selectionMode = false,
+  isBulkSelected = false,
   isMultiSelected = false,
   isMultiSelectMode = false,
   liveStatus: liveStatusOverride,
@@ -506,6 +543,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
   locale,
   nowMs,
   onSelect,
+  onToggleBulkSelect,
+  onEditTags,
   onRename,
   onFork,
   onTogglePin,
@@ -548,30 +587,61 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
 
   const rowContent = (
     <div
+      data-testid="sidebar-thread-row"
+      data-thread-id={thread.id}
       data-thread-row-id={thread.id}
+      data-bulk-selected={isBulkSelected ? "true" : undefined}
       data-multi-selected={isMultiSelected ? "true" : undefined}
       className={cn(
-        "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-foreground transition-colors",
-        isMultiSelected
-          ? "bg-primary-surface ring-1 ring-inset ring-primary/30"
-          : isSelected
-            ? "bg-selected"
-            : contextMenuOpen
-              ? "bg-sidebar-accent"
-              : "hover:bg-sidebar-accent",
+        "group/thread relative flex h-8 w-full items-center gap-1.5 rounded-lg pl-2.5 pr-1.5 text-foreground transition-colors",
+        selectionMode && isBulkSelected
+          ? "bg-primary-surface/60"
+          : isMultiSelected
+            ? "bg-primary-surface ring-1 ring-inset ring-primary/30"
+            : isSelected
+              ? "bg-selected"
+              : contextMenuOpen
+                ? "bg-sidebar-accent"
+                : "hover:bg-sidebar-accent",
       )}
     >
+      {selectionMode ? (
+        <AppCheckbox
+          data-testid="sidebar-thread-checkbox"
+          checked={isBulkSelected}
+          aria-label={t("sidebar.selectThreadAria", { title: displayTitle })}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleBulkSelect?.(thread, event.shiftKey);
+          }}
+          onCheckedChange={() => {}}
+          className="size-3.5 shrink-0"
+        />
+      ) : null}
+
       <Pressable
         type="button"
         aria-pressed={isMultiSelectMode ? isMultiSelected : undefined}
         onClick={(event) => {
+          if (selectionMode) {
+            onToggleBulkSelect?.(thread, event.shiftKey);
+            return;
+          }
           const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
           if (event.detail > 1 && !hasModifier) return;
           if (event.shiftKey) event.preventDefault();
           onSelect(thread, event);
         }}
+        onKeyDown={(event) => {
+          if (!selectionMode) return;
+          if (event.key === " ") {
+            event.preventDefault();
+            onToggleBulkSelect?.(thread, event.shiftKey);
+          }
+        }}
         onDoubleClick={(event) => {
           if (
+            selectionMode ||
             isMultiSelectMode ||
             event.shiftKey ||
             event.ctrlKey ||
@@ -596,6 +666,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         </span>
       </Pressable>
 
+      <SidebarThreadTagChips tags={thread.tags} />
       <SidebarThreadMcpSourceIndicator thread={thread} />
       <SidebarWorktreeIndicator thread={thread} />
 
@@ -605,7 +676,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         locale={locale}
         nowMs={nowMs}
         archiveBlocked={archiveBlocked}
-        hideQuickArchive={isMultiSelectMode}
+        hideQuickArchive={isMultiSelectMode || selectionMode}
         onArchive={() => void onArchive(thread)}
       />
     </div>
@@ -630,6 +701,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
           isExporting={isExporting}
           onTogglePin={onTogglePin}
           onBeginRename={rename.beginRename}
+          onEditTags={onEditTags}
           onFork={onFork}
           onArchive={onArchive}
           onExport={onExport}

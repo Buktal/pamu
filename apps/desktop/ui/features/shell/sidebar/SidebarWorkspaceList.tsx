@@ -84,6 +84,9 @@ export interface SidebarWorkspaceListProps {
   groups: readonly WorkspaceThreadGroup[];
   unmatchedThreads: Thread[];
   collapsedIds: Readonly<Record<string, boolean | undefined>>;
+  showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   visibleUnpinnedLimits: Readonly<Record<string, number>>;
   attentionOnly: boolean;
   activeWorkspaceId: string | null;
@@ -104,6 +107,8 @@ export interface SidebarWorkspaceListProps {
     workspaceId: string | null,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
+  onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
+  onEditThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
@@ -124,6 +129,9 @@ export function SidebarWorkspaceList({
   groups,
   unmatchedThreads,
   collapsedIds,
+  showAllThreads = false,
+  selectionMode = false,
+  selectedThreadIds,
   visibleUnpinnedLimits,
   attentionOnly,
   activeWorkspaceId,
@@ -140,6 +148,8 @@ export function SidebarWorkspaceList({
   onToggleCollapse,
   onShowMoreThreads,
   onSelectThread,
+  onToggleBulkSelectThread,
+  onEditThreadTags,
   onQuickNewThread,
   onReorderWorkspaces,
   onRequestRemoveWorkspace,
@@ -232,7 +242,9 @@ export function SidebarWorkspaceList({
               isCollapsed={
                 attentionOnly ? false : Boolean(collapsedIds[workspace.id])
               }
-              showAllThreads={attentionOnly}
+              showAllThreads={attentionOnly || showAllThreads}
+              selectionMode={selectionMode}
+              selectedThreadIds={selectedThreadIds}
               visibleUnpinnedLimit={
                 visibleUnpinnedLimits[workspace.id] ??
                 DEFAULT_VISIBLE_UNPINNED_THREADS
@@ -250,6 +262,8 @@ export function SidebarWorkspaceList({
                 attentionOnly ? NOOP_TOGGLE_COLLAPSE : onToggleCollapse
               }
               onSelectThread={handleSelectThread}
+              onToggleBulkSelectThread={onToggleBulkSelectThread}
+              onEditThreadTags={onEditThreadTags}
               onQuickNewThread={onQuickNewThread}
               onManageWorktrees={openManagedWorktreesDialog}
               onRelocate={relocateWorkspaceFromSidebar}
@@ -281,6 +295,9 @@ export function SidebarWorkspaceList({
                 ? false
                 : Boolean(collapsedIds[UNMATCHED_THREADS_GROUP_ID])
             }
+            showAllThreads={attentionOnly || showAllThreads}
+            selectionMode={selectionMode}
+            selectedThreadIds={selectedThreadIds}
             locale={locale}
             platform={platform}
             logFilePath={logFilePath}
@@ -290,6 +307,8 @@ export function SidebarWorkspaceList({
               attentionOnly ? NOOP_TOGGLE_COLLAPSE : onToggleCollapse
             }
             onSelectThread={onSelectThread}
+            onToggleBulkSelectThread={onToggleBulkSelectThread}
+            onEditThreadTags={onEditThreadTags}
             onRenameThread={onRenameThread}
             onTogglePinThread={onTogglePinThread}
             onArchiveThread={onArchiveThread}

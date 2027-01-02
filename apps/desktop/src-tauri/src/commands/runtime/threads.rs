@@ -8,9 +8,10 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, BatchDeleteThreadsResult,
-        BatchThreadDeletePreview, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
-        ThreadDraftRecord, UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult,
+        BatchDeleteThreadsResult, BatchThreadDeletePreview, BatchUpdateThreadTagsResult,
+        CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview, ThreadDraftRecord,
+        UpsertThreadDraftInput,
     },
     worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
@@ -239,6 +240,50 @@ pub async fn agent_delete_archived_threads(
     host.require_services()?
         .runtime
         .delete_archived_threads(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Permanently deletes a batch of active or archived threads in one transaction and reclaims SQLite pages.
+#[tauri::command]
+pub async fn agent_delete_threads_batch(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchDeleteThreadsResult> {
+    host.require_services()?
+        .runtime
+        .delete_threads_batch(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Archives a batch of idle threads while skipping running, pending-approval, archived, or missing threads.
+#[tauri::command]
+pub async fn agent_archive_threads_batch(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchArchiveThreadsResult> {
+    host.require_services()?
+        .runtime
+        .archive_threads_batch(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Adds and/or removes custom tags across one or more threads in one transaction.
+#[tauri::command]
+pub async fn agent_batch_update_thread_tags(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+    add_tags: Vec<String>,
+    remove_tags: Vec<String>,
+) -> HostResult<BatchUpdateThreadTagsResult> {
+    host.require_services()?
+        .runtime
+        .batch_update_thread_tags(thread_ids, add_tags, remove_tags)
         .await
         .map_err(HostCommandError::from)
 }

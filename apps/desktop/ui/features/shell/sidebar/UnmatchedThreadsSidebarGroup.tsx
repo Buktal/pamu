@@ -6,7 +6,7 @@
 import type { HostPlatform, Thread, ThreadExportFormat } from "@pamu/contracts";
 import { cn } from "cn";
 import { ChevronRight, Folder, FolderOpen } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import { type MouseEvent, memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -26,13 +26,22 @@ export interface UnmatchedThreadsSidebarGroupProps {
   threads: Thread[];
   activeThreadId: string | null;
   isCollapsed: boolean;
+  showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
   exportingThreadId?: string | null;
   onToggleCollapse: (groupId: string) => void;
-  onSelectThread: (threadId: string, workspaceId: string | null) => void;
+  onSelectThread: (
+    threadId: string,
+    workspaceId: string | null,
+    event?: MouseEvent<HTMLButtonElement>,
+  ) => void;
+  onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
+  onEditThreadTags?: (thread: Thread) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
@@ -46,6 +55,9 @@ export const UnmatchedThreadsSidebarGroup = memo(
     threads,
     activeThreadId,
     isCollapsed,
+    showAllThreads = false,
+    selectionMode = false,
+    selectedThreadIds,
     locale,
     platform = "windows",
     logFilePath = null,
@@ -53,6 +65,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
     exportingThreadId = null,
     onToggleCollapse,
     onSelectThread,
+    onToggleBulkSelectThread,
+    onEditThreadTags,
     onRenameThread,
     onTogglePinThread,
     onArchiveThread,
@@ -66,10 +80,11 @@ export const UnmatchedThreadsSidebarGroup = memo(
     const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
       threads,
       visibleUnpinnedLimit,
-      false,
+      showAllThreads,
     );
     const handleSelectRow = useCallback(
-      (thread: Thread) => onSelectThread(thread.id, thread.workspaceId),
+      (thread: Thread, event?: MouseEvent<HTMLButtonElement>) =>
+        onSelectThread(thread.id, thread.workspaceId, event),
       [onSelectThread],
     );
 
@@ -122,6 +137,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 key={thread.id}
                 thread={thread}
                 isSelected={activeThreadId === thread.id}
+                selectionMode={selectionMode}
+                isBulkSelected={Boolean(selectedThreadIds?.has(thread.id))}
                 platform={platform}
                 logFilePath={logFilePath}
                 hostActionsAvailable={hostActionsAvailable}
@@ -130,6 +147,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
                 isExporting={exportingThreadId === thread.id}
                 locale={locale}
                 onSelect={handleSelectRow}
+                onToggleBulkSelect={onToggleBulkSelectThread}
+                onEditTags={onEditThreadTags}
                 onRename={onRenameThread}
                 onTogglePin={onTogglePinThread}
                 onArchive={onArchiveThread}

@@ -321,6 +321,7 @@ export const errorsZh = {
     forkThreadFailed: "分叉对话失败，请检查工作区与智能体状态后重试。",
     renameThreadFailed: "重命名对话失败，请重试。",
     pinThreadFailed: "更新对话置顶状态失败，请重试。",
+    updateThreadTagsFailed: "更新对话标签失败，请重试。",
     archiveThreadFailed: "归档对话失败，请先停止正在执行的回复后重试。",
     restoreThreadFailed: "恢复对话失败，请重试。",
     previewDeleteFailed: "无法获取删除影响信息，请重试。",

@@ -505,6 +505,26 @@ fn is_conditional_build_dir_segment(lower_segment: &str) -> bool {
     matches!(lower_segment, "build" | "dist" | "target")
 }
 
+/// Strips a Windows extended/UNC `root_raw` prefix from `path_raw` case-insensitively,
+/// returning a relative path using native separators.
+fn strip_windows_prefix(root_raw: &str, path_raw: &str) -> Option<PathBuf> {
+    let sep = if cfg!(windows) { "\\" } else { "/" };
+    let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(root_raw)
+        .replace(['/', '\\'], sep);
+    let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(path_raw)
+        .replace(['/', '\\'], sep);
+    let root_lower = root_str.to_ascii_lowercase();
+    let path_lower = path_str.to_ascii_lowercase();
+    let rest = path_lower.strip_prefix(&root_lower)?;
+    if rest.is_empty() {
+        return Some(PathBuf::new());
+    }
+    if rest.starts_with(sep) {
+        return Some(PathBuf::from(&path_str[root_str.len() + 1..]));
+    }
+    None
+}
+
 /// Strips `root` from `path`, handling Windows `\\?\` / `\\?\UNC\` / case-insensitivity and
 /// macOS `/private` aliases so WSL2 verbatim roots match non-verbatim watch events.
 fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
@@ -513,10 +533,10 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     if let Ok(rel) = clean_path.strip_prefix(&clean_root) {
         return Some(rel.to_path_buf());
     }
+    let root_raw = clean_root.to_string_lossy();
+    let path_raw = clean_path.to_string_lossy();
     #[cfg(target_os = "macos")]
     {
-        let root_raw = clean_root.to_string_lossy();
-        let path_raw = clean_path.to_string_lossy();
         let root_norm = root_raw
             .strip_prefix("/private")
             .filter(|rest| rest.starts_with('/'))
@@ -535,31 +555,11 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
                 return Some(PathBuf::from(&path_norm[root_norm.len() + 1..]));
             }
         }
-        None
     }
-    #[cfg(windows)]
-    {
-        let root_raw = clean_root.to_string_lossy();
-        let path_raw = clean_path.to_string_lossy();
-        let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&root_raw)
-            .replace('/', "\\");
-        let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&path_raw)
-            .replace('/', "\\");
-        let root_lower = root_str.to_ascii_lowercase();
-        let path_lower = path_str.to_ascii_lowercase();
-        let rest = path_lower.strip_prefix(&root_lower)?;
-        if rest.is_empty() {
-            return Some(PathBuf::new());
-        }
-        if rest.starts_with('\\') {
-            return Some(PathBuf::from(&path_str[root_str.len() + 1..]));
-        }
-        None
+    if cfg!(windows) || (root_raw.starts_with(r"\\") && path_raw.starts_with(r"\\")) {
+        return strip_windows_prefix(&root_raw, &path_raw);
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        None
-    }
+    None
 }
 
 /// Converts a `notify` error into a `RuntimeError::Storage`.

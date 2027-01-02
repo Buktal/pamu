@@ -1,13 +1,19 @@
 /**
  * Renders the full-height workspace sidebar on the left edge of the outer shell.
- * Pairs a clean brand header, flat primary actions, "Pending / Unread" filter toggle,
+ * Pairs a clean brand header, flat primary actions, "Pending / Unread" & status/tag filters,
  * workspace/thread tree (including unmatched fallback threads), floating multi-select
- * batch bar, confirmation dialogs, and compact footer.
+ * batch/bulk action bars, confirmation & tag dialogs, and compact footer.
  */
 
 import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
 import { cn } from "cn";
-import { Clock, ListFilter, MessageCirclePlus, Search } from "lucide-react";
+import {
+  Clock,
+  ListChecks,
+  ListFilter,
+  MessageCirclePlus,
+  Search,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -26,7 +32,12 @@ import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import { SidebarBatchActionBar } from "./SidebarBatchActionBar";
+import { SidebarBulkActionBar } from "./SidebarBulkActionBar";
 import { SidebarDialogs } from "./SidebarDialogs";
+import {
+  SidebarFilteredEmptyState,
+  SidebarFilterStrip,
+} from "./SidebarFilterStrip";
 import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
@@ -84,23 +95,29 @@ function SidebarPrimaryActions({
   );
 }
 
-// Renders the workspace section heading, command palette search trigger, and Pending / Unread toggle.
+// Renders the workspace section heading, search trigger, multi-select toggle, and Pending / Unread toggle.
 export function SidebarThreadListHeader({
   searchDialogOpen,
   searchShortcut,
   isMac,
   attentionOnly,
   attentionCount,
+  selectionMode = false,
+  hasThreads = false,
   onOpenSearch,
   onToggleAttentionOnly,
+  onToggleSelectionMode,
 }: {
   searchDialogOpen: boolean;
   searchShortcut: string;
   isMac: boolean;
   attentionOnly: boolean;
   attentionCount: number;
+  selectionMode?: boolean;
+  hasThreads?: boolean;
   onOpenSearch: () => void;
   onToggleAttentionOnly: () => void;
+  onToggleSelectionMode?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -134,6 +151,30 @@ export function SidebarThreadListHeader({
             />
           </AppTooltipContent>
         </Tooltip>
+        {onToggleSelectionMode ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="sidebar-select-mode-toggle"
+            aria-pressed={selectionMode}
+            disabled={!hasThreads && !selectionMode}
+            onClick={onToggleSelectionMode}
+            className={cn(
+              "h-6 shrink-0 gap-1 rounded-md px-2 text-xs",
+              selectionMode
+                ? "bg-primary-surface font-medium text-primary-surface-foreground hover:bg-primary-surface"
+                : "font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+            )}
+          >
+            <ListChecks className="size-3" />
+            <span>
+              {selectionMode
+                ? t("sidebar.selectModeDone")
+                : t("sidebar.selectMode")}
+            </span>
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex min-w-0 items-center px-1">
@@ -218,15 +259,18 @@ export function SidebarAttentionEmptyState({
   );
 }
 
-// Renders the scrollable workspace viewport, separating loading, error/retry, empty, and populated states.
+// Renders the scrollable workspace viewport, separating loading, error/retry, empty, filtered-empty, and populated states.
 function SidebarScrollBody({
   hasGroups,
   hasDisplayedItems,
   attentionOnly,
+  hasActiveFilter,
+  hasAnyWorkspaces,
   workspacesLoading,
   threadsLoading,
   workspacesError,
   threadsError,
+  onClearFilters,
   onRetryWorkspaces,
   onRetryThreads,
   onResetAttentionFilter,
@@ -235,10 +279,13 @@ function SidebarScrollBody({
   hasGroups: boolean;
   hasDisplayedItems: boolean;
   attentionOnly: boolean;
+  hasActiveFilter: boolean;
+  hasAnyWorkspaces: boolean;
   workspacesLoading: boolean;
   threadsLoading: boolean;
   workspacesError: boolean;
   threadsError: boolean;
+  onClearFilters: () => void;
   onRetryWorkspaces: () => void;
   onRetryThreads: () => void;
   onResetAttentionFilter: () => void;
@@ -258,6 +305,8 @@ function SidebarScrollBody({
           <SidebarLoadingSkeleton />
         ) : attentionOnly ? (
           <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
+        ) : hasActiveFilter && hasAnyWorkspaces ? (
+          <SidebarFilteredEmptyState onClearFilters={onClearFilters} />
         ) : (
           <SidebarEmptyWorkspaces />
         )
@@ -361,8 +410,19 @@ export function Sidebar({
           isMac={isMac}
           attentionOnly={c.attentionOnly}
           attentionCount={c.attentionCount}
+          selectionMode={c.bulkSelection.selectionMode}
+          hasThreads={c.hasActiveThreads}
           onOpenSearch={() => c.setCommandPaletteOpen(true)}
           onToggleAttentionOnly={c.toggleAttentionOnly}
+          onToggleSelectionMode={c.bulkSelection.toggleSelectionMode}
+        />
+
+        <SidebarFilterStrip
+          statusFilter={c.statusFilter}
+          tagFilter={c.tagFilter}
+          availableTags={c.availableTags}
+          onChangeStatusFilter={c.setStatusFilter}
+          onChangeTagFilter={c.setTagFilter}
         />
 
         <SidebarScrollBody
@@ -372,10 +432,13 @@ export function Sidebar({
             c.displayedUnmatchedThreads.length > 0
           }
           attentionOnly={c.attentionOnly}
+          hasActiveFilter={c.hasActiveFilter}
+          hasAnyWorkspaces={c.hasAnyWorkspaces}
           workspacesLoading={c.workspacesLoading}
           threadsLoading={c.threadsLoading}
           workspacesError={c.workspacesError}
           threadsError={c.threadsError}
+          onClearFilters={c.handleClearFilters}
           onRetryWorkspaces={() => {
             void c.refetchWorkspaces();
           }}
@@ -388,6 +451,9 @@ export function Sidebar({
               groups={c.displayedGroups}
               unmatchedThreads={c.displayedUnmatchedThreads}
               collapsedIds={c.collapsedIds}
+              showAllThreads={c.hasActiveFilter}
+              selectionMode={c.bulkSelection.selectionMode}
+              selectedThreadIds={c.bulkSelection.selectedThreadIds}
               visibleUnpinnedLimits={c.visibleUnpinnedLimits}
               attentionOnly={c.attentionOnly}
               activeWorkspaceId={
@@ -406,6 +472,8 @@ export function Sidebar({
               onToggleCollapse={c.toggleWorkspaceCollapsed}
               onShowMoreThreads={c.handleShowMoreThreads}
               onSelectThread={c.handleSelectThread}
+              onToggleBulkSelectThread={c.handleToggleBulkSelectThread}
+              onEditThreadTags={c.handleEditSingleThreadTags}
               onQuickNewThread={c.handleQuickNewThread}
               onReorderWorkspaces={c.handleReorderWorkspaces}
               onRequestRemoveWorkspace={c.handleRequestRemoveWorkspace}
@@ -420,23 +488,37 @@ export function Sidebar({
         />
       </div>
 
-      <SidebarBatchActionBar
-        selectedCount={c.batchSummary.count}
-        archivableCount={c.batchSummary.archivableThreads.length}
-        allPinned={c.batchSummary.allPinned}
-        unreadCount={c.batchSummary.unreadThreadIds.length}
-        busyAction={c.batchBusyAction}
-        isMac={isMac}
-        onArchive={() => {
-          void c.handleBatchArchive();
-        }}
-        onTogglePin={() => {
-          void c.handleBatchTogglePin();
-        }}
-        onMarkRead={c.handleBatchMarkRead}
-        onDelete={c.handleRequestBatchDelete}
-        onClear={c.clearSelection}
-      />
+      {c.bulkSelection.selectionMode ? (
+        <SidebarBulkActionBar
+          selectedCount={c.bulkSelection.selectedCount}
+          visibleCount={c.visibleThreadIds.length}
+          allVisibleSelected={c.bulkSelection.allVisibleSelected}
+          busy={c.bulkBusy}
+          onToggleSelectAll={c.bulkSelection.toggleSelectAllVisible}
+          onArchive={() => void c.handleBulkArchive()}
+          onEditTags={c.handleBulkEditTags}
+          onDelete={c.handleRequestBulkDelete}
+          onCancel={c.bulkSelection.exitSelectionMode}
+        />
+      ) : (
+        <SidebarBatchActionBar
+          selectedCount={c.batchSummary.count}
+          archivableCount={c.batchSummary.archivableThreads.length}
+          allPinned={c.batchSummary.allPinned}
+          unreadCount={c.batchSummary.unreadThreadIds.length}
+          busyAction={c.batchBusyAction}
+          isMac={isMac}
+          onArchive={() => {
+            void c.handleBatchArchive();
+          }}
+          onTogglePin={() => {
+            void c.handleBatchTogglePin();
+          }}
+          onMarkRead={c.handleBatchMarkRead}
+          onDelete={c.handleRequestBatchDelete}
+          onClear={c.clearSelection}
+        />
+      )}
 
       <ShellSidebarFooter
         theme={c.theme}
@@ -450,12 +532,16 @@ export function Sidebar({
         pendingDeleteThread={c.pendingDeleteThread}
         pendingBatchDelete={c.pendingBatchDelete}
         pendingRemoveWorkspace={c.pendingRemoveWorkspace}
+        tagDialogThreads={c.tagDialogThreads}
+        suggestedTags={c.availableTags}
         onConfirmDeleteThread={c.handleConfirmDeleteThread}
         onConfirmBatchDeleteThreads={c.handleConfirmBatchDelete}
         onConfirmRemoveWorkspace={c.handleConfirmRemoveWorkspace}
+        onSaveThreadTags={c.handleSaveThreadTags}
         onCloseDeleteThread={() => c.setPendingDeleteThread(null)}
         onCloseBatchDelete={c.closeBatchDelete}
         onCloseRemoveWorkspace={c.closeRemoveWorkspace}
+        onCloseTagDialog={c.closeTagDialog}
       />
     </aside>
   );

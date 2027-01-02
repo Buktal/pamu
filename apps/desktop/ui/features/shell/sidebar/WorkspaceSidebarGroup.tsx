@@ -74,6 +74,8 @@ export interface WorkspaceSidebarGroupProps {
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
   showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   visibleUnpinnedLimit?: number;
   onShowMore?: (workspaceId: string) => void;
   locale: string;
@@ -86,6 +88,8 @@ export interface WorkspaceSidebarGroupProps {
     workspaceId: string,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
+  onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
+  onEditThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
@@ -551,6 +555,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   isSelectedWorkspace,
   isCollapsed,
   showAllThreads = false,
+  selectionMode = false,
+  selectedThreadIds,
   visibleUnpinnedLimit: controlledVisibleLimit,
   onShowMore,
   locale,
@@ -559,6 +565,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleBulkSelectThread,
+  onEditThreadTags,
   onQuickNewThread,
   onManageWorktrees,
   canMoveUp = false,
@@ -700,6 +708,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   thread={thread}
                   workspace={workspace}
                   isSelected={activeThreadId === thread.id}
+                  selectionMode={selectionMode}
+                  isBulkSelected={Boolean(selectedThreadIds?.has(thread.id))}
                   isMultiSelected={Boolean(
                     multiSelectedThreadIds?.has(thread.id),
                   )}
@@ -716,6 +726,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
                   onSelect={handleSelectRow}
+                  onToggleBulkSelect={onToggleBulkSelectThread}
+                  onEditTags={onEditThreadTags}
                   onRename={onRenameThread}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}
