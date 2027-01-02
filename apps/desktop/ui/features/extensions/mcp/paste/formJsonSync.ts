@@ -10,6 +10,7 @@ import type {
   ProviderEnvVarPatch,
 } from "@pamu/contracts";
 import {
+  buildCreateExternalMcpInput,
   createEmptyExternalMcpDraft,
   type EditableKeyValueRow,
   type ExternalMcpFormDraft,
@@ -253,6 +254,94 @@ function readPatchRawValue(
   return entry.value ?? "";
 }
 
+// Resolves masked env or header patches against a secret snapshot, rejecting unknown masked keys
+// and explicitly clearing stored secrets overwritten with an empty string.
+function resolveMaskedKeyValueRows(params: {
+  serverName: string;
+  patches: readonly (ProviderEnvVarPatch | ExternalMcpHeaderPatch)[];
+  priorByCanonical: ReadonlyMap<string, McpMaskedSecretEntry>;
+  canonicalize: (name: string) => string;
+  rowPrefix: "env" | "hdr";
+  unknownErrorCode:
+    | "validationJsonUnknownMaskedEnv"
+    | "validationJsonUnknownMaskedHeader";
+}):
+  | {
+      ok: true;
+      rows: EditableKeyValueRow[];
+      nextMap: Map<string, McpMaskedSecretEntry>;
+    }
+  | Extract<McpJsonPasteParseResult, { ok: false }> {
+  const {
+    serverName,
+    patches,
+    priorByCanonical,
+    canonicalize,
+    rowPrefix,
+    unknownErrorCode,
+  } = params;
+  const rows: EditableKeyValueRow[] = [];
+  const nextMap = new Map<string, McpMaskedSecretEntry>();
+
+  for (let idx = 0; idx < patches.length; idx += 1) {
+    const entry = patches[idx];
+    if (!entry) continue;
+    const rawVal = readPatchRawValue(entry);
+    const canonical = canonicalize(entry.name);
+    const prior = priorByCanonical.get(canonical);
+
+    if (rawVal.includes(MCP_MASKED_SECRET_SENTINEL)) {
+      if (rawVal.trim() !== MCP_MASKED_SECRET_SENTINEL || !prior) {
+        return unknownErrorCode === "validationJsonUnknownMaskedEnv"
+          ? {
+              ok: false,
+              errorCode: unknownErrorCode,
+              serverName,
+              envName: entry.name,
+            }
+          : {
+              ok: false,
+              errorCode: unknownErrorCode,
+              serverName,
+              headerName: entry.name,
+            };
+      }
+      nextMap.set(canonical, prior);
+      rows.push({
+        rowId: `${rowPrefix}-${idx}-${entry.name}`,
+        name: entry.name,
+        sensitive: true,
+        value: prior.value,
+        hasStoredSecret: prior.hasStoredSecret,
+        secretAction: prior.secretAction,
+      });
+      continue;
+    }
+
+    const sensitive = Boolean(entry.sensitive) || Boolean(prior);
+    const secretAction: SecretEditAction =
+      sensitive && rawVal.trim().length > 0 ? "set" : "clear";
+    const row: EditableKeyValueRow = {
+      rowId: `${rowPrefix}-${idx}-${entry.name}`,
+      name: entry.name,
+      sensitive,
+      value: rawVal,
+      hasStoredSecret: prior?.hasStoredSecret ?? false,
+      secretAction,
+    };
+    if (shouldMaskRowSecret(row)) {
+      nextMap.set(canonical, {
+        hasStoredSecret: row.hasStoredSecret,
+        secretAction: row.secretAction,
+        value: row.value,
+      });
+    }
+    rows.push(row);
+  }
+
+  return { ok: true, rows, nextMap };
+}
+
 // Resolves stdio env patches against a secret snapshot, rejecting unknown/renamed masked keys.
 function resolveMaskedEnvRows(
   serverName: string,
@@ -265,57 +354,16 @@ function resolveMaskedEnvRows(
       nextEnvMap: Map<string, McpMaskedSecretEntry>;
     }
   | Extract<McpJsonPasteParseResult, { ok: false }> {
-  const rows: EditableKeyValueRow[] = [];
-  const nextEnvMap = new Map<string, McpMaskedSecretEntry>();
-
-  for (let idx = 0; idx < patches.length; idx += 1) {
-    const entry = patches[idx];
-    if (!entry) continue;
-    const rawVal = readPatchRawValue(entry);
-    const upper = entry.name.toUpperCase();
-    const prior = snapshot.envByUpperName.get(upper);
-
-    if (rawVal.includes(MCP_MASKED_SECRET_SENTINEL)) {
-      if (rawVal.trim() !== MCP_MASKED_SECRET_SENTINEL || !prior) {
-        return {
-          ok: false,
-          errorCode: "validationJsonUnknownMaskedEnv",
-          serverName,
-          envName: entry.name,
-        };
-      }
-      nextEnvMap.set(upper, prior);
-      rows.push({
-        rowId: `env-${idx}-${entry.name}`,
-        name: entry.name,
-        sensitive: true,
-        value: prior.value,
-        hasStoredSecret: prior.hasStoredSecret,
-        secretAction: prior.secretAction,
-      });
-      continue;
-    }
-
-    const sensitive = Boolean(entry.sensitive) || Boolean(prior);
-    const row: EditableKeyValueRow = {
-      rowId: `env-${idx}-${entry.name}`,
-      name: entry.name,
-      sensitive,
-      value: rawVal,
-      hasStoredSecret: prior?.hasStoredSecret ?? false,
-      secretAction: sensitive ? "set" : "clear",
-    };
-    if (shouldMaskRowSecret(row)) {
-      nextEnvMap.set(upper, {
-        hasStoredSecret: row.hasStoredSecret,
-        secretAction: row.secretAction,
-        value: row.value,
-      });
-    }
-    rows.push(row);
-  }
-
-  return { ok: true, rows, nextEnvMap };
+  const resolved = resolveMaskedKeyValueRows({
+    serverName,
+    patches,
+    priorByCanonical: snapshot.envByUpperName,
+    canonicalize: (name) => name.toUpperCase(),
+    rowPrefix: "env",
+    unknownErrorCode: "validationJsonUnknownMaskedEnv",
+  });
+  if (!resolved.ok) return resolved;
+  return { ok: true, rows: resolved.rows, nextEnvMap: resolved.nextMap };
 }
 
 interface ResolvedRemoteAuthFields {
@@ -465,56 +513,15 @@ function resolveMaskedRemoteDraft(
   if (!authResolved.ok) return authResolved;
   const { fields } = authResolved;
 
-  const headerRows: EditableKeyValueRow[] = [];
-  const nextHeaderMap = new Map<string, McpMaskedSecretEntry>();
-  const rawHeaders = input.transport.headers ?? [];
-
-  for (let idx = 0; idx < rawHeaders.length; idx += 1) {
-    const entry = rawHeaders[idx];
-    if (!entry) continue;
-    const rawVal = readPatchRawValue(entry);
-    const lower = entry.name.toLowerCase();
-    const prior = snapshot.headerByLowerName.get(lower);
-
-    if (rawVal.includes(MCP_MASKED_SECRET_SENTINEL)) {
-      if (rawVal.trim() !== MCP_MASKED_SECRET_SENTINEL || !prior) {
-        return {
-          ok: false,
-          errorCode: "validationJsonUnknownMaskedHeader",
-          serverName: input.name,
-          headerName: entry.name,
-        };
-      }
-      nextHeaderMap.set(lower, prior);
-      headerRows.push({
-        rowId: `hdr-${idx}-${entry.name}`,
-        name: entry.name,
-        sensitive: true,
-        value: prior.value,
-        hasStoredSecret: prior.hasStoredSecret,
-        secretAction: prior.secretAction,
-      });
-      continue;
-    }
-
-    const sensitive = Boolean(entry.sensitive) || Boolean(prior);
-    const row: EditableKeyValueRow = {
-      rowId: `hdr-${idx}-${entry.name}`,
-      name: entry.name,
-      sensitive,
-      value: rawVal,
-      hasStoredSecret: prior?.hasStoredSecret ?? false,
-      secretAction: sensitive ? "set" : "clear",
-    };
-    if (shouldMaskRowSecret(row)) {
-      nextHeaderMap.set(lower, {
-        hasStoredSecret: row.hasStoredSecret,
-        secretAction: row.secretAction,
-        value: row.value,
-      });
-    }
-    headerRows.push(row);
-  }
+  const resolvedHeaders = resolveMaskedKeyValueRows({
+    serverName: input.name,
+    patches: input.transport.headers ?? [],
+    priorByCanonical: snapshot.headerByLowerName,
+    canonicalize: (name) => name.toLowerCase(),
+    rowPrefix: "hdr",
+    unknownErrorCode: "validationJsonUnknownMaskedHeader",
+  });
+  if (!resolvedHeaders.ok) return resolvedHeaders;
 
   return {
     ok: true,
@@ -533,11 +540,11 @@ function resolveMaskedRemoteDraft(
       hasStoredOAuthClientSecret: fields.hasStoredOAuthClientSecret,
       oauthClientSecretAction: fields.oauthClientSecretAction,
       oauthScopes: fields.oauthScopes,
-      headerRows,
+      headerRows: resolvedHeaders.rows,
     },
     snapshot: {
       envByUpperName: new Map(),
-      headerByLowerName: nextHeaderMap,
+      headerByLowerName: resolvedHeaders.nextMap,
       bearer: fields.nextBearer,
       oauthClientSecret: fields.nextOAuthClientSecret,
     },
@@ -613,78 +620,7 @@ export function resolveMaskedCreateBatch(params: {
       parsed.servers.length === 1 ? params.snapshot : EMPTY_MCP_SECRET_SNAPSHOT,
     );
     if (!resolved.ok) return resolved;
-    const { draft } = resolved;
-    if (draft.transportKind === "stdio") {
-      inputs.push({
-        name: draft.name,
-        enabled: draft.enabled,
-        transport: {
-          type: "stdio",
-          command: draft.command,
-          args: draft.args,
-          env: draft.envRows.map((row) =>
-            row.sensitive
-              ? {
-                  name: row.name,
-                  sensitive: true,
-                  value: null,
-                  secret: { action: "set", value: row.value },
-                }
-              : {
-                  name: row.name,
-                  sensitive: false,
-                  value: row.value,
-                  secret: null,
-                },
-          ),
-        },
-      });
-    } else {
-      inputs.push({
-        name: draft.name,
-        enabled: draft.enabled,
-        transport: {
-          type: draft.transportKind,
-          url: draft.url,
-          auth:
-            draft.authKind === "bearer"
-              ? {
-                  kind: "bearer",
-                  token: { action: "set", value: draft.bearerToken },
-                }
-              : draft.authKind === "oauth"
-                ? {
-                    kind: "oauth",
-                    clientId: draft.oauthClientId.trim() || null,
-                    clientSecret: draft.oauthClientSecret.trim()
-                      ? { action: "set", value: draft.oauthClientSecret }
-                      : { action: "clear" },
-                    scopes: draft.oauthScopes
-                      .split(/\s+/)
-                      .map((scope) => scope.trim())
-                      .filter((scope) => scope.length > 0),
-                  }
-                : draft.authKind === "custom_headers"
-                  ? { kind: "custom_headers" }
-                  : { kind: "none" },
-          headers: draft.headerRows.map((row) =>
-            row.sensitive
-              ? {
-                  name: row.name,
-                  sensitive: true,
-                  value: null,
-                  secret: { action: "set", value: row.value },
-                }
-              : {
-                  name: row.name,
-                  sensitive: false,
-                  value: row.value,
-                  secret: null,
-                },
-          ),
-        },
-      });
-    }
+    inputs.push(buildCreateExternalMcpInput(resolved.draft));
   }
   return { ok: true, inputs };
 }

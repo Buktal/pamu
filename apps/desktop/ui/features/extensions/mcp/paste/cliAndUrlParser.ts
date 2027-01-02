@@ -236,15 +236,23 @@ function buildStdioServer(params: {
   });
 }
 
-// Builds a validated remote ParsedMcpJsonServer from parsed URL, transport kind, and headers.
+// Builds a validated remote ParsedMcpJsonServer from parsed URL, transport kind, headers, and optional OAuth client ID.
 function buildRemoteServer(params: {
   name: string;
   url: string;
   transportKind: "streamable_http" | "sse";
   headerEntries: Array<[string, string]>;
   defaultEnabled: boolean;
+  oauthClientId?: string | null;
 }): McpJsonPasteParseResult {
-  const { name, url, transportKind, headerEntries, defaultEnabled } = params;
+  const {
+    name,
+    url,
+    transportKind,
+    headerEntries,
+    defaultEnabled,
+    oauthClientId,
+  } = params;
   if (!name || !isValidRemoteMcpUrlTemplate(url)) {
     return {
       ok: false,
@@ -254,10 +262,22 @@ function buildRemoteServer(params: {
   }
   const remoteAuth = buildRemoteAuthAndHeadersFromEntries(headerEntries);
   if (!remoteAuth.ok) return withServerName(remoteAuth, name);
+  const trimmedClientId = oauthClientId?.trim() || null;
+  const auth =
+    trimmedClientId &&
+    transportKind === "streamable_http" &&
+    remoteAuth.auth.kind === "none"
+      ? {
+          kind: "oauth" as const,
+          clientId: trimmedClientId,
+          clientSecret: { action: "clear" as const },
+          scopes: [],
+        }
+      : remoteAuth.auth;
   const transport: ExternalMcpTransportInput = {
     type: transportKind,
     url,
-    auth: remoteAuth.auth,
+    auth,
     headers: remoteAuth.headers,
   };
   return okSingle({
@@ -265,6 +285,43 @@ function buildRemoteServer(params: {
     transportKind,
     sensitiveFieldCount: remoteAuth.sensitiveCount,
   });
+}
+
+// Consumes common MCP CLI flags (`-t`/`--transport`, `-e`/`--env`, `-H`/`--header`) shared by Claude and Codex.
+function consumeSharedMcpCliFlag(params: {
+  tokens: readonly ShellToken[];
+  idx: number;
+  val: string;
+  envEntries: Array<[string, string]>;
+  headerEntries: Array<[string, string]>;
+  onTransport: (kind: ExternalMcpTransportKind) => void;
+}):
+  | { matched: false }
+  | { matched: true; ok: false }
+  | { matched: true; ok: true; nextIdx: number } {
+  const { tokens, idx, val, envEntries, headerEntries, onTransport } = params;
+  if (val === "-t" || val === "--transport" || val.startsWith("--transport=")) {
+    const opt = readOptionValue(tokens, idx, "--transport");
+    const parsedKind = opt ? parseTransportFlag(opt.value) : null;
+    if (!opt || !parsedKind) return { matched: true, ok: false };
+    onTransport(parsedKind);
+    return { matched: true, ok: true, nextIdx: opt.nextIdx };
+  }
+  if (val === "-e" || val === "--env" || val.startsWith("--env=")) {
+    const opt = readOptionValue(tokens, idx, "--env");
+    const pair = opt ? parseEnvAssignment(opt.value) : null;
+    if (!opt || !pair) return { matched: true, ok: false };
+    envEntries.push(pair);
+    return { matched: true, ok: true, nextIdx: opt.nextIdx };
+  }
+  if (val === "-H" || val === "--header" || val.startsWith("--header=")) {
+    const opt = readOptionValue(tokens, idx, "--header");
+    const pair = opt ? parseHeaderAssignment(opt.value) : null;
+    if (!opt || !pair) return { matched: true, ok: false };
+    headerEntries.push(pair);
+    return { matched: true, ok: true, nextIdx: opt.nextIdx };
+  }
+  return { matched: false };
 }
 
 // Reads the value for a CLI option supporting both `--flag value` and `--flag=value`.
@@ -328,6 +385,7 @@ function parseClaudeAdd(
   defaultEnabled: boolean,
 ): McpJsonPasteParseResult {
   let explicitTransport: ExternalMcpTransportKind | null = null;
+  let oauthClientId: string | null = null;
   const envEntries: Array<[string, string]> = [...leadingEnv];
   const headerEntries: Array<[string, string]> = [];
   let name: string | null = null;
@@ -357,16 +415,26 @@ function parseClaudeAdd(
       }
       break;
     }
-    if (
-      val === "-t" ||
-      val === "--transport" ||
-      val.startsWith("--transport=")
-    ) {
-      const opt = readOptionValue(tokens, i, "--transport");
+    const sharedFlag = consumeSharedMcpCliFlag({
+      tokens,
+      idx: i,
+      val,
+      envEntries,
+      headerEntries,
+      onTransport: (kind) => {
+        explicitTransport = kind;
+      },
+    });
+    if (sharedFlag.matched) {
+      if (!sharedFlag.ok)
+        return { ok: false, errorCode: "validationJsonInvalid" };
+      i = sharedFlag.nextIdx;
+      continue;
+    }
+    if (val === "--client-id" || val.startsWith("--client-id=")) {
+      const opt = readOptionValue(tokens, i, "--client-id");
       if (!opt) return { ok: false, errorCode: "validationJsonInvalid" };
-      const parsedKind = parseTransportFlag(opt.value);
-      if (!parsedKind) return { ok: false, errorCode: "validationJsonInvalid" };
-      explicitTransport = parsedKind;
+      oauthClientId = opt.value.trim() || null;
       i = opt.nextIdx;
       continue;
     }
@@ -374,8 +442,6 @@ function parseClaudeAdd(
       val === "-s" ||
       val === "--scope" ||
       val.startsWith("--scope=") ||
-      val === "--client-id" ||
-      val.startsWith("--client-id=") ||
       val === "--callback-port" ||
       val.startsWith("--callback-port=")
     ) {
@@ -386,26 +452,6 @@ function parseClaudeAdd(
       continue;
     }
     if (val === "--client-secret") {
-      continue;
-    }
-    if (val === "-e" || val === "--env" || val.startsWith("--env=")) {
-      const opt = readOptionValue(tokens, i, "--env");
-      const pair = opt ? parseEnvAssignment(opt.value) : null;
-      if (!opt || !pair) {
-        return { ok: false, errorCode: "validationJsonInvalid" };
-      }
-      envEntries.push(pair);
-      i = opt.nextIdx;
-      continue;
-    }
-    if (val === "-H" || val === "--header" || val.startsWith("--header=")) {
-      const opt = readOptionValue(tokens, i, "--header");
-      const pair = opt ? parseHeaderAssignment(opt.value) : null;
-      if (!opt || !pair) {
-        return { ok: false, errorCode: "validationJsonInvalid" };
-      }
-      headerEntries.push(pair);
-      i = opt.nextIdx;
       continue;
     }
     if (!name) {
@@ -433,6 +479,7 @@ function parseClaudeAdd(
       transportKind,
       headerEntries,
       defaultEnabled,
+      oauthClientId,
     });
   }
   return buildStdioServer({
@@ -471,14 +518,20 @@ function parseCodexAdd(
       cmdArgs.push(...rest.slice(1));
       break;
     }
-    if (val === "-e" || val === "--env" || val.startsWith("--env=")) {
-      const opt = readOptionValue(tokens, i, "--env");
-      const pair = opt ? parseEnvAssignment(opt.value) : null;
-      if (!opt || !pair) {
+    const sharedFlag = consumeSharedMcpCliFlag({
+      tokens,
+      idx: i,
+      val,
+      envEntries,
+      headerEntries,
+      onTransport: (kind) => {
+        explicitTransport = kind;
+      },
+    });
+    if (sharedFlag.matched) {
+      if (!sharedFlag.ok)
         return { ok: false, errorCode: "validationJsonInvalid" };
-      }
-      envEntries.push(pair);
-      i = opt.nextIdx;
+      i = sharedFlag.nextIdx;
       continue;
     }
     if (val === "--url" || val.startsWith("--url=")) {
@@ -495,30 +548,6 @@ function parseCodexAdd(
       const opt = readOptionValue(tokens, i, "--bearer-token-env-var");
       if (!opt) return { ok: false, errorCode: "validationJsonInvalid" };
       bearerEnvVar = opt.value.trim();
-      i = opt.nextIdx;
-      continue;
-    }
-    if (val === "-H" || val === "--header" || val.startsWith("--header=")) {
-      const opt = readOptionValue(tokens, i, "--header");
-      const pair = opt ? parseHeaderAssignment(opt.value) : null;
-      if (!opt || !pair) {
-        return { ok: false, errorCode: "validationJsonInvalid" };
-      }
-      headerEntries.push(pair);
-      i = opt.nextIdx;
-      continue;
-    }
-    if (
-      val === "-t" ||
-      val === "--transport" ||
-      val.startsWith("--transport=")
-    ) {
-      const opt = readOptionValue(tokens, i, "--transport");
-      const parsedKind = opt ? parseTransportFlag(opt.value) : null;
-      if (!opt || !parsedKind) {
-        return { ok: false, errorCode: "validationJsonInvalid" };
-      }
-      explicitTransport = parsedKind;
       i = opt.nextIdx;
       continue;
     }

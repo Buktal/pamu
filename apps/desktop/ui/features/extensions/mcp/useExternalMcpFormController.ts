@@ -32,7 +32,7 @@ import {
   pruneCreatedMcpJsonEntries,
   resolveMaskedCreateBatch,
   serializeMcpDraftToMaskedJson,
-} from "./mcpJsonPaste";
+} from "./paste";
 
 export type ExternalMcpFormInputMode = "form" | "json";
 
@@ -408,9 +408,8 @@ export function useExternalMcpFormController(
 ) {
   const { mode, initialDraft, initialInputMode, submitting } = params;
   const { t } = useTranslation();
-  const initialJsonState = useMemo(
-    () => buildInitialJsonState(mode, initialInputMode, initialDraft),
-    [initialDraft, initialInputMode, mode],
+  const [initialJsonState] = useState(() =>
+    buildInitialJsonState(mode, initialInputMode, initialDraft),
   );
   const [inputMode, setInputMode] =
     useState<ExternalMcpFormInputMode>(initialInputMode);

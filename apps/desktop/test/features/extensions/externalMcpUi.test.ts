@@ -49,7 +49,7 @@ import {
   MAX_MCP_JSON_PASTE_BYTES,
   MAX_MCP_JSON_PASTE_SERVERS,
   pruneCreatedMcpJsonEntries,
-} from "@/features/extensions/mcp/mcpJsonPaste";
+} from "@/features/extensions/mcp/paste";
 import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
