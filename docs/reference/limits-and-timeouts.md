@@ -52,6 +52,7 @@
 | `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）                                  | `128` 线程                          |
 | `MAX_RECOVERY_BUFFER_FRAMES`（`ui/agent/projection/slots.ts`）                                          | `512` 帧                            |
 | `STREAM_RECONNECT_BACKOFF_MS`（`ui/agent/projection/slots.ts`）                                         | `250 / 500 / 1000 / 2000 / 4000 ms` |
+| `STREAM_RECONNECT_STABLE_WINDOW_MS`（`ui/agent/projection/slots.ts`）                                   | `10 s`                              |
 | `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`）                               | `64` 线程                           |
 | `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）                                    | `128` 工作区                        |
 | `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）                                        | `64` 工作区                         |
