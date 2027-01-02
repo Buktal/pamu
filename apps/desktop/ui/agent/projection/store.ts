@@ -64,6 +64,7 @@ export interface CreateThreadProjectionStoreOptions {
 
 export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   activeThreadId: string | null;
+  activeStreamIds: Record<string, true>;
   projections: Record<string, ThreadProjection>;
   projectionOrder: string[];
   activateThread: (
@@ -462,6 +463,16 @@ async function syncProjectionSnapshot(
   }
 }
 
+// Returns a fresh empty projection data slice for initial mount and store reset.
+function createEmptyProjectionSlice() {
+  return {
+    activeThreadId: null,
+    activeStreamIds: {} as Record<string, true>,
+    projections: {} as Record<string, ThreadProjection>,
+    projectionOrder: [] as string[],
+  };
+}
+
 // Assembles the Zustand state slice and actions bound to one projection store session.
 function buildProjectionStoreState(params: {
   session: ProjectionStoreSession;
@@ -548,22 +559,18 @@ function buildProjectionStoreState(params: {
   });
 
   return {
-    activeThreadId: null,
-    projections: {},
-    projectionOrder: [],
+    ...createEmptyProjectionSlice(),
     ...leaseActions,
     hasActiveStream,
     evictThread: (threadId) =>
       evictThreadProjection(session, set, get, threadId),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
-      if (!threadId) return;
-      await leaseActions.retryThreadSubscription(threadId);
+      if (threadId) await leaseActions.retryThreadSubscription(threadId);
     },
     syncActiveThreadSnapshot: async () => {
       const threadId = get().activeThreadId;
-      if (!threadId) return;
-      await syncThreadSnapshot(threadId);
+      if (threadId) await syncThreadSnapshot(threadId);
     },
     syncThreadSnapshot,
     applyFollowupQueueState,
@@ -580,16 +587,29 @@ function buildProjectionStoreState(params: {
       releaseAllSlots(session);
       resetAnchorSequences();
       session.metadataListeners.clear();
-      set(
-        {
-          activeThreadId: null,
-          projections: {},
-          projectionOrder: [],
-        },
-        false,
-      );
+      set(createEmptyProjectionSlice(), false);
     },
   };
+}
+
+// Mirrors live stream-slot membership into Zustand state so selectors react even without snapshot changes.
+function syncActiveStreamMembership(
+  set: ProjectionStoreSet,
+  threadId: string,
+  active: boolean,
+): void {
+  set((state) => {
+    const currentlyActive = Boolean(state.activeStreamIds[threadId]);
+    if (currentlyActive === active) return state;
+    if (active) {
+      return {
+        activeStreamIds: { ...state.activeStreamIds, [threadId]: true },
+      };
+    }
+    const next = { ...state.activeStreamIds };
+    delete next[threadId];
+    return { activeStreamIds: next };
+  });
 }
 
 // Creates an isolated read-only thread projection store backed by the active desktop transport.
@@ -598,17 +618,19 @@ export function createThreadProjectionStore(
   maxCachedItemDetailsPerThread: number = MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   options?: CreateThreadProjectionStoreOptions,
 ) {
-  const session = createProjectionSession();
-  return createStore<ThreadProjectionStoreState>((set, get) =>
-    buildProjectionStoreState({
+  return createStore<ThreadProjectionStoreState>((set, get) => {
+    const session = createProjectionSession((threadId, active) =>
+      syncActiveStreamMembership(set, threadId, active),
+    );
+    return buildProjectionStoreState({
       session,
       maxCachedThreads,
       maxCachedItemDetailsPerThread,
       frameScheduler: options?.frameScheduler ?? defaultStreamFrameScheduler,
       set,
       get,
-    }),
-  );
+    });
+  });
 }
 
 /** Singleton read-only thread projection store shared across the desktop renderer. */

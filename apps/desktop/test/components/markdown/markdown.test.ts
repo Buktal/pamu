@@ -541,6 +541,35 @@ describe("MarkdownContent end-to-end rendering and security", () => {
     expect(hostileHtml).toContain("&lt;br onload=&quot;alert(1)&quot;&gt;");
     expect(hostileHtml).toContain("&lt;summary&gt;Orphan&lt;/summary&gt;");
     expect(hostileHtml).toContain("&lt;/details&gt;");
+
+    // HTML comments must be treated as opaque literal text so inner tags never activate or corrupt nesting.
+    const commentSample = [
+      "<!-- <details> -->",
+      "",
+      "<summary>Still orphan</summary>",
+      "",
+      "<br><!-- <details><kbd>Hidden</kbd> -->",
+      "",
+      "<details>",
+      "<summary>Visible</summary>",
+      "<!-- </details> <br> <kbd>InsideComment</kbd> -->",
+      "Real body",
+      "</details>",
+      "",
+      "<!-- <details><kbd>UnclosedComment</kbd>",
+    ].join("\n");
+    const commentHtml = renderMarkdown(commentSample, false);
+    expect(commentHtml).toContain("&lt;!-- &lt;details&gt; --&gt;");
+    expect(commentHtml).toContain(
+      "&lt;summary&gt;Still orphan&lt;/summary&gt;",
+    );
+    expect(commentHtml).not.toContain(">Hidden</kbd>");
+    expect(commentHtml).not.toContain(">InsideComment</kbd>");
+    expect(commentHtml).not.toContain(">UnclosedComment</kbd>");
+    expect(commentHtml).toContain("<summary");
+    expect(commentHtml).toContain("Visible</summary>");
+    expect(commentHtml).toContain("Real body");
+    expect((commentHtml.match(/<details\b/g) ?? []).length).toBe(1);
   });
 });
 

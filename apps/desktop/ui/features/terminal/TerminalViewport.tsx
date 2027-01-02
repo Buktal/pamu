@@ -69,7 +69,7 @@ export interface TerminalViewportProps {
     detail?: { droppedBytes?: number; errorMessage?: string },
   ) => void;
   onClosed: (terminalId: string) => void;
-  onWriteError?: (error: unknown) => void;
+  onWriteError?: (terminalId: string, error: unknown) => void;
   onClear?: () => void;
   showClear?: boolean;
   showQuoteSelection?: boolean;

@@ -8,7 +8,7 @@
 import { cn } from "cn";
 import { LRUCache } from "lru-cache";
 import { ExternalLink, Image as ImageIcon, ImageOff } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { readWorkspaceFilePreview } from "@/agent/workspaceClient";
@@ -35,27 +35,44 @@ export const MAX_WORKSPACE_IMAGE_CACHE = 64;
 const workspaceImageCache = new LRUCache<string, string>({
   max: MAX_WORKSPACE_IMAGE_CACHE,
 });
-let workspaceImageCacheRevision = 0;
-const workspaceImageCacheListeners = new Set<() => void>();
 
-// Subscribes React views to local workspace image cache invalidations.
-function subscribeWorkspaceImageCache(listener: () => void): () => void {
-  workspaceImageCacheListeners.add(listener);
-  return () => {
-    workspaceImageCacheListeners.delete(listener);
-  };
+interface WorkspaceImageInvalidationEvent {
+  rootKey: string | null;
+  relativeDirs: ReadonlySet<string> | null;
 }
 
-// Returns the monotonic revision snapshot incremented on local workspace image invalidations.
-function getWorkspaceImageCacheRevision(): number {
-  return workspaceImageCacheRevision;
+type WorkspaceImageCacheListener = (
+  event: WorkspaceImageInvalidationEvent,
+) => void;
+
+const workspaceImageCacheListeners = new Set<WorkspaceImageCacheListener>();
+
+// Normalizes a workspace-relative directory or path for scoped invalidation matching.
+function normalizeInvalidationDir(dir: string): string {
+  return dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
-// Notifies mounted local image components after cache entries are evicted or cleared.
-function notifyWorkspaceImageCacheListeners(): void {
-  workspaceImageCacheRevision += 1;
+// Returns whether a scoped invalidation event affects an image at `(rootKey, relativePath)`.
+function doesImageInvalidationAffect(
+  event: WorkspaceImageInvalidationEvent,
+  rootKey: string,
+  relativePath: string,
+): boolean {
+  if (event.rootKey === null) return true;
+  if (event.rootKey !== rootKey) return false;
+  if (event.relativeDirs === null) return true;
+  const parentDir = getParentRelativeDir(relativePath);
+  return (
+    event.relativeDirs.has(parentDir) || event.relativeDirs.has(relativePath)
+  );
+}
+
+// Notifies mounted local image components of a scoped or global cache invalidation.
+function notifyWorkspaceImageCacheListeners(
+  event: WorkspaceImageInvalidationEvent,
+): void {
   for (const listener of workspaceImageCacheListeners) {
-    listener();
+    listener(event);
   }
 }
 
@@ -64,44 +81,35 @@ export function getWorkspaceImageCacheSize(): number {
   return workspaceImageCache.size;
 }
 
-// Clears all cached local workspace Markdown images and bumps the revision counter.
+// Clears all cached local workspace Markdown images and notifies mounted local image views.
 export function clearWorkspaceMarkdownImageCache(): void {
   workspaceImageCache.clear();
-  notifyWorkspaceImageCacheListeners();
+  notifyWorkspaceImageCacheListeners({ rootKey: null, relativeDirs: null });
 }
 
-// Invalidates cached local Markdown images under `rootKey` (all entries or matching parent dirs).
+// Invalidates cached local Markdown images under `rootKey` (all entries or matching parent dirs/paths).
 export function invalidateWorkspaceMarkdownImages(
   rootKey: string,
   relativeDirs?: readonly string[] | null,
 ): void {
+  if (relativeDirs && relativeDirs.length === 0) return;
   const prefix = `${rootKey}::`;
-  const dirSet =
-    relativeDirs && relativeDirs.length > 0
-      ? new Set(
-          relativeDirs.map((dir) =>
-            dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""),
-          ),
-        )
-      : null;
-  let removed = false;
+  const dirSet = relativeDirs
+    ? new Set(relativeDirs.map(normalizeInvalidationDir))
+    : null;
   for (const key of [...workspaceImageCache.keys()]) {
     if (!key.startsWith(prefix)) continue;
     const relPath = key.slice(prefix.length);
     if (!dirSet) {
       workspaceImageCache.delete(key);
-      removed = true;
       continue;
     }
     const parentDir = getParentRelativeDir(relPath);
     if (dirSet.has(parentDir) || dirSet.has(relPath)) {
       workspaceImageCache.delete(key);
-      removed = true;
     }
   }
-  if (removed || workspaceImageCacheListeners.size > 0) {
-    notifyWorkspaceImageCacheListeners();
-  }
+  notifyWorkspaceImageCacheListeners({ rootKey, relativeDirs: dirSet });
 }
 
 // Loads and LRU-caches a workspace-bounded local image or SVG data URI without caching failures.
@@ -336,11 +344,7 @@ function WorkspaceLocalImage({
   className?: string;
 }) {
   const workspaceCtx = useMarkdownWorkspaceContext();
-  const cacheRevision = useSyncExternalStore(
-    subscribeWorkspaceImageCache,
-    getWorkspaceImageCacheRevision,
-    getWorkspaceImageCacheRevision,
-  );
+  const [retryRevision, setRetryRevision] = useState(0);
   const target = useMemo<WorkspaceMarkdownTarget | null>(
     () =>
       workspaceCtx
@@ -363,7 +367,26 @@ function WorkspaceLocalImage({
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    void cacheRevision;
+    if (!workspaceCtx || !target) return;
+    const listener: WorkspaceImageCacheListener = (event) => {
+      if (
+        doesImageInvalidationAffect(
+          event,
+          workspaceCtx.rootKey,
+          target.relativePath,
+        )
+      ) {
+        setRetryRevision((rev) => rev + 1);
+      }
+    };
+    workspaceImageCacheListeners.add(listener);
+    return () => {
+      workspaceImageCacheListeners.delete(listener);
+    };
+  }, [target, workspaceCtx]);
+
+  useEffect(() => {
+    void retryRevision;
     if (!workspaceCtx || !target || !cacheKey) return;
     const cached = workspaceImageCache.get(cacheKey);
     if (cached !== undefined) {
@@ -384,7 +407,7 @@ function WorkspaceLocalImage({
     return () => {
       active = false;
     };
-  }, [cacheKey, cacheRevision, target, workspaceCtx]);
+  }, [cacheKey, retryRevision, target, workspaceCtx]);
 
   if (!workspaceCtx || !target || failed) {
     return <BlockedImageBadge alt={alt} reason="missing-local" />;

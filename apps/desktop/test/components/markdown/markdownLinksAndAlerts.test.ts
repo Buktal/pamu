@@ -3,7 +3,8 @@
  * GFM callout alerts, code-fence titles, clickable `@` reference chips, and tool-row targets.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
@@ -26,6 +27,7 @@ import {
   invalidateWorkspaceMarkdownImages,
   loadWorkspaceMarkdownImageDataUrl,
   MAX_WORKSPACE_IMAGE_CACHE,
+  MarkdownExternalImageCard,
 } from "@/components/markdown/MarkdownExternalImageCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { resolveToolPrimaryWorkspaceTarget } from "@/features/threads/turn/tool-detail";
@@ -439,6 +441,184 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
     // Full root invalidation clears all cached entries for that root.
     invalidateWorkspaceMarkdownImages(ctx.rootKey);
     expect(getWorkspaceImageCacheSize()).toBe(0);
+  });
+
+  test("WorkspaceLocalImage only retries on invalidations matching its rootKey and parentDir/relativePath", async () => {
+    clearWorkspaceMarkdownImageCache();
+    let imageAvailable = false;
+    let readCount = 0;
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) => {
+          readCount += 1;
+          if (!imageAvailable) {
+            throw new Error("not found");
+          }
+          return {
+            kind: "image",
+            relativePath,
+            mimeType: "image/png",
+            byteLength: 4,
+            dataBase64: "VjE=",
+          };
+        },
+      },
+    });
+
+    const originalWindow = globalThis.window;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        document: { activeElement: null },
+        HTMLIFrameElement: class FakeIFrame {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null,
+      createElement(tag: string) {
+        return createFakeDomNode(tag);
+      },
+      createElementNS(_ns: string, tag: string) {
+        return createFakeDomNode(tag);
+      },
+      createTextNode(text: string) {
+        return {
+          nodeType: 3,
+          nodeName: "#text",
+          nodeValue: text,
+          textContent: text,
+          ownerDocument,
+          parentNode: null,
+        };
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    function createFakeDomNode(tag: string): HTMLElement {
+      const children: unknown[] = [];
+      const attrs = new Map<string, string>();
+      return {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        namespaceURI: "http://www.w3.org/1999/xhtml",
+        ownerDocument,
+        childNodes: children,
+        get firstChild() {
+          return children[0] ?? null;
+        },
+        get lastChild() {
+          return children[children.length - 1] ?? null;
+        },
+        style: {},
+        setAttribute(k: string, v: string) {
+          attrs.set(k, v);
+        },
+        removeAttribute(k: string) {
+          attrs.delete(k);
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null;
+        },
+        appendChild(child: unknown) {
+          children.push(child);
+          return child;
+        },
+        removeChild(child: unknown) {
+          const idx = children.indexOf(child);
+          if (idx >= 0) children.splice(idx, 1);
+          return child;
+        },
+        insertBefore(child: unknown, before: unknown) {
+          const idx = children.indexOf(before);
+          if (idx >= 0) children.splice(idx, 0, child);
+          else children.push(child);
+          return child;
+        },
+        addEventListener() {},
+        removeEventListener() {},
+      } as unknown as HTMLElement;
+    }
+
+    const rootA: MarkdownWorkspaceContextValue = {
+      ...WORKSPACE_CTX,
+      rootKey: "ws-scoped-a::main",
+    };
+    const root = createRoot(createFakeDomNode("div"));
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            MarkdownWorkspaceContext,
+            { value: rootA },
+            createElement(MarkdownExternalImageCard, {
+              src: "assets/missing.png",
+              alt: "Missing diagram",
+            }),
+          ),
+        );
+      });
+      expect(readCount).toBe(1);
+
+      // Unrelated workspace invalidation must NOT trigger any retry IPC call.
+      await act(async () => {
+        invalidateWorkspaceMarkdownImages("ws-scoped-b::main", null);
+      });
+      expect(readCount).toBe(1);
+
+      // Unrelated directory in the same workspace must NOT trigger any retry IPC call.
+      await act(async () => {
+        invalidateWorkspaceMarkdownImages(rootA.rootKey, ["src", "docs"]);
+        invalidateWorkspaceMarkdownImages(rootA.rootKey, []);
+      });
+      expect(readCount).toBe(1);
+
+      // Matching parent directory invalidation triggers a retry and loads the new image.
+      imageAvailable = true;
+      await act(async () => {
+        invalidateWorkspaceMarkdownImages(rootA.rootKey, ["assets"]);
+      });
+      expect(readCount).toBe(2);
+
+      // Exact relativePath invalidation also triggers a refresh.
+      await act(async () => {
+        invalidateWorkspaceMarkdownImages(rootA.rootKey, [
+          "assets/missing.png",
+        ]);
+      });
+      expect(readCount).toBe(3);
+
+      // Full root invalidation (`null`) triggers a refresh for the owning root only.
+      await act(async () => {
+        invalidateWorkspaceMarkdownImages(rootA.rootKey, null);
+      });
+      expect(readCount).toBe(4);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
   });
 
   test("renders read-only .git/<file> Markdown links and inline code paths", () => {

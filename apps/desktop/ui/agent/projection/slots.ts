@@ -59,10 +59,13 @@ export interface ProjectionStoreSession {
   nextLeaseSeq: number;
   nextTouchSeq: number;
   metadataListeners: Set<(threadId: string) => void>;
+  onSlotMembershipChange?: (threadId: string, active: boolean) => void;
 }
 
 // Creates a fresh multi-lease projection session with monotonic generation tracking.
-export function createProjectionSession(): ProjectionStoreSession {
+export function createProjectionSession(
+  onSlotMembershipChange?: (threadId: string, active: boolean) => void,
+): ProjectionStoreSession {
   return {
     slots: new Map(),
     retiredGenerations: new LRUCache<string, number>({
@@ -73,6 +76,7 @@ export function createProjectionSession(): ProjectionStoreSession {
     nextLeaseSeq: 0,
     nextTouchSeq: 0,
     metadataListeners: new Set(),
+    onSlotMembershipChange,
   };
 }
 
@@ -135,6 +139,7 @@ export function ensureStreamSlot(params: {
   slotRef = slot;
   touchSlot(session, slot);
   session.slots.set(threadId, slot);
+  session.onSlotMembershipChange?.(threadId, true);
   return slot;
 }
 
@@ -154,6 +159,7 @@ export function clearSlotTimers(slot: ThreadStreamSlot): void {
 function detachSlotHandle(
   session: ProjectionStoreSession,
   threadId: string,
+  notify = true,
 ): ThreadSubscriptionHandle | null {
   const slot = session.slots.get(threadId);
   if (!slot) return null;
@@ -170,6 +176,9 @@ function detachSlotHandle(
   const handle = slot.handle;
   slot.handle = null;
   session.slots.delete(threadId);
+  if (notify) {
+    session.onSlotMembershipChange?.(threadId, false);
+  }
   return handle;
 }
 
@@ -228,7 +237,10 @@ export function retireThreadGeneration(
 // Detaches and clears every open stream slot and advances the session generation floor across reset.
 export function releaseAllSlots(session: ProjectionStoreSession): void {
   for (const threadId of [...session.slots.keys()]) {
-    detachAndCloseSlot(session, threadId);
+    const handle = detachSlotHandle(session, threadId, false);
+    if (handle) {
+      void Promise.resolve(handle.unsubscribe()).catch(() => {});
+    }
   }
   session.nextGenerationSeq += 1;
   session.generationFloor = session.nextGenerationSeq;

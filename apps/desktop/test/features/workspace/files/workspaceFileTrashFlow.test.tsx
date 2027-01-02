@@ -13,9 +13,16 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import {
+  ConfirmDialogBody,
+  type ConfirmDialogProps,
+} from "@/components/ConfirmDialog";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { executeWorkspaceEntryDeleteAction } from "@/features/workspace/file-tree/useWorkspaceFileTreeCrud";
-import { WorkspaceFileTrashDialogBody } from "@/features/workspace/file-tree/WorkspaceFileTrashDialog";
+import {
+  WorkspaceFileTrashDialog,
+  type WorkspaceFileTrashDialogProps,
+} from "@/features/workspace/file-tree/WorkspaceFileTrashDialog";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -57,6 +64,59 @@ function makeFakeTree() {
       },
     },
   };
+}
+
+function TrashDialogProbe({
+  dialogProps,
+  onCapture,
+}: {
+  dialogProps: WorkspaceFileTrashDialogProps;
+  onCapture: (props: ConfirmDialogProps) => void;
+}) {
+  const confirmEl = WorkspaceFileTrashDialog(dialogProps);
+  const confirmProps = confirmEl.props as ConfirmDialogProps;
+  onCapture(confirmProps);
+  return createElement(
+    ConfirmDialogBody,
+    {
+      withinAlertDialog: false,
+      tone: confirmProps.tone,
+      busy: confirmProps.busy,
+      icon: confirmProps.icon,
+      title: confirmProps.title,
+      description: confirmProps.description,
+      footer: confirmProps.footer,
+    },
+    confirmProps.children,
+  );
+}
+
+// Renders `WorkspaceFileTrashDialog`'s real ConfirmDialog props inline for static SSR verification.
+function renderTrashDialog(props: WorkspaceFileTrashDialogProps): {
+  markup: string;
+  confirmProps: ConfirmDialogProps;
+} {
+  let capturedProps: ConfirmDialogProps | null = null;
+  const markup = decodeHtml(
+    renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(TrashDialogProbe, {
+          dialogProps: props,
+          onCapture: (confirmProps) => {
+            capturedProps = confirmProps;
+          },
+        }),
+      ),
+    ),
+  );
+  if (!capturedProps) {
+    throw new Error(
+      "Expected ConfirmDialog props from WorkspaceFileTrashDialog",
+    );
+  }
+  return { markup, confirmProps: capturedProps };
 }
 
 describe("workspace file trash & trash_unavailable permanent-delete flow", () => {
@@ -186,41 +246,30 @@ describe("workspace file trash & trash_unavailable permanent-delete flow", () =>
       extractErrorMessage(createCommandFailure("trash_unavailable")),
     ).toContain("System trash is unavailable");
 
-    const trashMarkup = decodeHtml(
-      renderToStaticMarkup(
-        createElement(
-          I18nextProvider,
-          { i18n },
-          createElement(WorkspaceFileTrashDialogBody, {
-            target: SAMPLE_ENTRY,
-            mode: "trash",
-            dirtyTabCount: 0,
-            busy: false,
-            onConfirm: async () => {},
-            onCancel: () => {},
-          }),
-        ),
-      ),
-    );
+    const { markup: trashMarkup, confirmProps: trashConfirm } =
+      renderTrashDialog({
+        target: SAMPLE_ENTRY,
+        mode: "trash",
+        dirtyTabCount: 0,
+        busy: false,
+        onConfirm: async () => {},
+        onCancel: () => {},
+      });
+    expect(trashConfirm.open).toBe(true);
+    expect(trashConfirm.contentTestId).toBe("workspace-file-trash-dialog");
     expect(trashMarkup).toContain("Move to Trash?");
     expect(trashMarkup).toContain('data-testid="workspace-file-trash-confirm"');
 
-    const permanentMarkup = decodeHtml(
-      renderToStaticMarkup(
-        createElement(
-          I18nextProvider,
-          { i18n },
-          createElement(WorkspaceFileTrashDialogBody, {
-            target: SAMPLE_ENTRY,
-            mode: "permanent",
-            dirtyTabCount: 2,
-            busy: false,
-            onConfirm: async () => {},
-            onCancel: () => {},
-          }),
-        ),
-      ),
-    );
+    const { markup: permanentMarkup, confirmProps: permanentConfirm } =
+      renderTrashDialog({
+        target: SAMPLE_ENTRY,
+        mode: "permanent",
+        dirtyTabCount: 2,
+        busy: true,
+        onConfirm: async () => {},
+        onCancel: () => {},
+      });
+    expect(permanentConfirm.locked).toBe(true);
     expect(permanentMarkup).toContain("delete permanently");
     expect(permanentMarkup).toContain("cannot be undone");
     expect(permanentMarkup).toContain("2 unsaved open tab");
@@ -232,22 +281,14 @@ describe("workspace file trash & trash_unavailable permanent-delete flow", () =>
     expect(
       extractErrorMessage(createCommandFailure("trash_unavailable")),
     ).toContain("回收站");
-    const zhPermanentMarkup = decodeHtml(
-      renderToStaticMarkup(
-        createElement(
-          I18nextProvider,
-          { i18n },
-          createElement(WorkspaceFileTrashDialogBody, {
-            target: SAMPLE_ENTRY,
-            mode: "permanent",
-            dirtyTabCount: 1,
-            busy: false,
-            onConfirm: async () => {},
-            onCancel: () => {},
-          }),
-        ),
-      ),
-    );
+    const { markup: zhPermanentMarkup } = renderTrashDialog({
+      target: SAMPLE_ENTRY,
+      mode: "permanent",
+      dirtyTabCount: 1,
+      busy: false,
+      onConfirm: async () => {},
+      onCancel: () => {},
+    });
     expect(zhPermanentMarkup).toContain("永久删除");
     expect(zhPermanentMarkup).toContain("无法恢复");
   });

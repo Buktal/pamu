@@ -41,16 +41,8 @@ import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
 } from "./SidebarQueryStates";
-import {
-  findOwningSidebarGroupId,
-  SidebarWorkspaceList,
-} from "./SidebarWorkspaceList";
-import {
-  requestRemoveWorkspace,
-  useSidebarController,
-} from "./useSidebarController";
-
-export { findOwningSidebarGroupId, requestRemoveWorkspace };
+import { SidebarWorkspaceList } from "./SidebarWorkspaceList";
+import { useSidebarController } from "./useSidebarController";
 
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({

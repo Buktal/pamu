@@ -11,8 +11,11 @@ import {
   createTerminalHostRegistry,
   MAX_TERMINAL_HOST_ENTRIES,
   resolveWindowsPtyOptions,
+  type TerminalHostBindings,
   type TerminalHostInstance,
 } from "@/features/terminal/terminalHostRegistry";
+import { createTerminalStore } from "@/features/terminal/terminalStore";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
 
 afterEach(() => {
   resetTestTransports();
@@ -69,6 +72,18 @@ function createRegistryHarness(maxEntries = MAX_TERMINAL_HOST_ENTRIES) {
   const fitRequests: Array<{ terminalId: string; dragging: boolean }> = [];
   const observers = new Map<string, FakeObserverRecord>();
   const instances = new Map<string, TerminalHostInstance>();
+  const hooksById = new Map<
+    string,
+    {
+      isAttached: () => boolean;
+      onConnectionChange: (
+        state: "idle" | "connecting" | "connected" | "reconnecting" | "error",
+        detail?: { droppedBytes?: number; errorMessage?: string },
+      ) => void;
+      onClosed: (closedId: string) => void;
+    }
+  >();
+  const getBindingsById = new Map<string, () => TerminalHostBindings>();
 
   const registry = createTerminalHostRegistry({
     maxEntries,
@@ -100,8 +115,10 @@ function createRegistryHarness(maxEntries = MAX_TERMINAL_HOST_ENTRIES) {
         },
       } as unknown as ResizeObserver;
     },
-    createInstance: (terminalId, hostEl, bindings) => {
+    createInstance: (terminalId, hostEl, getBindings, hooks) => {
       createdById.set(terminalId, (createdById.get(terminalId) ?? 0) + 1);
+      hooksById.set(terminalId, hooks);
+      getBindingsById.set(terminalId, getBindings);
       const selection = false;
       let focusCount = 0;
       const instance: TerminalHostInstance = {
@@ -131,7 +148,6 @@ function createRegistryHarness(maxEntries = MAX_TERMINAL_HOST_ENTRIES) {
         } as unknown as TerminalHostInstance["controller"],
         dispose: () => {
           disposedIds.push(terminalId);
-          void bindings;
           void selection;
           void focusCount;
         },
@@ -173,6 +189,8 @@ function createRegistryHarness(maxEntries = MAX_TERMINAL_HOST_ENTRIES) {
     fitRequests,
     observers,
     instances,
+    hooksById,
+    getBindingsById,
     makeBindings,
   };
 }
@@ -343,7 +361,6 @@ describe("terminalHostRegistry keepalive, ResizeObserver pause, and bounded LRU"
       let selected = "hello world";
       let clearSelectionCalls = 0;
       const pasted: string[] = [];
-      const rawWrites: string[] = [];
 
       attachTerminalKeyboardPolicy(
         {
@@ -360,11 +377,6 @@ describe("terminalHostRegistry keepalive, ResizeObserver pause, and bounded LRU"
             pasted.push(text);
           },
           blur: () => {},
-        },
-        {
-          writeInput: async (text: string) => {
-            rawWrites.push(text);
-          },
         },
         { current: "windows" },
         {
@@ -398,7 +410,7 @@ describe("terminalHostRegistry keepalive, ResizeObserver pause, and bounded LRU"
       // Second Ctrl+C now passes through to xterm (SIGINT).
       expect(runHandler(copyEvent)).toBe(true);
 
-      // 2. Ctrl+V routes clipboard text through native `term.paste(text)` rather than bypassing to raw writeInput.
+      // 2. Ctrl+V routes clipboard text through native `term.paste(text)`.
       const pasteEvent = {
         type: "keydown",
         key: "v",
@@ -414,12 +426,167 @@ describe("terminalHostRegistry keepalive, ResizeObserver pause, and bounded LRU"
       expect(runHandler(pasteEvent)).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(pasted).toEqual(["pasted-line-1\npasted-line-2"]);
-      expect(rawWrites).toEqual([]);
     } finally {
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: originalClipboard,
       });
     }
+  });
+
+  test("closing a stashed Workspace A terminal while Workspace B is mounted removes T1 from Workspace A without touching Workspace B", () => {
+    const h = createRegistryHarness();
+    const rootA = buildExecutionRootKey("ws-a", null);
+    const rootB = buildExecutionRootKey("ws-b", null);
+    const makeSession = (
+      terminalId: string,
+      workspaceId: string,
+      label: string,
+    ): TerminalSessionInfo => ({
+      terminalId,
+      workspaceId,
+      worktreePath: null,
+      executionRootKey: "",
+      cwd: `/workspaces/${workspaceId}`,
+      shell: "pwsh.exe",
+      label,
+      status: "running",
+      pid: 1000,
+      exitCode: null,
+      exitSignal: null,
+      cols: 80,
+      rows: 24,
+      error: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const store = createTerminalStore({
+      drawerOpen: true,
+      byRoot: {
+        [rootA]: {
+          tabs: [makeSession("term-a1", "ws-a", "Alpha")],
+          activeTerminalId: "term-a1",
+          splitLayout: null,
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+        [rootB]: {
+          tabs: [makeSession("term-b1", "ws-b", "Beta")],
+          activeTerminalId: "term-b1",
+          splitLayout: null,
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+
+    const activeRootKeyRef = { current: rootA };
+    const staleUiEvents: string[] = [];
+    const slotA = createFakeElement("slot-ws-a");
+    const slotB = createFakeElement("slot-ws-b");
+
+    // Simulate a mutable TerminalViewport bindings object shared across workspace switches.
+    const sharedBindings: TerminalHostBindings = {
+      ...h.makeBindings(),
+      callbacksRef: {
+        current: {
+          onSessionChange: (session) =>
+            store.getState().applySessionUpdate(session),
+          onConnectionStateChange: () => {
+            staleUiEvents.push("connection-a");
+          },
+          onClosed: (closedId) =>
+            store
+              .getState()
+              .handleSessionClosed(closedId, activeRootKeyRef.current),
+          onWriteError: (id, err) => store.getState().reportWriteError(id, err),
+          onSelectionStateChange: () => {
+            staleUiEvents.push("selection-a");
+          },
+          onEscapeFocus: () => {
+            staleUiEvents.push("escape-a");
+          },
+        },
+      },
+      searchCallbacksRef: {
+        current: {
+          openSearchBar: () => staleUiEvents.push("search-open"),
+          refreshThemeDecorations: () => staleUiEvents.push("search-theme"),
+          handleResultsChange: () => staleUiEvents.push("search-results"),
+        },
+      },
+      onHoverPathLinkChange: (hovering) => {
+        if (hovering) staleUiEvents.push("hover");
+      },
+      onTerminalFocusChange: (focused) => {
+        if (focused) staleUiEvents.push("focus");
+      },
+    };
+
+    // 1. Acquire T1 (Workspace A), then stash it and switch active workspace to B.
+    h.registry.acquire(
+      "term-a1",
+      slotA as unknown as HTMLDivElement,
+      sharedBindings,
+    );
+    h.registry.stash("term-a1", slotA as unknown as HTMLDivElement);
+    activeRootKeyRef.current = rootB;
+
+    // 2. Mutate the original shared callbacksRef as if the viewport re-bound to Workspace B (T2).
+    sharedBindings.callbacksRef.current = {
+      onSessionChange: (session) =>
+        store.getState().applySessionUpdate(session),
+      onConnectionStateChange: () => {
+        staleUiEvents.push("connection-b");
+      },
+      onClosed: (closedId) =>
+        store
+          .getState()
+          .handleSessionClosed(closedId, activeRootKeyRef.current),
+      onWriteError: (id, err) => store.getState().reportWriteError(id, err),
+      onSelectionStateChange: () => staleUiEvents.push("selection-b"),
+      onEscapeFocus: () => staleUiEvents.push("escape-b"),
+    };
+    h.registry.acquire(
+      "term-b1",
+      slotB as unknown as HTMLDivElement,
+      sharedBindings,
+    );
+
+    // 3. Stashed T1's detached bindings must not invoke live Workspace B transient UI callbacks.
+    const stashedBindings = h.getBindingsById.get("term-a1")?.();
+    expect(stashedBindings).toBeDefined();
+    expect(stashedBindings?.callbacksRef).not.toBe(sharedBindings.callbacksRef);
+    stashedBindings?.callbacksRef.current.onConnectionStateChange("error");
+    stashedBindings?.callbacksRef.current.onSelectionStateChange?.(true);
+    stashedBindings?.callbacksRef.current.onEscapeFocus?.();
+    stashedBindings?.searchCallbacksRef.current.openSearchBar();
+    stashedBindings?.onHoverPathLinkChange(true);
+    stashedBindings?.onTerminalFocusChange(true);
+    expect(staleUiEvents).toEqual([]);
+
+    // 4. A write error on stashed T1 routes strictly to Workspace A, never Workspace B.
+    stashedBindings?.callbacksRef.current.onWriteError?.(
+      "term-a1",
+      new Error("stashed write failed"),
+    );
+    expect(store.getState().byRoot[rootA]?.notice?.message).toContain(
+      "stashed write failed",
+    );
+    expect(store.getState().byRoot[rootB]?.notice).toBeNull();
+
+    // 5. Closing stashed T1 removes T1 from Workspace A without touching Workspace B or collapsing the drawer.
+    h.hooksById.get("term-a1")?.onClosed("term-a1");
+    expect(store.getState().byRoot[rootA]).toBeUndefined();
+    expect(
+      store.getState().byRoot[rootB]?.tabs.map((tab) => tab.terminalId),
+    ).toEqual(["term-b1"]);
+    expect(store.getState().drawerOpen).toBe(true);
+    expect(h.registry.has("term-a1")).toBe(false);
+    expect(h.registry.has("term-b1")).toBe(true);
+    h.registry.disposeAll();
   });
 });

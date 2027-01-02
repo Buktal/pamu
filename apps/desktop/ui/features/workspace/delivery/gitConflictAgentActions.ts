@@ -55,10 +55,7 @@ export function resolveConflictAgentDispatchAvailability(params: {
       reasonKey: "git.conflictAgentDisabledWrongWorkspace",
     };
   }
-  if (
-    params.requireMainWorkspaceRoot &&
-    params.activeThreadWorktreePath !== null
-  ) {
+  if (params.requireMainWorkspaceRoot && params.activeThreadWorktreePath) {
     return {
       disabled: true,
       reasonKey: "git.conflictAgentDisabledWorktreeThread",

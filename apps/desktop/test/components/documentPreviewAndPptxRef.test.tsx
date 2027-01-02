@@ -16,6 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ErrorBoundary } from "react-error-boundary";
 import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { DocumentPreviewSurface } from "@/components/document-preview/DocumentPreviewSurface";
 import DocxDocumentViewer from "@/components/document-preview/DocxDocumentViewer";
 import {
   buildDocumentPreviewResetKeys,
@@ -567,6 +568,32 @@ function DocumentBoundaryHarness({
   );
 }
 
+function SurfaceKeyProbe({
+  documentKind,
+  fileName,
+  relativePath,
+  onKey,
+}: {
+  documentKind: "pdf" | "docx";
+  fileName: string;
+  relativePath?: string;
+  onKey: (key: string | null) => void;
+}) {
+  const boundary = DocumentPreviewSurface({
+    documentKind,
+    fileName,
+    relativePath,
+    dataBase64: "SGVsbG8=",
+  });
+  const suspense = (
+    boundary.props as {
+      children?: { props?: { children?: { key?: string | null } } };
+    }
+  ).children;
+  onKey(suspense?.props?.children?.key ?? null);
+  return null;
+}
+
 describe("DOCX scope isolation, zoom reset, ErrorBoundary ref reset, and PDF annotation links", () => {
   test("renders distinct DOCX CSS scope classes per mounted instance and resets zoom when switching files", async () => {
     const bytesA = new Uint8Array([1, 2, 3, 4]);
@@ -692,6 +719,44 @@ describe("DOCX scope isolation, zoom reset, ErrorBoundary ref reset, and PDF ann
     );
     expect(surfaceSource).toContain("buildDocumentPreviewResetKeys");
     expect(surfaceSource).not.toContain("dataBase64.length");
+
+    // Verify DocumentPreviewSurface keys PDF and DOCX viewers by `relativePath ?? fileName` even for identical bytes.
+    const extractViewerKey = (props: {
+      documentKind: "pdf" | "docx";
+      fileName: string;
+      relativePath?: string;
+    }): string | null => {
+      let viewerKey: string | null = null;
+      renderToStaticMarkup(
+        createElement(SurfaceKeyProbe, {
+          ...props,
+          onKey: (key) => {
+            viewerKey = key;
+          },
+        }),
+      );
+      return viewerKey;
+    };
+    expect(
+      extractViewerKey({
+        documentKind: "docx",
+        fileName: "report.docx",
+        relativePath: "a/report.docx",
+      }),
+    ).toBe("a/report.docx");
+    expect(
+      extractViewerKey({
+        documentKind: "docx",
+        fileName: "report.docx",
+        relativePath: "b/report.docx",
+      }),
+    ).toBe("b/report.docx");
+    expect(
+      extractViewerKey({
+        documentKind: "pdf",
+        fileName: "spec.pdf",
+      }),
+    ).toBe("spec.pdf");
 
     // Verify installDocumentLinkGuard opens safe links, blocks unsafe schemes, and passes `#` anchors.
     const opened: string[] = [];

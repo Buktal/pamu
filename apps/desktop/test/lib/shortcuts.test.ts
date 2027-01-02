@@ -697,6 +697,74 @@ describe("shortcuts", () => {
       ),
     ).toEqual({ status: "error", reason: "missing-modifier" });
 
+    // Spacebar normalizes `" "` (and macOS Option+Space NBSP) to canonical `"Space"` for capture, matching, and labels.
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: " ", code: "Space", ctrlKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "\u00a0", code: "Space", metaKey: true, altKey: true }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+    });
+    const spaceOverride = {
+      "search-threads": {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    };
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: " ", ctrlKey: true }),
+        "windows",
+        spaceOverride,
+      ),
+    ).toBe("search-threads");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: " ", metaKey: true }),
+        "macos",
+        spaceOverride,
+      ),
+    ).toBe("search-threads");
+    expect(
+      formatShortcutKeys(
+        getShortcutSpec("search-threads"),
+        "windows",
+        spaceOverride,
+      ),
+    ).toEqual(["Ctrl", "Space"]);
+    expect(
+      formatShortcutLabel(
+        getShortcutSpec("search-threads"),
+        "macos",
+        spaceOverride,
+      ),
+    ).toBe("⌘Space");
+
     expect(
       findShortcutConflict(
         "search-threads",

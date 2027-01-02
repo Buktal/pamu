@@ -360,6 +360,125 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     expect(workflowStore.getState().pushDialogOpen).toBe(false);
   });
 
+  test("emits completion and failure toasts when a backgrounded push settles after switching execution roots without mutating the new root", async () => {
+    const deferred: {
+      resolve: ((result: GitPushBranchResult) => void) | null;
+      reject: ((error: Error) => void) | null;
+    } = { resolve: null, reject: null };
+    const snapshot = makeSnapshot();
+    const toast = createToastCapture();
+
+    installPushTestTransport(() => snapshot, {
+      listGitBranches: async () => ({
+        available: true,
+        reason: null,
+        currentBranch: "feat/push",
+        detachedHead: false,
+        branches: [],
+      }),
+      switchGitBranch: async () => {
+        throw new Error("not used");
+      },
+      createGitBranch: async () => {
+        throw new Error("not used");
+      },
+      commitGitChanges: async () => {
+        throw new Error("not used");
+      },
+      previewGitPush: async () => makePreview(),
+      pushGitBranch: () =>
+        new Promise<GitPushBranchResult>((resolve, reject) => {
+          deferred.resolve = resolve;
+          deferred.reject = reject;
+        }),
+      cancelGitPush: async () => true,
+    });
+
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
+
+    const switchRoot = async (workspaceId: string) => {
+      const target = mainRoot(workspaceId);
+      await gitStore.getState().bindExecutionRoot(target);
+      workflowStore.getState().syncWorkspaceGitSnapshot({
+        workspaceId: target.workspaceId,
+        worktreePath: target.worktreePath,
+        rootKey: target.rootKey,
+        revision: gitStore.getState().revision,
+        currentBranch: "feat/push",
+      });
+    };
+
+    try {
+      // 1. Success settling after workspace switch emits success toast without mutating new root's store.
+      await switchRoot("ws-a");
+      await workflowStore.getState().openPushDialog();
+      const pendingOk = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-b");
+      deferred.resolve?.({
+        ok: true,
+        operationId: "op-ok",
+        failureKind: null,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/Buktal/pamu.git",
+        localBranch: "feat/push",
+        targetBranch: "feat/push",
+        upstreamBranch: "origin/feat/push",
+        setUpstream: false,
+        outputExcerpt: null,
+        outputTruncated: false,
+        message: null,
+        summary: snapshot.summary,
+      });
+      expect(await pendingOk).toBe(true);
+      expect(toast.latestNotice()).toBe(
+        i18n.t("git.pushSuccessNotice", {
+          branch: "feat/push",
+          remote: "origin",
+        }),
+      );
+      expect(workflowStore.getState().pushResult).toBeNull();
+      expect(workflowStore.getState().pushFailure).toBeNull();
+
+      // 2. Structured failure settling after workspace switch emits error toast without mutating new root's store.
+      await workflowStore.getState().openPushDialog();
+      const pendingFail = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-c");
+      deferred.resolve?.({
+        ok: false,
+        operationId: "op-fail",
+        failureKind: "non_fast_forward",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/Buktal/pamu.git",
+        localBranch: "feat/push",
+        targetBranch: "feat/push",
+        upstreamBranch: "origin/feat/push",
+        setUpstream: false,
+        outputExcerpt: "non-fast-forward",
+        outputTruncated: false,
+        message: "Remote diverged",
+        summary: snapshot.summary,
+      });
+      expect(await pendingFail).toBe(false);
+      expect(toast.latestError()).toContain("Remote diverged");
+      expect(workflowStore.getState().pushFailure).toBeNull();
+
+      // 3. Thrown error settling after workspace switch emits error toast without mutating new root's store.
+      await workflowStore.getState().openPushDialog();
+      const pendingThrow = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-d");
+      deferred.reject?.(new Error("SSH connection reset"));
+      expect(await pendingThrow).toBe(false);
+      expect(toast.latestError()).toContain("SSH connection reset");
+      expect(workflowStore.getState().pushFailure).toBeNull();
+    } finally {
+      toast.dispose();
+    }
+  });
+
   test("Commit & Push redirects default branch commits to GitPushDialog without bypassing confirmation", async () => {
     let committed = false;
     let pushCalls = 0;

@@ -31,7 +31,7 @@ const NESTED_FLOATING_SELECTOR =
   '[role="dialog"], [role="menu"], [role="listbox"]';
 
 const committedBrowserNavSeqByTab = new Map<string, number>();
-const inFlightBrowserNavTabs = new Set<string>();
+const inFlightNavSeqByTab = new Map<string, number>();
 
 // Returns the last navigationSeq already committed to the native host WebView for `tabId`.
 export function getCommittedBrowserNavSeq(tabId: string): number | undefined {
@@ -46,30 +46,30 @@ export function setCommittedBrowserNavSeq(tabId: string, seq: number): void {
 // Clears host keep-alive session tracking for a closed, failed, or LRU-evicted browser tab.
 export function clearCommittedBrowserNavSeq(tabId: string): void {
   committedBrowserNavSeqByTab.delete(tabId);
-  inFlightBrowserNavTabs.delete(tabId);
+  inFlightNavSeqByTab.delete(tabId);
 }
 
 // Reports whether a `navigateBrowserPreview` call is currently in flight for `tabId`.
 export function isBrowserTabNavInFlight(tabId: string): boolean {
-  return inFlightBrowserNavTabs.has(tabId);
+  return inFlightNavSeqByTab.has(tabId);
 }
 
-// Marks whether a `navigateBrowserPreview` creation/navigation call is currently in flight.
-export function setBrowserTabNavInFlight(
-  tabId: string,
-  inFlight: boolean,
-): void {
-  if (inFlight) {
-    inFlightBrowserNavTabs.add(tabId);
-  } else {
-    inFlightBrowserNavTabs.delete(tabId);
+// Records the active in-flight `navigationSeq` for `tabId`.
+export function setBrowserTabNavInFlight(tabId: string, seq: number): void {
+  inFlightNavSeqByTab.set(tabId, seq);
+}
+
+// Clears the in-flight navigation marker when `seq` is omitted or still matches the latest in-flight seq.
+export function clearBrowserTabNavInFlight(tabId: string, seq?: number): void {
+  if (seq === undefined || inFlightNavSeqByTab.get(tabId) === seq) {
+    inFlightNavSeqByTab.delete(tabId);
   }
 }
 
 // Clears all browser tab keep-alive session tracking state across the workspace shell.
 export function clearAllBrowserSessionState(): void {
   committedBrowserNavSeqByTab.clear();
-  inFlightBrowserNavTabs.clear();
+  inFlightNavSeqByTab.clear();
 }
 
 // Checks whether a floating popup or any visible cascading submenu inside it intersects `viewportRect`.

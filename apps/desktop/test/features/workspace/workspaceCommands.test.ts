@@ -522,7 +522,7 @@ describe("workspaceCommands", () => {
 
   test("requestRemoveWorkspace removes empty workspaces immediately and stages confirmation when non-empty", async () => {
     const { requestRemoveWorkspace } = await import(
-      "@/features/shell/sidebar/Sidebar"
+      "@/features/shell/sidebar/useSidebarController"
     );
     const emptyWs = makeWorkspace({ id: "ws-empty", name: "empty" });
     const fullWs = makeWorkspace({ id: "ws-full", name: "full" });
