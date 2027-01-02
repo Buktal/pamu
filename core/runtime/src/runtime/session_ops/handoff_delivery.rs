@@ -44,26 +44,32 @@ impl PendingHandoff {
     }
 }
 
-/// Returns whether a turn is a pure leading `/command [args]` control input that defers handoff delivery.
-fn is_pure_leading_slash_command(input: &TurnInput) -> bool {
-    if !input.attachments.is_empty() || !input.skills.is_empty() {
+/// Returns whether `prompt` starts with a valid leading `/command` token (excluding `//` comments
+/// and filesystem path prefixes like `/src/...`).
+pub(in crate::runtime) fn is_leading_slash_command_prompt(prompt: &str) -> bool {
+    let trimmed = prompt.trim();
+    let Some(rest) = trimmed.strip_prefix('/') else {
+        return false;
+    };
+    if rest.starts_with('/') {
         return false;
     }
-    let trimmed = input.prompt.trim();
-    if !trimmed.starts_with('/') || trimmed.starts_with("//") || trimmed.contains('\n') {
-        return false;
-    }
-    let token = trimmed
-        .trim_start_matches('/')
-        .split_whitespace()
-        .next()
-        .unwrap_or("");
+    let token = rest.split_whitespace().next().unwrap_or("");
     let mut chars = token.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     first.is_ascii_alphabetic()
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':'))
+}
+
+/// Returns whether a turn is a pure leading `/command [args]` control input that defers handoff delivery.
+fn is_pure_leading_slash_command(input: &TurnInput) -> bool {
+    if !input.attachments.is_empty() || !input.skills.is_empty() {
+        return false;
+    }
+    let trimmed = input.prompt.trim();
+    !trimmed.contains('\n') && is_leading_slash_command_prompt(trimmed)
 }
 
 /// Builds the `TurnItem::Handoff` timeline divider record for a pending handoff.

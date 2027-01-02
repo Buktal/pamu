@@ -396,6 +396,7 @@ export function WorkspaceFilesPane({
       )}
       <WorkspaceFileTrashDialog
         target={crud.pendingTrashTarget}
+        mode={crud.pendingTrashMode}
         dirtyTabCount={crud.pendingTrashDirtyCount}
         busy={crud.trashing}
         onConfirm={crud.confirmTrash}

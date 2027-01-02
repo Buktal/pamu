@@ -18,7 +18,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{home, rpc_client::locate};
+use crate::{home, rpc_client::locate_for_launch};
 
 /// Grace period before force-killing an ephemeral `codex exec` process tree after stdout/exit.
 const CHILD_REAP_GRACE: Duration = Duration::from_secs(2);
@@ -133,7 +133,7 @@ pub(crate) async fn run_generate_text(
     request: TextGenerationRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<TextGenerationResult, ProviderError> {
-    let path = locate(&launch.spec)?;
+    let path = locate_for_launch(&launch)?;
     let spec_for_home = launch.spec.clone();
     let resolved_home =
         tokio::task::spawn_blocking(move || home::prepare_codex_home(&spec_for_home))
@@ -155,7 +155,12 @@ pub(crate) async fn run_generate_text(
         None
     };
 
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(&path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     let args = build_codex_exec_args(
         &resolved_home.extra_args,
         request.model_id.as_deref(),

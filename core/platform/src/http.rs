@@ -14,6 +14,12 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 
+use crate::http_proxy::build_dynamic_system_proxy;
+pub use crate::http_proxy::{
+    SYSTEM_PROXY_REFRESH_TTL, merge_loopback_no_proxy, refresh_system_proxy_cache,
+    resolve_effective_system_proxy_url, upgrade_socks5_to_remote_dns, validate_no_proxy_list,
+};
+
 /// Outbound network proxy policy for Pamu HTTP requests and child CLI environments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,7 +42,7 @@ pub struct OutboundProxyConfig {
     pub no_proxy: Option<String>,
 }
 
-const PROXY_ENV_KEYS: &[&str] = &[
+pub(crate) const PROXY_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -77,9 +83,6 @@ impl Drop for OutboundProxyCredentials {
     }
 }
 
-/// Default loopback bypass entries always appended in `Custom` proxy mode.
-const DEFAULT_LOOPBACK_NO_PROXY: &[&str] = &["localhost", "127.0.0.1", "::1"];
-
 /// Maximum same-origin HTTP redirects allowed by [`shared_same_origin_redirect_http_client`].
 const MAX_SAME_ORIGIN_REDIRECTS: usize = 3;
 
@@ -109,25 +112,6 @@ pub fn normalize_custom_proxy_url(raw: &str) -> String {
     } else {
         format!("http://{trimmed}")
     }
-}
-
-/// Merges `localhost,127.0.0.1,::1` with any caller-supplied `no_proxy` entries (deduplicated).
-pub fn merge_loopback_no_proxy(raw: Option<&str>) -> String {
-    let mut entries: Vec<String> = DEFAULT_LOOPBACK_NO_PROXY
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    if let Some(list) = raw {
-        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            if !entries
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(item))
-            {
-                entries.push(item.to_string());
-            }
-        }
-    }
-    entries.join(",")
 }
 
 /// Computes `NO_PROXY`/`no_proxy` environment pairs ensuring loopback addresses always bypass
@@ -173,7 +157,7 @@ impl OutboundProxyConfig {
             reject_control_chars("customUrl", url)?;
         }
         if let Some(no_proxy) = self.no_proxy.as_deref() {
-            reject_control_chars("noProxy", no_proxy)?;
+            validate_no_proxy_list(no_proxy)?;
         }
         if self.mode == OutboundProxyMode::Custom {
             let raw = self
@@ -214,7 +198,8 @@ impl OutboundProxyConfig {
                     "Custom proxy mode requires a non-empty proxy URL".to_string()
                 })?;
                 let normalized = normalize_custom_proxy_url(raw);
-                let mut proxy = Proxy::all(normalized)
+                let proxy_url = upgrade_socks5_to_remote_dns(&normalized);
+                let mut proxy = Proxy::all(proxy_url)
                     .map_err(|_| "Failed to configure custom proxy URL".to_string())?;
                 if let Some(creds) = credentials
                     && (!creds.username.is_empty() || !creds.password.is_empty())
@@ -260,9 +245,17 @@ impl OutboundProxyConfig {
                 } else {
                     normalized
                 };
+                let all_proxy_url = upgrade_socks5_to_remote_dns(&effective_url);
                 let mut overrides: Vec<(&'static str, Option<String>)> = PROXY_ENV_KEYS
                     .iter()
-                    .map(|&key| (key, Some(effective_url.clone())))
+                    .map(|&key| {
+                        let value = if key.eq_ignore_ascii_case("ALL_PROXY") {
+                            all_proxy_url.clone()
+                        } else {
+                            effective_url.clone()
+                        };
+                        (key, Some(value))
+                    })
                     .collect();
                 let no_proxy = merge_loopback_no_proxy(self.no_proxy.as_deref());
                 overrides.push(("NO_PROXY", Some(no_proxy.clone())));
@@ -270,32 +263,6 @@ impl OutboundProxyConfig {
                 overrides
             }
         }
-    }
-
-    /// Returns normalized proxy hostnames that `reqwest` may resolve locally under this config.
-    pub fn proxy_hosts(&self) -> Vec<String> {
-        let mut hosts = Vec::new();
-        match self.mode {
-            OutboundProxyMode::Direct => {}
-            OutboundProxyMode::Custom => {
-                if let Some(raw) = trimmed_non_empty(self.custom_url.as_deref())
-                    && let Some(host) = extract_normalized_proxy_host(raw)
-                {
-                    hosts.push(host);
-                }
-            }
-            OutboundProxyMode::System => {
-                for key in PROXY_ENV_KEYS {
-                    if let Ok(raw) = std::env::var(key)
-                        && let Some(host) = extract_normalized_proxy_host(&raw)
-                        && !hosts.contains(&host)
-                    {
-                        hosts.push(host);
-                    }
-                }
-            }
-        }
-        hosts
     }
 }
 
@@ -355,12 +322,6 @@ pub fn current_outbound_proxy_child_env_overrides() -> Vec<(&'static str, Option
         .child_env_overrides_with_credentials(pool.credentials.as_ref())
 }
 
-/// Returns normalized proxy hostnames active in the shared HTTP pool so custom DNS filters can
-/// exempt the configured proxy host itself.
-pub fn active_outbound_proxy_hosts() -> Vec<String> {
-    pool_load().config.proxy_hosts()
-}
-
 /// Validates and updates the global outbound proxy policy without separate credentials.
 pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
     configure_outbound_proxy_with_credentials(config, None)
@@ -400,16 +361,7 @@ fn pool_load() -> Guard<Arc<SharedHttpPool>> {
 
 /// Builds a same-origin-only redirect policy allowing up to `MAX_SAME_ORIGIN_REDIRECTS` hops.
 fn same_origin_redirect_policy() -> Policy {
-    same_origin_redirect_policy_with_filter(|_| true)
-}
-
-/// Builds a same-origin redirect policy allowing up to `MAX_SAME_ORIGIN_REDIRECTS` hops while
-/// validating every redirect target URL with `allow_url`.
-pub fn same_origin_redirect_policy_with_filter<F>(allow_url: F) -> Policy
-where
-    F: Fn(&Url) -> bool + Send + Sync + 'static,
-{
-    Policy::custom(move |attempt| {
+    Policy::custom(|attempt| {
         if attempt.previous().len() > MAX_SAME_ORIGIN_REDIRECTS {
             return attempt.error("too many same-origin redirects");
         }
@@ -421,27 +373,24 @@ where
             && initial.host_str().map(str::to_ascii_lowercase)
                 == next.host_str().map(str::to_ascii_lowercase)
             && initial.port_or_known_default() == next.port_or_known_default();
-        if !same_origin {
-            return attempt.error("cross-origin redirect blocked");
+        if same_origin {
+            attempt.follow()
+        } else {
+            attempt.error("cross-origin redirect blocked")
         }
-        if !allow_url(next) {
-            return attempt.error("redirect target blocked by address policy");
-        }
-        attempt.follow()
     })
 }
 
-/// Builds an HTTP client with caller-supplied redirect policy, DNS resolver, and active proxy policy.
-pub fn build_http_client_with_dns_resolver(
+/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
+pub fn build_no_redirect_http_client_with_dns_resolver(
     loopback: bool,
     connect_timeout: Duration,
-    redirect_policy: Policy,
     resolver: Arc<dyn reqwest::dns::Resolve>,
 ) -> Result<Client, String> {
     let mut builder = Client::builder()
         .user_agent(user_agent())
         .connect_timeout(connect_timeout)
-        .redirect(redirect_policy)
+        .redirect(Policy::none())
         .dns_resolver(resolver);
     if loopback {
         builder = builder.no_proxy();
@@ -452,15 +401,6 @@ pub fn build_http_client_with_dns_resolver(
     builder
         .build()
         .map_err(|err| format!("Failed to build pinned-DNS HTTP client: {err}"))
-}
-
-/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
-pub fn build_no_redirect_http_client_with_dns_resolver(
-    loopback: bool,
-    connect_timeout: Duration,
-    resolver: Arc<dyn reqwest::dns::Resolve>,
-) -> Result<Client, String> {
-    build_http_client_with_dns_resolver(loopback, connect_timeout, Policy::none(), resolver)
 }
 
 /// Builds all shared `reqwest::Client` instances for the given normalized proxy config and credentials.
@@ -527,12 +467,15 @@ fn apply_proxy(
     config: &OutboundProxyConfig,
     credentials: Option<&OutboundProxyCredentials>,
 ) -> Result<ClientBuilder, String> {
-    if config.mode == OutboundProxyMode::Direct {
-        return Ok(builder.no_proxy());
-    }
-    match config.build_reqwest_proxy_with_credentials(credentials)? {
-        Some(proxy) => Ok(builder.proxy(proxy)),
-        None => Ok(builder),
+    match config.mode {
+        OutboundProxyMode::Direct => Ok(builder.no_proxy()),
+        OutboundProxyMode::System => Ok(builder.proxy(build_dynamic_system_proxy())),
+        OutboundProxyMode::Custom => {
+            match config.build_reqwest_proxy_with_credentials(credentials)? {
+                Some(proxy) => Ok(builder.proxy(proxy)),
+                None => Ok(builder),
+            }
+        }
     }
 }
 
@@ -543,22 +486,6 @@ fn normalize_config(config: OutboundProxyConfig) -> OutboundProxyConfig {
         custom_url: trimmed_non_empty(config.custom_url.as_deref()).map(str::to_string),
         no_proxy: trimmed_non_empty(config.no_proxy.as_deref()).map(str::to_string),
     }
-}
-
-/// Extracts a normalized lowercase hostname (without IPv6 brackets or trailing dot) from a proxy URL.
-fn extract_normalized_proxy_host(raw: &str) -> Option<String> {
-    let normalized = normalize_custom_proxy_url(raw);
-    if normalized.is_empty() {
-        return None;
-    }
-    let parsed = Url::parse(&normalized).ok()?;
-    let host = parsed.host_str()?;
-    let unbracketed = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(host);
-    let cleaned = unbracketed.trim_end_matches('.').to_ascii_lowercase();
-    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 /// Returns the trimmed slice when non-empty.

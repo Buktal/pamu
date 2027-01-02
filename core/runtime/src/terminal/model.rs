@@ -65,15 +65,19 @@ pub const TERMINAL_DEFAULT_COLS: u16 = 80;
 pub const TERMINAL_DEFAULT_ROWS: u16 = 24;
 
 /// Minimum permitted PTY column width.
+/// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_MIN_COLS: u16 = 2;
 
 /// Maximum permitted PTY column width.
+/// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_MAX_COLS: u16 = 1_000;
 
 /// Minimum permitted PTY row height.
+/// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_MIN_ROWS: u16 = 1;
 
 /// Maximum permitted PTY row height.
+/// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_MAX_ROWS: u16 = 500;
 
 /// Configurable capacity and timing policy injected into `TerminalManager` and `RuntimeOptions`.

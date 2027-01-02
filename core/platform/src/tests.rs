@@ -188,6 +188,130 @@ mod process {
         assert_eq!(cmd_shim_native_exe_entry(&node_only_shim), None);
     }
 
+    /// Verifies the unified `KnownCli` table covers all five built-in providers, passes custom
+    /// instance `PATH` ahead of fallbacks, skips `WindowsApps`, and falls back gracefully when
+    /// a Windows `.cmd` shim cannot be statically unpacked.
+    #[test]
+    fn known_cli_discovery_table_passes_instance_path_and_falls_back_for_cmd_shims() {
+        let local_app = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev\AppData\Local")
+        } else {
+            PathBuf::from("/home/dev/.local/share")
+        };
+        let app_data = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev\AppData\Roaming")
+        } else {
+            PathBuf::from("/home/dev/.config")
+        };
+        let home = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev")
+        } else {
+            PathBuf::from("/home/dev")
+        };
+
+        let agy_win = extra_search_dirs_for(
+            Some(KnownCli::Antigravity),
+            Some(&local_app),
+            Some(&app_data),
+            Some(&home),
+            true,
+            false,
+        );
+        assert!(agy_win.contains(&local_app.join("agy").join("bin")));
+        assert!(agy_win.contains(&local_app.join("Programs").join("Antigravity").join("bin")));
+        assert!(agy_win.contains(&home.join(".antigravity").join("antigravity").join("bin")));
+        assert!(agy_win.contains(&app_data.join("npm")));
+        assert_eq!(
+            KnownCli::Antigravity.binary_names(),
+            &["agy", "antigravity"]
+        );
+
+        let codex_win = extra_search_dirs_for(
+            Some(KnownCli::Codex),
+            Some(&local_app),
+            Some(&app_data),
+            Some(&home),
+            true,
+            false,
+        );
+        assert!(
+            codex_win.contains(
+                &local_app
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin")
+            )
+        );
+
+        let claude_mac =
+            extra_search_dirs_for(Some(KnownCli::Claude), None, None, Some(&home), false, true);
+        assert!(claude_mac.contains(&home.join(".claude").join("local")));
+        assert!(claude_mac.contains(&home.join(".local").join("bin")));
+
+        // Instance PATH wins over fallback directories, and non-unpackable `.cmd` shims fall back gracefully.
+        let dir = tempfile::tempdir().unwrap();
+        let instance_bin = dir.path().join("instance-bin");
+        let fallback_bin = dir.path().join("fallback-bin");
+        std::fs::create_dir_all(&instance_bin).unwrap();
+        std::fs::create_dir_all(&fallback_bin).unwrap();
+
+        #[cfg(windows)]
+        {
+            let instance_cmd = instance_bin.join("codex.cmd");
+            let fallback_exe = fallback_bin.join("codex.exe");
+            // Dynamic batch shim with no statically extractable .exe/.js target.
+            std::fs::write(&instance_cmd, "@echo off\r\ncall %DYNAMIC_RUNNER% %*\r\n").unwrap();
+            std::fs::write(&fallback_exe, b"MZ").unwrap();
+
+            assert_eq!(cmd_shim_entry(&instance_cmd), None);
+            assert_eq!(
+                resolve_known_cli_entry(KnownCli::Codex, &instance_cmd),
+                Some(std::path::absolute(&instance_cmd).unwrap())
+            );
+            let resolved = resolve_known_cli_in(
+                KnownCli::Codex,
+                None,
+                Some(instance_bin.as_os_str()),
+                std::slice::from_ref(&fallback_bin),
+            )
+            .unwrap();
+            assert_eq!(resolved, std::path::absolute(&instance_cmd).unwrap());
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let instance_codex = instance_bin.join("codex");
+            let fallback_codex = fallback_bin.join("codex");
+            for path in [&instance_codex, &fallback_codex] {
+                std::fs::write(path, "#!/bin/sh\necho 1.0.0\n").unwrap();
+                let mut perms = std::fs::metadata(path).unwrap().permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(path, perms).unwrap();
+            }
+            let resolved = resolve_known_cli_in(
+                KnownCli::Codex,
+                None,
+                Some(instance_bin.as_os_str()),
+                std::slice::from_ref(&fallback_bin),
+            )
+            .unwrap();
+            assert_eq!(resolved, std::path::absolute(&instance_codex).unwrap());
+        }
+    }
+
+    /// Verifies `cli_probe_command_with_path` sets `MISE_OFFLINE=1` for probes.
+    #[test]
+    fn cli_probe_command_with_path_injects_mise_offline() {
+        let cmd = cli_probe_command_with_path(Path::new("dummy-cli.exe"), None).unwrap();
+        let has_mise_offline = cmd
+            .as_std()
+            .get_envs()
+            .any(|(k, v)| k == "MISE_OFFLINE" && v == Some(std::ffi::OsStr::new("1")));
+        assert!(has_mise_offline, "probe command must set MISE_OFFLINE=1");
+    }
+
     /// Verifies `std_command` applies process-wide custom outbound proxy env variables.
     #[test]
     fn std_command_propagates_active_outbound_proxy_env() {
@@ -666,6 +790,129 @@ mod http {
         assert!(overrides.contains(&("no_proxy", Some("localhost,127.0.0.1,::1".into()))));
     }
 
+    /// Verifies `socks5://` upgrades transparently to `socks5h://` in `reqwest::Proxy`, dynamic
+    /// system proxy resolution, and `ALL_PROXY`/`all_proxy` env overrides while keeping
+    /// `HTTP_PROXY`/`HTTPS_PROXY` compatible with Node/CLI tools that reject `socks5h://`.
+    #[test]
+    fn socks5_upgrades_to_socks5h_across_reqwest_matcher_and_env() {
+        use crate::http::{
+            OutboundProxyCredentials, refresh_system_proxy_cache, upgrade_socks5_to_remote_dns,
+        };
+        use crate::http_proxy::resolve_proxy_with_matcher;
+        use hyper_util::client::proxy::matcher::Matcher as SystemProxyMatcher;
+
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("socks5://127.0.0.1:1080"),
+            "socks5h://127.0.0.1:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("SOCKS5://proxy.local:1080"),
+            "socks5h://proxy.local:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("socks5h://127.0.0.1:1080"),
+            "socks5h://127.0.0.1:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("http://127.0.0.1:7890"),
+            "http://127.0.0.1:7890"
+        );
+
+        // Child env overrides: only ALL_PROXY/all_proxy upgrade socks5:// -> socks5h://.
+        let socks_cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("socks5://127.0.0.1:1080".into()),
+            no_proxy: Some("*.corp.local; 10.0.0.0/8, [::1]:8080".into()),
+        };
+        socks_cfg
+            .validate()
+            .expect("semicolon and comma NO_PROXY must pass");
+        let creds = OutboundProxyCredentials {
+            username: "alice".into(),
+            password: "p@ss".into(),
+        };
+        let env = socks_cfg.child_env_overrides_with_credentials(Some(&creds));
+        assert!(env.contains(&(
+            "ALL_PROXY",
+            Some("socks5h://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "all_proxy",
+            Some("socks5h://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "HTTP_PROXY",
+            Some("socks5://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "HTTPS_PROXY",
+            Some("socks5://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "NO_PROXY",
+            Some("localhost,127.0.0.1,::1,*.corp.local,10.0.0.0/8,[::1]:8080".into())
+        )));
+
+        // `build_reqwest_proxy_with_credentials` must accept `socks5://` and upgrade to `socks5h://`.
+        let reqwest_proxy = socks_cfg
+            .build_reqwest_proxy_with_credentials(Some(&creds))
+            .unwrap()
+            .expect("custom proxy must build");
+        assert!(
+            format!("{reqwest_proxy:?}").contains("scheme: \"socks5h\""),
+            "reqwest proxy must upgrade socks5:// to socks5h://, got: {reqwest_proxy:?}"
+        );
+
+        // Dynamic system proxy matcher upgrades socks5:// and preserves auth, and respects NO_PROXY.
+        let matcher = SystemProxyMatcher::builder()
+            .all("socks5://bob:secret@127.0.0.1:1080")
+            .no("internal.corp,10.0.0.0/8")
+            .build();
+        let target = reqwest::Url::parse("https://api.example.com/v1").unwrap();
+        let resolved = resolve_proxy_with_matcher(&matcher, &target)
+            .expect("external target must resolve through system socks5 proxy");
+        assert_eq!(resolved.scheme(), "socks5h");
+        assert_eq!(resolved.username(), "bob");
+        assert_eq!(resolved.password(), Some("secret"));
+        let bypassed = reqwest::Url::parse("https://internal.corp/health").unwrap();
+        assert!(resolve_proxy_with_matcher(&matcher, &bypassed).is_none());
+        refresh_system_proxy_cache();
+    }
+
+    /// Verifies `NO_PROXY` list merging handles semicolon/comma delimiters and strict validation.
+    #[test]
+    fn no_proxy_merges_semicolons_and_validates_entries() {
+        use crate::http::{merge_loopback_no_proxy, validate_no_proxy_list};
+
+        assert_eq!(
+            merge_loopback_no_proxy(Some("corp.local; *.example.org, CORP.LOCAL; ")),
+            "localhost,127.0.0.1,::1,corp.local,*.example.org"
+        );
+        for valid in [
+            "*",
+            "localhost;127.0.0.1,::1",
+            ".corp.local;*.internal.example:8443",
+            "10.0.0.0/8;fe80::/10;[::1]:9000",
+        ] {
+            validate_no_proxy_list(valid)
+                .unwrap_or_else(|e| panic!("expected valid '{valid}': {e}"));
+        }
+        for invalid in [
+            "http://corp.local",
+            "bad host.local",
+            "10.0.0.0/33",
+            "fe80::/129",
+            "corp.local:0",
+            "corp.local:notaport",
+            "not_an_ip/24",
+        ] {
+            assert!(
+                validate_no_proxy_list(invalid).is_err(),
+                "expected invalid NO_PROXY entry '{invalid}' to be rejected"
+            );
+        }
+    }
+
     /// Verifies `get_bounded_bytes` enforces exact and over-limit caps for both declared
     /// `Content-Length` responses and chunked streaming responses without `Content-Length`.
     #[tokio::test]
@@ -727,100 +974,6 @@ mod http {
                 max_bytes: 16
             }
         ));
-        server.await.unwrap();
-    }
-
-    /// Verifies `OutboundProxyConfig::proxy_hosts` normalizes custom proxy hostnames and returns
-    /// an empty list in `Direct` mode.
-    #[test]
-    fn extracts_normalized_proxy_hosts_for_direct_and_custom_modes() {
-        let direct = OutboundProxyConfig {
-            mode: OutboundProxyMode::Direct,
-            custom_url: Some("http://proxy.corp.local:8080".into()),
-            no_proxy: None,
-        };
-        assert!(direct.proxy_hosts().is_empty());
-
-        let custom_domain = OutboundProxyConfig {
-            mode: OutboundProxyMode::Custom,
-            custom_url: Some("http://Proxy.Corp.Local.:8080".into()),
-            no_proxy: None,
-        };
-        assert_eq!(custom_domain.proxy_hosts(), vec!["proxy.corp.local"]);
-
-        let custom_v6 = OutboundProxyConfig {
-            mode: OutboundProxyMode::Custom,
-            custom_url: Some("http://[::1]:7890".into()),
-            no_proxy: None,
-        };
-        assert_eq!(custom_v6.proxy_hosts(), vec!["::1"]);
-    }
-
-    /// Verifies `build_http_client_with_dns_resolver` uses the custom DNS resolver and enforces
-    /// `same_origin_redirect_policy_with_filter` on redirect targets.
-    #[tokio::test]
-    async fn build_http_client_with_dns_resolver_enforces_resolver_and_redirect_filter() {
-        use std::{net::SocketAddr, sync::Arc, time::Duration};
-
-        use tokio::{
-            io::{AsyncReadExt, AsyncWriteExt},
-            net::TcpListener,
-        };
-
-        use crate::http::{
-            build_http_client_with_dns_resolver, same_origin_redirect_policy_with_filter,
-        };
-
-        struct FixedResolver(SocketAddr);
-
-        impl reqwest::dns::Resolve for FixedResolver {
-            fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-                let addr = self.0;
-                Box::pin(async move {
-                    let iter: reqwest::dns::Addrs = Box::new(std::iter::once(addr));
-                    Ok(iter)
-                })
-            }
-        }
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            for response in [
-                "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                "HTTP/1.1 302 Found\r\nLocation: /blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            ] {
-                let (mut sock, _) = listener.accept().await.unwrap();
-                let mut buf = [0u8; 512];
-                let _ = sock.read(&mut buf).await;
-                let _ = sock.write_all(response.as_bytes()).await;
-            }
-        });
-
-        let client = build_http_client_with_dns_resolver(
-            true,
-            Duration::from_secs(2),
-            same_origin_redirect_policy_with_filter(|url| url.path() != "/blocked"),
-            Arc::new(FixedResolver(addr)),
-        )
-        .expect("pinned-DNS client should build");
-
-        let ok = client
-            .get(format!("http://pinned.test:{}/start-ok", addr.port()))
-            .send()
-            .await
-            .expect("allowed same-origin redirect should succeed");
-        assert_eq!(ok.status(), reqwest::StatusCode::OK);
-        assert_eq!(ok.text().await.unwrap(), "ok");
-
-        let blocked = client
-            .get(format!("http://pinned.test:{}/start-blocked", addr.port()))
-            .send()
-            .await
-            .expect_err("filtered redirect target should be rejected");
-        assert!(blocked.is_redirect());
-
         server.await.unwrap();
     }
 }
@@ -1103,7 +1256,7 @@ mod paths {
     }
 
     /// Verifies `is_network_path` catches UNC, verbatim UNC, device namespace, and GLOBALROOT paths
-    /// while permitting local drive, verbatim local disk, and POSIX paths.
+    /// while permitting local drive, verbatim local disk, POSIX, and exact Windows WSL2 distro paths.
     #[test]
     fn is_network_path_classifies_unc_and_local_paths() {
         for network in [
@@ -1113,10 +1266,56 @@ mod paths {
             r"\\?\unc\server\share\file.txt",
             r"\\.\UNC\server\share\file.txt",
             r"\\?\GLOBALROOT\Device\Mup\server\share",
+            // Spoofed WSL hosts, empty/dot distro segments, WebDAV, and device namespaces must stay blocked.
+            r"\\wsl.localhost",
+            r"\\wsl.localhost\",
+            r"\\wsl.localhost\\Ubuntu\home",
+            r"\\wsl$",
+            r"\\wsl$\",
+            r"\\wsl.localhost\.",
+            r"\\wsl.localhost\..",
+            r"\\wsl$\..\evil\file.txt",
+            r"\\wsl.localhost\   \home",
+            r"\\wsl\Ubuntu\home\user",
+            r"\\wsl.evil.com\Ubuntu\home\user",
+            r"\\wsl.localhost.evil.com\Ubuntu\home\user",
+            r"\\wsl$evil\Ubuntu\home\user",
+            r"\\wsl-nas\share\file.txt",
+            r"\\wsl.localhost@SSL\Ubuntu\file.txt",
+            r"\\wsl.localhost:80\Ubuntu\file.txt",
+            r"\\?\UNC\wsl.localhost\",
+            r"\\?\UNC\wsl.evil.com\Ubuntu\home",
+            r"\\.\UNC\wsl.localhost\Ubuntu\home",
+            r"\\?\GLOBALROOT\Device\Mup\wsl.localhost\Ubuntu\home",
         ] {
+            assert!(
+                !is_wsl_unc_path(Path::new(network)),
+                "expected non-WSL path to fail WSL allowlist: {network}"
+            );
             assert!(
                 is_network_path(Path::new(network)),
                 "expected network path to be blocked: {network}"
+            );
+        }
+
+        for wsl in [
+            r"\\wsl.localhost\Ubuntu",
+            r"\\wsl.localhost\Ubuntu\home\dev\repo",
+            r"\\WSL.LOCALHOST\Ubuntu-24.04\home\dev",
+            r"\\wsl$\Ubuntu\home\dev\repo",
+            r"\\WSL$\Debian\src\lib.rs",
+            "//wsl.localhost/Ubuntu/home/dev",
+            "//wsl$/Ubuntu-22.04/workspace",
+            r"\\?\UNC\wsl.localhost\Ubuntu\home\dev",
+            r"\\?\unc\WSL$\Debian\repo",
+        ] {
+            assert!(
+                is_wsl_unc_path(Path::new(wsl)),
+                "expected valid WSL2 path to match allowlist: {wsl}"
+            );
+            assert!(
+                !is_network_path(Path::new(wsl)),
+                "expected valid WSL2 path to be permitted: {wsl}"
             );
         }
 
@@ -1127,10 +1326,119 @@ mod paths {
             "relative/path/file.txt",
         ] {
             assert!(
+                !is_wsl_unc_path(Path::new(local)),
+                "expected non-UNC local path not to match WSL allowlist: {local}"
+            );
+            assert!(
                 !is_network_path(Path::new(local)),
                 "expected local path to be permitted: {local}"
             );
         }
+    }
+
+    /// Verifies single-source extended-prefix normalization simplifies `\\?\UNC\...` and `\\?\<drive>:\...`
+    /// while preserving device/GLOBALROOT prefixes and supporting WSL2 root containment checks.
+    #[test]
+    fn normalize_extended_path_and_wsl_containment_stay_consistent() {
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev")),
+            Path::new(r"\\wsl.localhost\Ubuntu\home\dev")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\unc\WSL$\Debian\repo")),
+            Path::new(r"\\WSL$\Debian\repo")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\C:\Projects\pamu")),
+            Path::new(r"C:\Projects\pamu")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\GLOBALROOT\Device\Mup\server\share")),
+            Path::new(r"\\?\GLOBALROOT\Device\Mup\server\share")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\.\UNC\server\share")),
+            Path::new(r"\\.\UNC\server\share")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new("/tmp/workspace/file.rs")),
+            Path::new("/tmp/workspace/file.rs")
+        );
+
+        #[cfg(windows)]
+        {
+            assert!(is_within_canonical_root(
+                Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo"),
+                Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo\src\main.rs"),
+            ));
+            assert!(!is_within_canonical_root(
+                Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo"),
+                Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo-2\secret.txt"),
+            ));
+        }
+    }
+
+    /// Verifies Windows 9P `FILE_SHARE_DELETE` pinning and unsupported attribute-query fallback
+    /// activate exclusively on validated WSL2 paths, keeping native NTFS paths strictly locked.
+    #[cfg(windows)]
+    #[test]
+    fn wsl_9p_compat_policies_apply_only_to_validated_wsl_paths() {
+        use std::io;
+
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+
+        let wsl_root = Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo");
+        let wsl_verbatim = Path::new(r"\\?\UNC\wsl$\Debian\repo");
+        let ntfs_root = Path::new(r"C:\Projects\pamu");
+        let smb_root = Path::new(r"\\wsl.evil.com\Ubuntu\repo");
+
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(wsl_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(wsl_verbatim),
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(ntfs_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(smb_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE
+        );
+
+        let err_invalid_fn = io::Error::from_raw_os_error(1);
+        let err_not_supported = io::Error::from_raw_os_error(50);
+        let err_access_denied = io::Error::from_raw_os_error(5);
+
+        assert!(should_fallback_wsl_reparse_attr_query(
+            wsl_root,
+            &err_invalid_fn
+        ));
+        assert!(should_fallback_wsl_reparse_attr_query(
+            wsl_verbatim,
+            &err_not_supported
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            wsl_root,
+            &err_access_denied
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            ntfs_root,
+            &err_invalid_fn
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            ntfs_root,
+            &err_not_supported
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            smb_root,
+            &err_invalid_fn
+        ));
     }
 
     /// Verifies `resolve_local_canonical_path` resolves local symlinks/junctions, blocks network
@@ -1371,7 +1679,7 @@ mod platform_primitives_tests {
             shared_same_origin_redirect_http_client,
         },
         paths::is_symlink_or_name_surrogate,
-        process::bounded_timeout_from_env,
+        process::{MAX_PROBE_TIMEOUT_SECS, bounded_timeout_from_env, parse_bounded_timeout_secs},
     };
 
     /// Verifies Windows `.cmd` SET variable expansion resolves chained targets like `npx.cmd`.
@@ -1562,7 +1870,7 @@ SET "TARGET=%NPX_CLI_JS%"
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "v3");
     }
 
-    /// Verifies `bounded_timeout_from_env` clamps bounds and falls back cleanly.
+    /// Verifies `bounded_timeout_from_env` and `parse_bounded_timeout_secs` clamp bounds and fall back cleanly.
     #[test]
     fn bounded_timeout_from_env_clamps_bounds() {
         let key = "PAMU_TEST_BOUNDED_TIMEOUT_SECS_XYZ";
@@ -1574,6 +1882,32 @@ SET "TARGET=%NPX_CLI_JS%"
         assert_eq!(
             bounded_timeout_from_env(key, Duration::from_secs(90), Duration::from_secs(60)),
             Duration::from_secs(60)
+        );
+
+        let default = Duration::from_secs(12);
+        let max = Duration::from_secs(MAX_PROBE_TIMEOUT_SECS);
+        assert_eq!(parse_bounded_timeout_secs(None, default, max), default);
+        assert_eq!(parse_bounded_timeout_secs(Some(""), default, max), default);
+        assert_eq!(parse_bounded_timeout_secs(Some("0"), default, max), default);
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("-5"), default, max),
+            default
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("abc"), default, max),
+            default
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some(" 45 "), default, max),
+            Duration::from_secs(45)
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("1"), default, max),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("999"), default, max),
+            Duration::from_secs(MAX_PROBE_TIMEOUT_SECS)
         );
     }
 
@@ -1652,5 +1986,72 @@ SET "TARGET=%NPX_CLI_JS%"
         assert!(truncated);
         assert!(utf8.ends_with(&tail));
         assert!(!tail.is_empty());
+    }
+
+    /// Verifies `windows_build_number` reports the true Windows OS build on Windows and `None` on Unix.
+    #[test]
+    fn windows_build_number_matches_platform() {
+        let build = crate::host::windows_build_number();
+        #[cfg(windows)]
+        {
+            let value = build.expect("Windows host must report a positive OS build number");
+            assert!(
+                value >= 10_000,
+                "expected Windows 10/11 build number >= 10000, got {value}"
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(build, None);
+    }
+
+    /// Verifies `resolve_current_executable_path` prefers an existing absolute `APPIMAGE` file on
+    /// Linux, falls back cleanly on missing/relative/directory values, and ignores `APPIMAGE` off Linux.
+    #[test]
+    fn resolve_current_executable_path_prefers_valid_linux_appimage() {
+        use std::{
+            ffi::OsStr,
+            path::{Path, PathBuf},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let appimage = dir.path().join("Pamu.AppImage");
+        std::fs::write(&appimage, b"appimage-binary").unwrap();
+        let fallback = dir.path().join("ephemeral-mount-pamu");
+
+        // Valid Linux AppImage file wins over ephemeral mount path.
+        let resolved = crate::paths::resolve_current_executable_path(
+            "linux",
+            Some(appimage.as_os_str()),
+            || Ok(fallback.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, appimage);
+
+        // Non-Linux platforms ignore `APPIMAGE` even when pointing at an existing file.
+        for os in ["windows", "macos"] {
+            let non_linux = crate::paths::resolve_current_executable_path(
+                os,
+                Some(appimage.as_os_str()),
+                || Ok(fallback.clone()),
+            )
+            .unwrap();
+            assert_eq!(non_linux, dunce::simplified(&fallback));
+        }
+
+        // Empty, relative, missing, and directory `APPIMAGE` values fall back to `current_exe`.
+        let missing = dir.path().join("deleted.AppImage");
+        for invalid in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/Pamu.AppImage")),
+            Some(missing.as_os_str()),
+            Some(dir.path().as_os_str()),
+        ] {
+            let res = crate::paths::resolve_current_executable_path("linux", invalid, || {
+                Ok(PathBuf::from(Path::new(&fallback)))
+            })
+            .unwrap();
+            assert_eq!(res, dunce::simplified(&fallback));
+        }
     }
 }

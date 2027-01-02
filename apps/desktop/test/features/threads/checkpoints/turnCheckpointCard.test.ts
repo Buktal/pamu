@@ -583,4 +583,54 @@ describe("TurnCheckpointCard", () => {
       extractButtonTag(html, "turn-checkpoint-open-src/removed.ts-menu"),
     ).not.toContain('disabled=""');
   });
+
+  test("isolates restore_in_progress disable state per normalized executionRoot", async () => {
+    const otherRootToken = checkpointRestoreDialogStore
+      .getState()
+      .acquireRestoreLock({
+        threadId: "thread-other",
+        turnId: "turn-other",
+        executionRoot: "/repo/other/",
+      });
+    expect(otherRootToken).not.toBeNull();
+    try {
+      const siblingHtml = await renderInLocale(
+        "zh-CN",
+        createElement(TurnCheckpointCard, {
+          threadId: "thread-1",
+          turnId: "turn-1",
+          turnStatus: "completed",
+          checkpoint: makeCheckpoint({ executionRoot: "/repo/pamu" }),
+        }),
+      );
+      expect(siblingHtml).not.toContain(
+        'data-disabled-reason="restore_in_progress"',
+      );
+      expect(
+        extractButtonTag(siblingHtml, "turn-checkpoint-restore-button"),
+      ).not.toContain('disabled=""');
+
+      const sameRootHtml = await renderInLocale(
+        "zh-CN",
+        createElement(TurnCheckpointCard, {
+          threadId: "thread-other-2",
+          turnId: "turn-other-2",
+          turnStatus: "completed",
+          checkpoint: makeCheckpoint({ executionRoot: "/repo/other" }),
+        }),
+      );
+      expect(sameRootHtml).toContain(
+        'data-disabled-reason="restore_in_progress"',
+      );
+      expect(
+        extractButtonTag(sameRootHtml, "turn-checkpoint-restore-button"),
+      ).toContain('disabled=""');
+    } finally {
+      if (otherRootToken) {
+        checkpointRestoreDialogStore
+          .getState()
+          .releaseRestoreLock(otherRootToken);
+      }
+    }
+  });
 });

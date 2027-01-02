@@ -20,6 +20,15 @@ import {
 import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
 import i18n from "@/i18n";
 
+function DataStorageRenderProbe({
+  onRender,
+}: {
+  onRender: (node: React.ReactNode) => void;
+}) {
+  onRender(DataStorageSection({}));
+  return null;
+}
+
 afterEach(resetTestTransports);
 
 describe("Data and storage", () => {
@@ -450,5 +459,80 @@ describe("Data and storage", () => {
       "清除已保存凭据？",
     );
     expect(i18n.t("dataStorage.confirmReset")).toBe("重置本地数据？");
+  });
+
+  test("omits redundant checkbox in clear-credentials dialog and discloses Local MCP HTTP shutdown bilingually", async () => {
+    await i18n.changeLanguage("zh-CN");
+    expect(i18n.t("dataStorage.resetCredentialsDescription")).toContain(
+      "本地 MCP HTTP",
+    );
+    expect(i18n.t("dataStorage.resetCredentialsWarning")).toContain("本地 MCP");
+    expect(i18n.t("dataStorage.resetCredentialsWarning")).toContain("HTTP");
+    expect(i18n.t("dataStorage.resetCredentialsImpactRemoved")).toContain(
+      "本地 MCP HTTP",
+    );
+
+    await i18n.changeLanguage("en-US");
+    expect(i18n.t("dataStorage.resetCredentialsDescription")).toContain(
+      "Local MCP HTTP",
+    );
+    expect(i18n.t("dataStorage.resetCredentialsWarning")).toContain(
+      "Local MCP HTTP",
+    );
+    expect(i18n.t("dataStorage.resetCredentialsImpactRemoved")).toContain(
+      "Local MCP HTTP",
+    );
+
+    // Render DataStorageSection and inspect the credentials confirm dialog props directly.
+    const { Children, isValidElement } = await import("react");
+    type AnyEl = React.ReactElement<Record<string, unknown>>;
+    const findEl = (
+      node: React.ReactNode,
+      pred: (el: AnyEl) => boolean,
+    ): AnyEl | null => {
+      if (!node) return null;
+      if (Array.isArray(node)) {
+        for (const child of node) {
+          const hit = findEl(child, pred);
+          if (hit) return hit;
+        }
+        return null;
+      }
+      if (!isValidElement(node)) return null;
+      const el = node as AnyEl;
+      if (pred(el)) return el;
+      if (el.props.children !== undefined) {
+        for (const child of Children.toArray(
+          el.props.children as React.ReactNode,
+        )) {
+          const hit = findEl(child, pred);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    let tree: React.ReactNode = null;
+    renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(DataStorageRenderProbe, {
+          onRender: (node) => {
+            tree = node;
+          },
+        }),
+      ),
+    );
+    const credDialog = findEl(
+      tree,
+      (el) => el.props.contentTestId === "reset-credentials-confirm-dialog",
+    );
+    expect(credDialog).not.toBeNull();
+    expect(credDialog?.props.confirmDisabled).toBeUndefined();
+    const ackCheckbox = findEl(
+      credDialog?.props.children as React.ReactNode,
+      (el) => el.props.testId === "ack-reset-credentials-checkbox",
+    );
+    expect(ackCheckbox).toBeNull();
   });
 });

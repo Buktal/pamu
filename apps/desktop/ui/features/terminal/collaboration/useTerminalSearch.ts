@@ -186,7 +186,7 @@ export function useTerminalSearch(params: {
       openSearchBar();
       return true;
     },
-    { priority: 40, allowWhenModalOpen: false },
+    { priority: 40, allowWhenModalOpen: false, containerRef },
   );
 
   // Scopes Escape strictly to this terminal pane so sibling panes and thread search are never hijacked.
@@ -199,7 +199,7 @@ export function useTerminalSearch(params: {
       closeSearchBar();
       return true;
     },
-    { priority: 40, allowWhenModalOpen: false },
+    { priority: 40, allowWhenModalOpen: false, containerRef },
   );
 
   // Clears match highlights cleanly when switching which session is attached in this pane.

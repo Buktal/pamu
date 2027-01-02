@@ -10,6 +10,7 @@ import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSpinner } from "@/components/Spinner";
 import {
+  buildDocumentPreviewResetKeys,
   type DocumentPreviewKind,
   decodeBase64ToBytes,
 } from "./documentPreviewModel";
@@ -95,11 +96,16 @@ export function DocumentPreviewSurface({
     );
   }
 
-  const resetKey = `${documentKind}:${relativePath ?? fileName}:${dataBase64.length}`;
+  const documentKey = relativePath ?? fileName;
+  const resetKeys = buildDocumentPreviewResetKeys(
+    documentKind,
+    documentKey,
+    decoded.bytes,
+  );
 
   return (
     <ErrorBoundary
-      resetKeys={[resetKey]}
+      resetKeys={[...resetKeys]}
       fallbackRender={({ error }) => (
         <DocumentPreviewFallback
           description={error instanceof Error ? error.message : String(error)}
@@ -116,13 +122,26 @@ export function DocumentPreviewSurface({
         }
       >
         {documentKind === "pdf" ? (
-          <PdfDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <PdfDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : documentKind === "docx" ? (
-          <DocxDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <DocxDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : documentKind === "xlsx" ? (
-          <XlsxDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <XlsxDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : (
           <PptxDocumentViewer
+            key={documentKey}
             bytes={decoded.bytes}
             fileName={fileName}
             relativePath={relativePath}

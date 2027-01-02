@@ -481,14 +481,11 @@ impl GitService {
                 request.worktree_path,
             ))
             .await?;
-        let execution_path = root.execution_path;
-        let remote_override = request.remote_override;
-        self.run_blocking("git preview push task failed", move |cli| {
-            let repo = cli
-                .resolve_repository(&execution_path)
-                .map_err(diff::unavailable_reason_to_error)?;
-            remote::preview_workspace_push(&cli, &repo.repo_root, remote_override.as_deref())
-        })
+        remote::preview_workspace_push_async(
+            Arc::clone(&self.inner.cli),
+            root.execution_path,
+            request.remote_override,
+        )
         .await
     }
 
@@ -570,20 +567,12 @@ impl GitService {
             .workspace_roots
             .resolve_execution_root(target)
             .await?;
-        let execution_path = root.execution_path.clone();
-        let context = self
-            .run_blocking("git pr context task failed", move |cli| {
-                let repo = match cli.resolve_repository(&execution_path) {
-                    Ok(repo) => repo,
-                    Err(reason) => return Ok(Err(reason)),
-                };
-                Ok(Ok(remote::collect_local_pr_git_context(
-                    &cli,
-                    &repo.repo_root,
-                    target_remote_override.as_deref(),
-                )?))
-            })
-            .await?;
+        let context = remote::collect_local_pr_git_context_async(
+            Arc::clone(&self.inner.cli),
+            root.execution_path.clone(),
+            target_remote_override,
+        )
+        .await?;
         Ok((root, context))
     }
 
@@ -632,6 +621,33 @@ impl GitService {
             repo_root,
             current_branch: summary.current_branch.clone(),
             detached_head: summary.detached_head,
+            revision,
+        });
+    }
+
+    /// Invalidates cached repository geometries and broadcasts `GitChangedEvent` after a sibling
+    /// service (such as managed worktree merge-back) mutates a workspace's main checkout.
+    pub(crate) fn notify_main_checkout_changed(
+        &self,
+        workspace_id: Uuid,
+        workspace_path: &Path,
+        repo_root: &Path,
+        current_branch: Option<String>,
+        detached_head: bool,
+    ) {
+        self.inner.cli.invalidate_repo_cache(repo_root);
+        self.inner.cli.invalidate_repo_cache(workspace_path);
+        let canonical_main =
+            dunce::canonicalize(workspace_path).unwrap_or_else(|_| workspace_path.to_path_buf());
+        let execution_root_key = normalize_identity_key(&canonical_main.to_string_lossy());
+        let revision = self.inner.watcher.next_revision();
+        let _ = self.inner.events_tx.send(GitChangedEvent {
+            workspace_id,
+            worktree_path: None,
+            execution_root_key,
+            repo_root: repo_root.to_string_lossy().into_owned(),
+            current_branch,
+            detached_head,
             revision,
         });
     }
@@ -698,11 +714,12 @@ impl GitService {
             .await
     }
 
-    /// Executes a local branch-switch mutation under `read_common_dir -> git_dir` lock ordering
-    /// so concurrent `prune`/`remove`/`create_branch` cannot race with `git switch`.
-    pub(super) async fn run_common_read_and_dir_write<T, F>(
+    /// Executes a local branch mutation (`switch_branch`, `create_branch`, `delete_branch`) under
+    /// strict `read_common_dir -> branch -> git_dir` lock ordering and `WorktreeRemovalGate`.
+    pub(super) async fn run_branch_scoped_dir_write<T, F>(
         &self,
         target: ExecutionRoot,
+        branch_name: &str,
         task_label: &'static str,
         operation: F,
     ) -> Result<T, RuntimeError>
@@ -710,7 +727,7 @@ impl GitService {
         T: Send + 'static,
         F: FnOnce(Arc<GitCli>, ResolvedExecutionRoot) -> Result<T, RuntimeError> + Send + 'static,
     {
-        let resolved_root = self
+        let root = self
             .inner
             .workspace_roots
             .resolve_execution_root_for_write(target)
@@ -718,43 +735,17 @@ impl GitService {
         let _removal_guard = self
             .inner
             .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
-        let (common_dir_key, git_dir_key) = self
-            .resolve_git_lock_keys(&resolved_root.execution_path)
-            .await;
-        let _common_read = self.inner.locks.read_common_dir(&common_dir_key).await;
+            .enter_operation(&root.execution_path)?;
+        let (common_key, git_dir_key) = self.resolve_git_lock_keys(&root.execution_path).await;
+        let _common_read = self.inner.locks.read_common_dir(&common_key).await;
+        let trimmed = branch_name.trim();
+        let _branch_guard = if trimmed.is_empty() {
+            None
+        } else {
+            Some(self.inner.locks.lock_branch(&common_key, trimmed).await)
+        };
         let _dir_guard = self.inner.locks.lock_git_dir(&git_dir_key).await;
-        self.run_blocking(task_label, move |cli| operation(cli, resolved_root))
-            .await
-    }
-
-    /// Executes a shared-metadata mutation (such as `create_branch`) under strict `common_dir -> git_dir`
-    /// lock ordering and `WorktreeRemovalGate`.
-    pub(super) async fn run_common_and_dir_write<T, F>(
-        &self,
-        target: ExecutionRoot,
-        task_label: &'static str,
-        operation: F,
-    ) -> Result<T, RuntimeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(Arc<GitCli>, ResolvedExecutionRoot) -> Result<T, RuntimeError> + Send + 'static,
-    {
-        let resolved_root = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(target)
-            .await?;
-        let _removal_guard = self
-            .inner
-            .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
-        let (common_dir_key, git_dir_key) = self
-            .resolve_git_lock_keys(&resolved_root.execution_path)
-            .await;
-        let _common_guard = self.inner.locks.write_common_dir(&common_dir_key).await;
-        let _dir_guard = self.inner.locks.lock_git_dir(&git_dir_key).await;
-        self.run_blocking(task_label, move |cli| operation(cli, resolved_root))
+        self.run_blocking(task_label, move |cli| operation(cli, root))
             .await
     }
 

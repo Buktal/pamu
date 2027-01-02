@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
+  EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
@@ -150,6 +151,7 @@ import {
   reloadBrowserPreview,
   resetLocalData,
   restoreDatabaseSnapshot,
+  setShortcutRecording,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
   updateDesktopSettings,
@@ -181,6 +183,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     await resetLocalData();
     await getDesktopSettings();
     await updateDesktopSettings({ theme: "dark" });
+    await setShortcutRecording(true);
     await getTerminalShellInfo();
     await getWorktreesDirectoryInfo();
     await getLocalMcpState();
@@ -270,6 +273,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_reset_local_data",
         "shell_get_settings",
         "shell_update_settings",
+        "shell_set_shortcut_recording",
         "shell_get_terminal_shell_info",
         "shell_get_worktrees_directory_info",
         "shell_get_local_mcp_state",
@@ -676,7 +680,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 15 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 16 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -689,7 +693,11 @@ describe("generated IPC bindings dispatch coverage", () => {
         name: BROWSER_PREVIEW_EVENT,
         payload: { type: "picker_cancelled", tabId: "browser:1" },
       },
-      { name: EXIT_PROMPT_EVENT, payload: { activeTurns: [] } },
+      {
+        name: EXIT_PROMPT_EVENT,
+        payload: { promptId: 1, summary: { activeTurns: [] } },
+      },
+      { name: EXIT_PROMPT_DISMISSED_EVENT, payload: { promptId: 1 } },
       { name: EXIT_SETTLING_EVENT, payload: null },
       {
         name: GIT_CHANGED_EVENT,

@@ -23,14 +23,17 @@ import {
   deleteWorkspaceThread,
   openWorkspaceWithPicker,
   reconcileActiveWorkspaceSelection,
+  relocateWorkspaceWithPicker,
   removeWorkspaceFromList,
+  renameWorkspaceThread,
   reorderWorkspaceList,
   restoreWorkspaceThread,
   THREADS_QUERY_KEY,
+  threadCommandScope,
   useWorkspaceCommandStore,
   WORKSPACES_QUERY_KEY,
+  workspaceCommandScope,
 } from "@/features/workspace/workspaceCommands";
-import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
   SCHEDULED_TASKS_QUERY_KEY,
   useDraftStore,
@@ -298,27 +301,48 @@ describe("workspaceCommands", () => {
     reconcileActiveWorkspaceSelection([ws1, ws2]);
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-2");
 
+    const registeredPaths: string[] = [];
     installTestTransports({
       shell: {
         pickWorkspaceDirectory: async () => "/repo/c",
       },
       agent: {
-        registerWorkspace: async (path) =>
-          makeWorkspace({ id: "ws-3", path, name: "repo-c" }),
+        registerWorkspace: async (path) => {
+          registeredPaths.push(path);
+          return makeWorkspace({ id: "ws-3", path, name: "repo-c" });
+        },
         removeWorkspace: async () => {},
       },
     });
 
-    const openPromise = openWorkspaceWithPicker({ queryClient });
-    await Promise.resolve();
-    useWorkspaceTrustStore.getState().respond(true);
-    const opened = await openPromise;
+    const opened = await openWorkspaceWithPicker({ queryClient });
     expect(opened?.id).toBe("ws-3");
+    expect(registeredPaths).toEqual(["/repo/c"]);
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-3");
 
     const removed = await removeWorkspaceFromList("ws-3", { queryClient });
     expect(removed).toBe(true);
     expect(useNavigationStore.getState().activeWorkspaceId).toBeNull();
+  });
+
+  test("openWorkspaceWithPicker skips registration when folder picker is cancelled", async () => {
+    const queryClient = new QueryClient();
+    let registerCalls = 0;
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: async () => null,
+      },
+      agent: {
+        registerWorkspace: async (path) => {
+          registerCalls += 1;
+          return makeWorkspace({ id: "ws-cancelled", path });
+        },
+      },
+    });
+
+    const opened = await openWorkspaceWithPicker({ queryClient });
+    expect(opened).toBeNull();
+    expect(registerCalls).toBe(0);
   });
 
   test("removeWorkspaceFromList evicts owned active and archived threads, drafts, and invalidates scheduled tasks", async () => {
@@ -498,7 +522,7 @@ describe("workspaceCommands", () => {
 
   test("requestRemoveWorkspace removes empty workspaces immediately and stages confirmation when non-empty", async () => {
     const { requestRemoveWorkspace } = await import(
-      "@/features/shell/sidebar/Sidebar"
+      "@/features/shell/sidebar/useSidebarController"
     );
     const emptyWs = makeWorkspace({ id: "ws-empty", name: "empty" });
     const fullWs = makeWorkspace({ id: "ws-full", name: "full" });
@@ -671,5 +695,148 @@ describe("workspaceCommands", () => {
     expect(
       useDraftStore.getState().threadDrafts["t-arch-proj"],
     ).toBeUndefined();
+  });
+
+  test("scopes command busy state by entity so OS directory pickers and sibling workspace/thread actions never freeze unrelated Home composer", async () => {
+    const queryClient = new QueryClient();
+    const wsA = makeWorkspace({ id: "ws-a", path: "/repo/a", name: "a" });
+    const wsB = makeWorkspace({ id: "ws-b", path: "/repo/b", name: "b" });
+    const threadB = makeThread({ id: "t-b", workspaceId: "ws-b" });
+    queryClient.setQueryData(WORKSPACES_QUERY_KEY, [wsA, wsB]);
+    queryClient.setQueryData(THREADS_QUERY_KEY, [threadB]);
+
+    let resolvePicker!: (path: string | null) => void;
+    let resolveRelocate!: (ws: Workspace) => void;
+    let resolveRemoveB!: () => void;
+    let resolveRenameB!: (thread: Thread) => void;
+    let resolveCreateA!: (result: {
+      thread: Thread;
+      worktreeBootstrap: null;
+    }) => void;
+
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: () =>
+          new Promise<string | null>((resolve) => {
+            resolvePicker = resolve;
+          }),
+      },
+      agent: {
+        registerWorkspace: async (path) =>
+          makeWorkspace({ id: "ws-new", path, name: "new" }),
+        relocateWorkspace: () =>
+          new Promise<Workspace>((resolve) => {
+            resolveRelocate = resolve;
+          }),
+        removeWorkspace: () =>
+          new Promise<void>((resolve) => {
+            resolveRemoveB = resolve;
+          }),
+        renameThread: () =>
+          new Promise<Thread>((resolve) => {
+            resolveRenameB = resolve;
+          }),
+        createThread: () =>
+          new Promise((resolve) => {
+            resolveCreateA = resolve;
+          }),
+      },
+    });
+
+    // 1. OS directory picker open via openWorkspaceWithPicker does not mark ws-a busy.
+    const openPromise = openWorkspaceWithPicker({ queryClient });
+    expect(useWorkspaceCommandStore.getState().isScopeBusy("picker")).toBe(
+      true,
+    );
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(false);
+    resolvePicker(null);
+    await openPromise;
+    expect(useWorkspaceCommandStore.getState().isScopeBusy("picker")).toBe(
+      false,
+    );
+
+    // 2. Relocating ws-a: OS picker phase does not freeze ws-a; IPC relocate phase marks only ws-a busy.
+    const relocatePromise = relocateWorkspaceWithPicker("ws-a", {
+      queryClient,
+    });
+    expect(useWorkspaceCommandStore.getState().isScopeBusy("picker")).toBe(
+      true,
+    );
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(false);
+    resolvePicker("/repo/a-moved");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(true);
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-b")),
+    ).toBe(false);
+    resolveRelocate({ ...wsA, path: "/repo/a-moved" });
+    await relocatePromise;
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(false);
+
+    // 3. Removing ws-b or renaming a thread never marks ws-a busy.
+    const removeBPromise = removeWorkspaceFromList("ws-b", { queryClient });
+    const renameBPromise = renameWorkspaceThread("t-b", "Renamed", {
+      queryClient,
+    });
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-b")),
+    ).toBe(true);
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(threadCommandScope("t-b")),
+    ).toBe(true);
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(false);
+    resolveRemoveB();
+    resolveRenameB({ ...threadB, title: "Renamed" });
+    await Promise.all([removeBPromise, renameBPromise]);
+
+    // 4. Creating a thread in ws-a marks only ws-a busy, not ws-b.
+    const createPromise = createWorkspaceThread(
+      { workspace: wsA, instanceId: "claude" },
+      { queryClient },
+    );
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-a")),
+    ).toBe(true);
+    expect(
+      useWorkspaceCommandStore
+        .getState()
+        .isScopeBusy(workspaceCommandScope("ws-b")),
+    ).toBe(false);
+    resolveCreateA({
+      thread: makeThread({ id: "t-new-a", workspaceId: "ws-a" }),
+      worktreeBootstrap: null,
+    });
+    await createPromise;
+    expect(useWorkspaceCommandStore.getState().pendingCount).toBe(0);
+    expect(useWorkspaceCommandStore.getState().pendingByScope).toEqual({});
   });
 });

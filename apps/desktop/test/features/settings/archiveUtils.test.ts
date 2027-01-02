@@ -396,4 +396,78 @@ describe("archive filter and expansion helpers", () => {
     expect(firstUnassigned?.totalCount).toBe(3);
     expect(secondUnassigned?.totalCount).toBe(7);
   });
+
+  test("counts path-matched orphan archived threads into registered workspace filter options and merges Windows case/separator variants", () => {
+    const winAlpha: Workspace = { ...WS_ALPHA, path: "C:\\Repos\\Alpha" };
+    const winBeta: Workspace = { ...WS_BETA, path: "C:\\Repos\\Beta" };
+    const workspaceCounts = [
+      { workspaceId: "ws-alpha", count: 2 },
+      {
+        workspaceId: null,
+        executionRootPath: "c:/repos/alpha/",
+        count: 3,
+      },
+      {
+        workspaceId: null,
+        executionRootPath: "C:\\repos\\BETA\\",
+        count: 4,
+      },
+      {
+        workspaceId: null,
+        executionRootPath: "C:\\OldRepos\\LegacyApp",
+        count: 2,
+      },
+      {
+        workspaceId: null,
+        executionRootPath: "c:/oldrepos/legacyapp/",
+        count: 5,
+      },
+    ];
+
+    expect(
+      buildArchiveWorkspaceOptionsFromCounts(
+        [winAlpha, winBeta],
+        workspaceCounts,
+      ),
+    ).toEqual([
+      { id: "ws-alpha", name: "Alpha", available: true, count: 5 },
+      { id: "ws-beta", name: "Beta", available: false, count: 4 },
+    ]);
+
+    const groups = groupArchivedThreadsByWorkspace(
+      [winAlpha, winBeta],
+      [
+        makeArchivedThread({
+          id: "t-a-bound",
+          workspaceId: "ws-alpha",
+          workspace: winAlpha.path,
+        }),
+        makeArchivedThread({
+          id: "t-a-orphan",
+          workspaceId: null,
+          workspace: "c:/repos/alpha/",
+        }),
+        makeArchivedThread({
+          id: "t-legacy-1",
+          workspaceId: null,
+          workspace: "C:\\OldRepos\\LegacyApp",
+        }),
+        makeArchivedThread({
+          id: "t-legacy-2",
+          workspaceId: null,
+          workspace: "c:/oldrepos/legacyapp/",
+        }),
+      ],
+      "updatedAt",
+      workspaceCounts,
+    );
+    const alphaGroup = groups.find((g) => g.workspaceId === "ws-alpha");
+    expect(alphaGroup?.totalCount).toBe(5);
+    expect(alphaGroup?.threads).toHaveLength(2);
+
+    const legacyGroups = groups.filter((g) => g.workspaceId === null);
+    expect(legacyGroups).toHaveLength(1);
+    expect(legacyGroups[0]?.totalCount).toBe(7);
+    expect(legacyGroups[0]?.threads).toHaveLength(2);
+  });
 });

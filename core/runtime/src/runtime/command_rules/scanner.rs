@@ -1,6 +1,69 @@
 //! Low-level lexical scanners for redirection operators/operands and embedded
 //! command substitutions (`$(...)` and backticks) used by the command rule parser.
 
+/// Returns whether `chars[idx..]` combined with unquoted `current_token` forms an exact bare
+/// `2>&1` or `1>&2` stream merge after a command token (never matching file redirections).
+pub(super) fn match_bare_fd_merge(
+    chars: &[char],
+    idx: usize,
+    current_token: &str,
+    current_token_quoted: bool,
+    has_command_token: bool,
+) -> bool {
+    if current_token_quoted || !has_command_token {
+        return false;
+    }
+    let expected_target = match current_token {
+        "2" => '1',
+        "1" => '2',
+        _ => return false,
+    };
+    if chars.get(idx) != Some(&'>')
+        || chars.get(idx + 1) != Some(&'&')
+        || chars.get(idx + 2) != Some(&expected_target)
+    {
+        return false;
+    }
+    chars
+        .get(idx + 3)
+        .is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '|' | '&'))
+}
+
+/// Consumes a balanced Git ref modifier `{...}` (preceded by `@` or `^`, non-token-0, with no
+/// `,` or `..` brace expansion and only safe ref characters) into `current_token`.
+pub(super) fn consume_safe_git_brace_modifier(
+    chars: &[char],
+    start: usize,
+    current_token: &mut String,
+) -> Option<usize> {
+    if chars.get(start) != Some(&'{') {
+        return None;
+    }
+    let mut idx = start + 1;
+    let mut prev_dot = false;
+    while idx < chars.len() {
+        let ch = chars[idx];
+        if ch == '}' {
+            if matches!(chars.get(idx + 1), Some('>' | '<')) {
+                return None;
+            }
+            for &c in &chars[start..=idx] {
+                current_token.push(c);
+            }
+            return Some(idx + 1);
+        }
+        if ch == '.' && prev_dot {
+            return None;
+        }
+        if !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | ':' | '+' | '@')) {
+            return None;
+        }
+        prev_dot = ch == '.';
+        idx += 1;
+    }
+    None
+}
+
 /// Returns the character length of a POSIX/bash redirection operator starting at `idx`
 /// (`>`, `>>`, `>|`, `>&`, `<`, `<<`, `<<-`, `<<<`, `<>`, `<&`, `&>`, `&>>`).
 pub(super) fn redirection_operator_len(chars: &[char], idx: usize) -> usize {

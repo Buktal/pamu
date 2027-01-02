@@ -110,17 +110,55 @@ describe("resolveWorkspaceMarkdownTarget", () => {
     });
   });
 
-  test("rejects traversal escapes, .git metadata, out-of-workspace absolute paths, and unsafe schemes", () => {
+  test("allows nested .git/<file> read-only targets while rejecting bare .git dirs, NTFS aliases, traversal, and unsafe schemes", () => {
+    expect(resolveWorkspaceMarkdownTarget(".git/config", WIN_ROOT)).toEqual({
+      relativePath: ".git/config",
+      basename: "config",
+      explicitDirectory: false,
+    });
     expect(
-      resolveWorkspaceMarkdownTarget("../outside.ts", WIN_ROOT),
-    ).toBeNull();
-    expect(resolveWorkspaceMarkdownTarget(".git/config", WIN_ROOT)).toBeNull();
+      resolveWorkspaceMarkdownTarget(".git/hooks/pre-commit#L10", POSIX_ROOT),
+    ).toEqual({
+      relativePath: ".git/hooks/pre-commit",
+      basename: "pre-commit",
+      explicitDirectory: false,
+      line: 10,
+    });
     expect(
       resolveWorkspaceMarkdownTarget(
-        "C:\\Windows\\System32\\cmd.exe",
+        "C:\\workspace\\pamu\\.git\\HEAD",
         WIN_ROOT,
       ),
-    ).toBeNull();
+    ).toEqual({
+      relativePath: ".git/HEAD",
+      basename: "HEAD",
+      explicitDirectory: false,
+    });
+    expect(resolveInlineCodeFileTarget(".git/config", WIN_ROOT)).toMatchObject({
+      relativePath: ".git/config",
+      basename: "config",
+    });
+    expect(
+      resolveInlineCodeFileTarget(".git/hooks/pre-commit", POSIX_ROOT),
+    ).toMatchObject({
+      relativePath: ".git/hooks/pre-commit",
+      basename: "pre-commit",
+    });
+
+    for (const rejected of [
+      "../outside.ts",
+      ".git",
+      ".git/",
+      ".git/hooks/",
+      ".git./config",
+      ".git /config",
+      "GIT~1/config",
+      ".git:stream/config",
+      "../.git/config",
+      "C:\\Windows\\System32\\cmd.exe",
+    ]) {
+      expect(resolveWorkspaceMarkdownTarget(rejected, WIN_ROOT)).toBeNull();
+    }
     expect(
       resolveWorkspaceMarkdownTarget("file:///etc/passwd", POSIX_ROOT),
     ).toBeNull();

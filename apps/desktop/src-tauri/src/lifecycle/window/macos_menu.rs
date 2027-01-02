@@ -1,6 +1,94 @@
-//! Localized native macOS application menu bar assembly and live language switching.
+//! Localized native macOS application menu bar assembly, dynamic shortcut accelerator
+//! synchronization, and live language switching.
 
+use std::collections::BTreeMap;
+
+use pamu_agent_runtime::host_contracts::ShortcutBindingOverride;
 use tauri::AppHandle;
+
+/// Resolved native macOS menu accelerators for `open-settings`, `quit-app`, and `toggle-sidebar`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacOsMenuAccelerators {
+    pub settings: Option<String>,
+    pub quit: Option<String>,
+    pub toggle_sidebar: Option<String>,
+}
+
+/// Maps a canonical DOM key token stored in `ShortcutBindingOverride` to a Tauri/muda accelerator key.
+fn format_accelerator_key(key: &str) -> Option<String> {
+    if key.len() == 1 {
+        let ch = key.chars().next()?;
+        if ch.is_ascii_alphabetic() {
+            return Some(ch.to_ascii_uppercase().to_string());
+        }
+        if ch.is_ascii_digit() {
+            return Some(ch.to_string());
+        }
+        return match ch {
+            ',' | '.' | '/' | '=' | '-' | '[' | ']' | '\\' | ';' | '\'' | '`' => {
+                Some(ch.to_string())
+            }
+            ' ' => Some("Space".to_string()),
+            _ => None,
+        };
+    }
+    if key
+        .strip_prefix('F')
+        .and_then(|rest| rest.parse::<u8>().ok())
+        .is_some_and(|num| (1..=12).contains(&num))
+    {
+        return Some(key.to_string());
+    }
+    match key {
+        "ArrowUp" => Some("Up".to_string()),
+        "ArrowDown" => Some("Down".to_string()),
+        "ArrowLeft" => Some("Left".to_string()),
+        "ArrowRight" => Some("Right".to_string()),
+        "Enter" | "Backspace" | "Delete" | "Tab" | "Space" | "Home" | "End" | "PageUp"
+        | "PageDown" => Some(key.to_string()),
+        _ => None,
+    }
+}
+
+/// Formats one `ShortcutBindingOverride` into a Tauri/muda accelerator string.
+pub fn format_macos_menu_accelerator(binding: &ShortcutBindingOverride) -> Option<String> {
+    let key = format_accelerator_key(&binding.key)?;
+    let mut parts: Vec<&str> = Vec::with_capacity(4);
+    if binding.requires_mod {
+        parts.push("CmdOrCtrl");
+    }
+    if binding.requires_alt {
+        parts.push("Alt");
+    }
+    if binding.requires_shift {
+        parts.push("Shift");
+    }
+    parts.push(&key);
+    Some(parts.join("+"))
+}
+
+/// Resolves active native macOS menu accelerators from persisted overrides and recording pause state.
+pub fn resolve_macos_menu_accelerators(
+    overrides: &BTreeMap<String, ShortcutBindingOverride>,
+    paused: bool,
+) -> MacOsMenuAccelerators {
+    if paused {
+        return MacOsMenuAccelerators {
+            settings: None,
+            quit: None,
+            toggle_sidebar: None,
+        };
+    }
+    let resolve_item = |id: &str, default_accel: &str| match overrides.get(id) {
+        Some(binding) => format_macos_menu_accelerator(binding),
+        None => Some(default_accel.to_string()),
+    };
+    MacOsMenuAccelerators {
+        settings: resolve_item("open-settings", "CmdOrCtrl+,"),
+        quit: resolve_item("quit-app", "CmdOrCtrl+Q"),
+        toggle_sidebar: resolve_item("toggle-sidebar", "CmdOrCtrl+B"),
+    }
+}
 
 /// Localized labels for the native macOS application menu bar.
 #[cfg(target_os = "macos")]
@@ -45,6 +133,7 @@ fn macos_menu_labels(english: bool) -> MacOsMenuLabels {
 fn build_macos_app_submenu(
     app: &AppHandle,
     labels: &MacOsMenuLabels,
+    accelerators: &MacOsMenuAccelerators,
     quit_action_id: &str,
 ) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     use pamu_agent_runtime::host_contracts::MenuAction;
@@ -62,9 +151,15 @@ fn build_macos_app_submenu(
         MenuAction::OpenSettings.as_str(),
         labels.settings,
         true,
-        Some("CmdOrCtrl+,"),
+        accelerators.settings.as_deref(),
     )?;
-    let quit = MenuItem::with_id(app, quit_action_id, labels.quit, true, Some("CmdOrCtrl+Q"))?;
+    let quit = MenuItem::with_id(
+        app,
+        quit_action_id,
+        labels.quit,
+        true,
+        accelerators.quit.as_deref(),
+    )?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let hide = PredefinedMenuItem::hide(app, None)?;
@@ -104,6 +199,7 @@ fn build_macos_edit_submenu(
 fn build_macos_view_submenu(
     app: &AppHandle,
     labels: &MacOsMenuLabels,
+    accelerators: &MacOsMenuAccelerators,
 ) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
     use pamu_agent_runtime::host_contracts::MenuAction;
     use tauri::menu::{MenuItem, Submenu};
@@ -113,7 +209,7 @@ fn build_macos_view_submenu(
         MenuAction::ToggleSidebar.as_str(),
         labels.toggle_sidebar,
         true,
-        Some("CmdOrCtrl+B"),
+        accelerators.toggle_sidebar.as_deref(),
     )?;
     Submenu::with_items(app, labels.view, true, &[&toggle])
 }
@@ -131,21 +227,45 @@ fn build_macos_window_submenu(
     Submenu::with_items(app, window_label, true, &[&minimize, &close_window])
 }
 
-/// Builds the localized native macOS application menu bar.
+/// Builds the localized native macOS application menu bar with resolved shortcut accelerators.
 #[cfg(target_os = "macos")]
 fn build_macos_menu(
     app: &AppHandle,
     english: bool,
+    accelerators: &MacOsMenuAccelerators,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::Menu;
     const ACTION_QUIT: &str = "quit-app";
 
     let labels = macos_menu_labels(english);
-    let app_menu = build_macos_app_submenu(app, &labels, ACTION_QUIT)?;
+    let app_menu = build_macos_app_submenu(app, &labels, accelerators, ACTION_QUIT)?;
     let edit_menu = build_macos_edit_submenu(app, labels.edit)?;
-    let view_menu = build_macos_view_submenu(app, &labels)?;
+    let view_menu = build_macos_view_submenu(app, &labels, accelerators)?;
     let window_menu = build_macos_window_submenu(app, labels.window)?;
     Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
+}
+
+/// Builds the native macOS menu reflecting current settings language, shortcut overrides, and recording state.
+#[cfg(target_os = "macos")]
+fn build_current_macos_menu(
+    app: &AppHandle,
+    paused: bool,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::Manager;
+
+    use crate::{host::DesktopHost, host_store::settings::resolve_is_english};
+
+    let host = app.state::<DesktopHost>();
+    let (language, overrides) = host
+        .services()
+        .map(|services| {
+            let current = services.settings.current();
+            (current.language, current.shortcut_overrides)
+        })
+        .unwrap_or_default();
+    let english = resolve_is_english(language);
+    let accelerators = resolve_macos_menu_accelerators(&overrides, paused);
+    build_macos_menu(app, english, &accelerators)
 }
 
 /// Installs the native macOS menu bar (including standard Edit shortcuts) and forwards actions to the main window.
@@ -155,20 +275,12 @@ pub(in crate::lifecycle) fn install_macos_menu(app: &AppHandle) {
     use tauri::Manager;
     use tauri_specta::Event;
 
-    use crate::{
-        host::DesktopHost, host_store::settings::resolve_is_english, ipc::events::MenuActionEvent,
-        lifecycle::exit,
-    };
+    use crate::{host::DesktopHost, ipc::events::MenuActionEvent, lifecycle::exit};
 
     use super::builder::MAIN_WINDOW;
 
-    let language = app
-        .state::<DesktopHost>()
-        .services()
-        .map(|services| services.settings.current().language)
-        .unwrap_or_default();
-    let english = resolve_is_english(language);
-    let Ok(menu) = build_macos_menu(app, english) else {
+    let paused = app.state::<DesktopHost>().is_shortcut_recording();
+    let Ok(menu) = build_current_macos_menu(app, paused) else {
         return;
     };
     if app.set_menu(menu).is_ok() {
@@ -190,14 +302,14 @@ pub(in crate::lifecycle) fn install_macos_menu(app: &AppHandle) {
     }
 }
 
-/// Replaces the native macOS menu bar labels in place after a user language preference change.
+/// Rebuilds the native macOS menu bar in place after language, shortcut-override, or recording-state changes.
 #[cfg(target_os = "macos")]
-pub(crate) fn refresh_macos_menu_language(app: &AppHandle, english: bool) {
-    if let Ok(menu) = build_macos_menu(app, english) {
+pub(crate) fn refresh_macos_menu(app: &AppHandle, paused: bool) {
+    if let Ok(menu) = build_current_macos_menu(app, paused) {
         let _ = app.set_menu(menu);
     }
 }
 
 /// No-op on non-macOS hosts that do not install a global top menu bar.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn refresh_macos_menu_language(_app: &AppHandle, _english: bool) {}
+pub(crate) fn refresh_macos_menu(_app: &AppHandle, _paused: bool) {}

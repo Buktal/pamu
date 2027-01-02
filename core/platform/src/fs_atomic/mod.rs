@@ -13,6 +13,8 @@ use std::{
 
 use crate::paths::is_symlink_or_name_surrogate;
 
+#[cfg(windows)]
+pub use self::contained::windows_ancestor_pin_share_mode;
 pub use self::contained::{
     ContainedAtomicWriteError, ContainedFileReadError, inspect_regular_file_metadata_contained,
     read_bounded_regular_file_contained, read_bounded_regular_file_contained_with_metadata,
@@ -213,9 +215,14 @@ pub(super) fn open_regular_file_no_follow(
             return Err(BoundedFileReadError::NotRegularFile);
         }
         if (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            if crate::paths::query_windows_handle_is_name_surrogate(&file)
-                .map_err(BoundedFileReadError::Io)?
-            {
+            let is_surrogate = match crate::paths::query_windows_handle_is_name_surrogate(&file) {
+                Ok(flag) => flag,
+                Err(err) if crate::paths::should_fallback_wsl_reparse_attr_query(path, &err) => {
+                    fs::read_link(path).is_ok()
+                }
+                Err(err) => return Err(BoundedFileReadError::Io(err)),
+            };
+            if is_surrogate {
                 return Err(BoundedFileReadError::NotRegularFile);
             }
             // Transparent non-surrogate reparse points (OneDrive, CompactOS, ProjFS, Dedup) must

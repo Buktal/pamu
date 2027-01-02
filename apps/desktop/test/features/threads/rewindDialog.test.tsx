@@ -35,7 +35,12 @@ import {
   evaluateRewindAvailability,
   RewindDialogBody,
 } from "@/features/threads/rewind";
-import { canSubmitRewind } from "@/features/threads/rewind/rewindModel";
+import { rewindDialogStore } from "@/features/threads/rewind/rewindDialogStore";
+import {
+  canSubmitRewind,
+  shouldSkipRewindDialogForTurn,
+} from "@/features/threads/rewind/rewindModel";
+import { openTurnRewindOrLoadPrompt } from "@/features/threads/rewind/useThreadRewindHandlers";
 import {
   applyEditAndResendToComposer,
   clearPendingChildThreadComposerHydrations,
@@ -819,8 +824,11 @@ describe("Unified non-destructive rewind workflow", () => {
     const store = createRewindDialogStore();
     store.getState().openDialog({
       thread: makeThread(),
-      turns: [makeTurn("turn-1", "edits", true)],
-      targetTurnId: "turn-1",
+      turns: [
+        makeTurn("turn-1", "initial question", false),
+        makeTurn("turn-2", "edits", true),
+      ],
+      targetTurnId: "turn-2",
       targetTurnSource: SAMPLE_SOURCE,
       workspace: makeWorkspace(true),
       executionRoot: EXECUTION_ROOT,
@@ -831,6 +839,189 @@ describe("Unified non-destructive rewind workflow", () => {
     expect(store.getState().mode).toBe("files_only");
     expect(store.getState().scope).toBe("turn");
     store.getState().closeDialog();
+  });
+
+  test("allows turn-1 rewind without fork capabilities or native session", () => {
+    const thread = makeThread({ nativeSessionId: null });
+    const turns = [makeTurn("turn-1", "First turn", false)];
+    const noForkCaps = {
+      textStreaming: true,
+      interrupt: true,
+      forkSession: false,
+      forkAtTurn: false,
+    } as ProviderCapabilities;
+
+    const availability = evaluateRewindAvailability({
+      thread,
+      turns,
+      targetTurnId: "turn-1",
+      workspace: makeWorkspace(false),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: noForkCaps,
+      hasActiveWork: false,
+    });
+    expect(availability.isFirstTurn).toBe(true);
+    expect(availability.conversationAllowed).toBe(true);
+    expect(availability.conversationUnavailableReason).toBeNull();
+    expect(availability.defaultMode).toBe("conversation_only");
+    expect(shouldSkipRewindDialogForTurn(availability, true)).toBe(false);
+  });
+
+  test("allows historical completed turn rewind while a later turn is running without unblocking running turn or file restore", () => {
+    const runningTurn = {
+      ...makeTurn("turn-3", "Active work", false),
+      status: "running",
+      completedAt: null,
+    } as unknown as Turn;
+    const turns = [
+      makeTurn("turn-1", "First", false),
+      makeTurn("turn-2", "Second", true),
+      runningTurn,
+    ];
+
+    const turn1Avail = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns,
+      targetTurnId: "turn-1",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(false),
+      hasActiveWork: true,
+    });
+    expect(turn1Avail.conversationAllowed).toBe(true);
+    expect(turn1Avail.filesAllowed).toBe(false);
+    expect(turn1Avail.filesUnavailableReason).toBe("active_turn");
+    expect(turn1Avail.defaultMode).toBe("conversation_only");
+
+    const turn2Avail = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns,
+      targetTurnId: "turn-2",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: true,
+    });
+    expect(turn2Avail.conversationAllowed).toBe(true);
+    expect(turn2Avail.filesAllowed).toBe(false);
+    expect(turn2Avail.filesUnavailableReason).toBe("active_turn");
+    expect(turn2Avail.defaultMode).toBe("conversation_only");
+
+    const runningTargetAvail = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns,
+      targetTurnId: "turn-3",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: true,
+    });
+    expect(runningTargetAvail.conversationAllowed).toBe(false);
+    expect(runningTargetAvail.conversationUnavailableReason).toBe(
+      "active_turn",
+    );
+  });
+
+  test("skips RewindDialog directly to onLoadPromptOnly when neither conversation nor file rewind is available", () => {
+    rewindDialogStore.getState().reset();
+    const loadedPrompts: EditAndResendSource[] = [];
+    const turns = [
+      makeTurn("turn-1", "Initial", false),
+      makeTurn("turn-2", "Follow-up", false),
+    ];
+
+    // Turn 2 without forkAtTurn and without checkpoints skips dialog straight to composer handler.
+    const skipped = openTurnRewindOrLoadPrompt({
+      thread: makeThread(),
+      turns,
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(false),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(false),
+      hasActiveWork: false,
+      composerEditable: true,
+      onLoadPromptOnly: (src) => loadedPrompts.push(src),
+    });
+    expect(skipped).toBe("load_prompt");
+    expect(loadedPrompts).toEqual([SAMPLE_SOURCE]);
+    expect(rewindDialogStore.getState().open).toBe(false);
+
+    // Turn 1 without forkAtTurn still supports clean child rewind, so the dialog opens.
+    const opened = openTurnRewindOrLoadPrompt({
+      thread: makeThread(),
+      turns,
+      targetTurnId: "turn-1",
+      targetTurnSource: { ...SAMPLE_SOURCE, turnId: "turn-1" },
+      workspace: makeWorkspace(false),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(false),
+      hasActiveWork: false,
+      composerEditable: true,
+      onLoadPromptOnly: (src) => loadedPrompts.push(src),
+    });
+    expect(opened).toBe("dialog");
+    expect(rewindDialogStore.getState().open).toBe(true);
+    expect(loadedPrompts).toHaveLength(1);
+    rewindDialogStore.getState().reset();
+  });
+
+  test("isolates rewind dialog restore locks by normalized executionRoot", () => {
+    const store = createRewindDialogStore();
+    const baseInput = {
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    };
+
+    const otherRootToken = checkpointRestoreDialogStore
+      .getState()
+      .acquireRestoreLock({
+        threadId: "other-thread",
+        turnId: "other-turn",
+        executionRoot: "/tmp/other-repo",
+      });
+    expect(otherRootToken).not.toBeNull();
+    try {
+      store.getState().openDialog(baseInput);
+      expect(store.getState().target).toBe("current_root");
+      expect(store.getState().availability?.filesAllowed).toBe(true);
+      store.getState().closeDialog();
+    } finally {
+      if (otherRootToken) {
+        checkpointRestoreDialogStore
+          .getState()
+          .releaseRestoreLock(otherRootToken);
+      }
+    }
+
+    const sameRootToken = checkpointRestoreDialogStore
+      .getState()
+      .acquireRestoreLock({
+        threadId: "sibling-thread",
+        turnId: "sibling-turn",
+        executionRoot: `${EXECUTION_ROOT}/`,
+      });
+    expect(sameRootToken).not.toBeNull();
+    try {
+      store.getState().openDialog(baseInput);
+      expect(store.getState().target).toBe("new_worktree");
+      expect(store.getState().availability?.filesUnavailableReason).toBe(
+        "restore_in_progress",
+      );
+      store.getState().closeDialog();
+    } finally {
+      if (sameRootToken) {
+        checkpointRestoreDialogStore
+          .getState()
+          .releaseRestoreLock(sameRootToken);
+      }
+    }
   });
 
   test("round13: allows new_worktree rewind submission and hides blocked alert when preview is blocked only by restore_in_progress", () => {

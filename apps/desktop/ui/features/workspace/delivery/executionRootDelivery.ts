@@ -150,9 +150,9 @@ export async function handoffFromPushToPullRequest(): Promise<void> {
   await openPullRequestAction({ preferStatusPopover });
 }
 
-// Closes `GitPullRequestDialog` and continues directly into `GitPushDialog` to push first.
+// Closes `GitPullRequestDialog` while preserving its draft and hands off directly to `GitPushDialog`.
 export async function handoffFromPullRequestToPush(): Promise<void> {
-  pullRequestStore.getState().closePullRequestDialog();
+  pullRequestStore.getState().closePullRequestDialog({ preserveDraft: true });
   await gitWorkflowStore.getState().openPushDialog();
 }
 

@@ -21,7 +21,7 @@ use pamu_adapter_acp::{
 
 use crate::{
     auth, catalog,
-    discovery::locate_agy,
+    discovery::locate_agy_for_launch,
     env,
     profile::{
         self, load_model_catalog_cache, load_runtime_modes, resolve_profile_dir,
@@ -92,22 +92,18 @@ impl AcpFlavor for AntigravityFlavor {
         std::borrow::Cow::Owned(escape_antigravity_slash_triggers(handoff))
     }
 
-    /// Resolves the `agy` executable, isolated profile, temp guard, and scrubbed environment.
+    /// Resolves the `agy` executable, isolated profile, and narrowed environment for live sessions
+    /// without overwriting host `TEMP`/`TMP`/`TMPDIR`.
     fn resolve_command(
         &self,
         launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError> {
-        let executable = locate_agy(&launch.spec)?;
+        let executable = locate_agy_for_launch(launch)?;
         if let Some(data_dir) = launch.runtime.data_dir.as_deref() {
             sweep_stale_run_temp_dirs(data_dir);
         }
         let profile_dir = profile::prepare_profile_dir(launch)?;
-        let temp_guard = profile::RunTempGuard::create(
-            launch.runtime.data_dir.as_deref(),
-            launch.effective_instance_id(),
-        )?;
-        let (env_remove, env_set) =
-            env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+        let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, None);
         Ok(ResolvedAcpCommand {
             executable,
             args: vec![
@@ -117,22 +113,24 @@ impl AcpFlavor for AntigravityFlavor {
             ],
             env_set,
             env_remove,
-            temp_guard: Some(Arc::new(temp_guard)),
+            temp_guard: None,
         })
     }
 
     /// Probes Antigravity readiness using the fingerprint version cache and local auth inspection.
     fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
-            let spec_for_locate = launch.spec.clone();
-            let executable = match tokio::task::spawn_blocking(move || locate_agy(&spec_for_locate))
-                .await
-                .unwrap_or_else(|err| {
-                    Err(pamu_adapter_support::failure::CliProbeError {
-                        kind: pamu_provider_api::ProviderUnavailableKind::Other,
-                        message: format!("Antigravity locate task failed: {err}"),
-                    })
-                }) {
+            let launch_for_locate = launch.clone();
+            let executable = match tokio::task::spawn_blocking(move || {
+                locate_agy_for_launch(&launch_for_locate)
+            })
+            .await
+            .unwrap_or_else(|err| {
+                Err(pamu_adapter_support::failure::CliProbeError {
+                    kind: pamu_provider_api::ProviderUnavailableKind::Other,
+                    message: format!("Antigravity locate task failed: {err}"),
+                })
+            }) {
                 Ok(path) => path,
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
@@ -316,16 +314,21 @@ fn is_slash_trigger_boundary(text: &str, slash_idx: usize) -> bool {
 async fn probe_usage_windows(
     launch: &ResolvedProviderLaunch,
 ) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
-    let executable = locate_agy(&launch.spec).ok()?;
+    let executable = locate_agy_for_launch(launch).ok()?;
     let temp_guard = profile::RunTempGuard::create(
         launch.runtime.data_dir.as_deref(),
         &format!("usage-{}", launch.effective_instance_id()),
     )
     .ok()?;
     let profile_dir = resolve_profile_dir(launch);
-    let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+    let (env_remove, env_set) =
+        env::build_antigravity_env(launch, &profile_dir, Some(temp_guard.path()));
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
     let result = async {
-        let mut command = process::cli_command(&executable).ok()?;
+        let mut command = process::cli_command_with_path(&executable, instance_path).ok()?;
         command
             .args(["usage", "--json", "--gemini-dir"])
             .arg(&profile_dir);
@@ -441,10 +444,11 @@ fn catalog_cache_target(
 }
 
 /// Probes `agy --version` using the fingerprint cache, short isolated temp directory,
-/// scrubbed environment, and 12-second cold-unpack budget.
+/// scrubbed environment, optional instance `PATH`, and 12-second cold-unpack budget.
 pub async fn probe_antigravity_executable_version(
     executable: &Path,
     data_dir: Option<&Path>,
+    instance_path_env: Option<&std::ffi::OsStr>,
 ) -> Result<String, CliProbeError> {
     let exe_owned = executable.to_path_buf();
     let resolved_exe = tokio::task::spawn_blocking(move || {
@@ -460,6 +464,14 @@ pub async fn probe_antigravity_executable_version(
         provider_config: None,
     });
     launch.runtime.data_dir = data_dir.map(Path::to_path_buf);
+    if let Some(path_env) = instance_path_env.and_then(std::ffi::OsStr::to_str)
+        && !path_env.trim().is_empty()
+    {
+        launch
+            .runtime
+            .environment
+            .push(("PATH".into(), path_env.to_string()));
+    }
     probe_version_with_cache(&resolved_exe, &launch).await
 }
 
@@ -500,9 +512,14 @@ async fn probe_version_cold(
         &format!("probe-{}", launch.effective_instance_id()),
     )?;
     let profile_dir = resolve_profile_dir(launch);
-    let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+    let (env_remove, env_set) =
+        env::build_antigravity_env(launch, &profile_dir, Some(temp_guard.path()));
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
     let result = async {
-        let mut command = process::cli_command(executable)?;
+        let mut command = process::cli_probe_command_with_path(executable, instance_path)?;
         for key in &env_remove {
             command.env_remove(key);
         }

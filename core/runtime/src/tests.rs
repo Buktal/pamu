@@ -51,6 +51,10 @@ fn workspace_file_errors_map_to_stable_codes_and_sanitized_summaries() {
             WorkspaceFileError::EntryUnreadable.into(),
             CommandFailureCode::WorkspaceEntryUnreadable,
         ),
+        (
+            WorkspaceFileError::TrashUnavailable.into(),
+            CommandFailureCode::TrashUnavailable,
+        ),
     ]);
 }
 

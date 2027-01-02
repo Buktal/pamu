@@ -24,6 +24,7 @@ export type ClassifiedFilePreview =
       lineCount: number;
       truncated: boolean;
       editable: boolean;
+      encoding: string | null;
       limitBytes: number;
       extension: string | null;
       highLineMode: boolean;
@@ -36,6 +37,7 @@ export type ClassifiedFilePreview =
       lineCount: number;
       truncated: boolean;
       editable: boolean;
+      encoding: string | null;
       limitBytes: number;
       extension: string;
       defaultMode: PreviewViewMode;
@@ -48,6 +50,7 @@ export type ClassifiedFilePreview =
       lineCount: number;
       truncated: boolean;
       editable: boolean;
+      encoding: string | null;
       limitBytes: number;
       safeDataUrl: string | null;
       defaultMode: PreviewViewMode;
@@ -159,6 +162,7 @@ export function classifyWorkspaceFilePreview(
   }
 
   const ext = resolveExtension(preview.extension, preview.relativePath);
+  const encoding = preview.encoding ?? null;
   if (ext && MARKDOWN_EXTENSIONS.has(ext)) {
     return {
       kind: "markdown",
@@ -168,6 +172,7 @@ export function classifyWorkspaceFilePreview(
       lineCount: preview.lineCount,
       truncated: preview.truncated,
       editable: preview.editable,
+      encoding,
       limitBytes: preview.limitBytes,
       extension: ext,
       defaultMode: preview.truncated ? "source" : "rendered",
@@ -186,6 +191,7 @@ export function classifyWorkspaceFilePreview(
       lineCount: preview.lineCount,
       truncated: preview.truncated,
       editable: preview.editable,
+      encoding,
       limitBytes: preview.limitBytes,
       safeDataUrl,
       defaultMode: preview.truncated ? "source" : "rendered",
@@ -200,6 +206,7 @@ export function classifyWorkspaceFilePreview(
     lineCount: preview.lineCount,
     truncated: preview.truncated,
     editable: preview.editable,
+    encoding,
     limitBytes: preview.limitBytes,
     extension: ext,
     highLineMode: preview.lineCount > highLineThreshold,

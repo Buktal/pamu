@@ -3,26 +3,16 @@
 //! Enforces strict URL validation, bounded timeouts and body sizes, JSON model-payload verification,
 //! and zero raw API key leakage across `Debug` output and error messages.
 
-use std::{
-    collections::HashSet, error::Error as _, fmt, net::SocketAddr, sync::Arc, time::Duration,
-};
+use std::fmt;
 
-use pamu_platform::http::{
-    BoundedHttpError, build_no_redirect_http_client_with_dns_resolver, is_loopback_url,
-    read_bounded_response,
-};
-use pamu_provider_api::{
-    ModelInfo, ProviderAuthStatus, ProviderError, lookup_env_non_empty,
-    redaction::redact_secrets_with_values,
-};
-use serde_json::Value;
+use pamu_platform::http::is_loopback_url;
+use pamu_provider_api::{ProviderError, lookup_env_non_empty};
 use url::Url;
 
-/// Bounded timeout for one API-key endpoint connection or model-list probe.
-const API_ENDPOINT_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Maximum response body size read from `/models` or `/v1/models` (2 MiB).
-const API_ENDPOINT_MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+pub use super::endpoint_probe::{
+    probe_api_endpoint_auth, probe_api_endpoint_models, probe_api_endpoints_auth,
+    probe_api_endpoints_models,
+};
 
 /// Default official Anthropic API base URL.
 const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
@@ -35,6 +25,45 @@ const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 
 /// Default DeepSeek OpenAI-compatible API base URL.
 const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
+
+/// Canonical `(api_key_env, base_url_env)` pairs supported by Pamu's API Key endpoint resolver.
+/// Verified against `apps/desktop/ui/features/providers/config/providerPresets.ts` in automated tests.
+pub const API_ENDPOINT_ENV_PAIRS: &[(&str, &str)] = &[
+    ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+    ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"),
+    ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    ("OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"),
+    ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
+];
+
+/// Static descriptor for one OpenAI-compatible provider slot in multi-provider instances.
+struct OpenAiSlotSpec {
+    api_key_env: &'static str,
+    base_url_env: &'static str,
+    default_base_url: &'static str,
+    model_prefix: &'static str,
+}
+
+const MULTI_PROVIDER_OPENAI_SLOTS: &[OpenAiSlotSpec] = &[
+    OpenAiSlotSpec {
+        api_key_env: "OPENAI_API_KEY",
+        base_url_env: "OPENAI_BASE_URL",
+        default_base_url: DEFAULT_OPENAI_BASE_URL,
+        model_prefix: "openai",
+    },
+    OpenAiSlotSpec {
+        api_key_env: "OPENROUTER_API_KEY",
+        base_url_env: "OPENROUTER_BASE_URL",
+        default_base_url: DEFAULT_OPENROUTER_BASE_URL,
+        model_prefix: "openrouter",
+    },
+    OpenAiSlotSpec {
+        api_key_env: "DEEPSEEK_API_KEY",
+        base_url_env: "DEEPSEEK_BASE_URL",
+        default_base_url: DEFAULT_DEEPSEEK_BASE_URL,
+        model_prefix: "deepseek",
+    },
+];
 
 /// Wire protocol spoken by a configured API-key endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +142,7 @@ pub(crate) const MAX_API_DISCOVERED_MODELS: usize = 2_000;
 
 /// Returns true when `ip` is link-local, unspecified, or cloud-metadata SSRF target,
 /// while keeping loopback and RFC 1918 private LAN addresses allowed for local inference servers.
-fn is_blocked_api_ip(ip: std::net::IpAddr) -> bool {
+pub(super) fn is_blocked_api_ip(ip: std::net::IpAddr) -> bool {
     const ALIBABA_IMDS_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(100, 100, 100, 200);
     const AZURE_WIRESERVER_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(168, 63, 129, 16);
     const AWS_IMDS_V6: std::net::Ipv6Addr =
@@ -261,6 +290,7 @@ pub fn build_models_endpoint_url(
 
 /// Resolves a Claude instance's API-key endpoint when `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 /// or `ANTHROPIC_BASE_URL` is configured on the instance; returns `None` in official login mode.
+/// Permits keyless access when `ANTHROPIC_BASE_URL` points to a loopback address (e.g. Ollama).
 pub fn resolve_claude_api_endpoint(
     environment: &[(String, String)],
 ) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
@@ -270,16 +300,24 @@ pub fn resolve_claude_api_endpoint(
     if api_key.is_none() && auth_token.is_none() && base_url_raw.is_none() {
         return None;
     }
-    let (api_key_env, key_value, use_bearer) = match (api_key, auth_token) {
-        (Some(val), _) => ("ANTHROPIC_API_KEY", val, false),
-        (None, Some(val)) => ("ANTHROPIC_AUTH_TOKEN", val, true),
-        (None, None) => return Some(Err(ApiEndpointError::MissingApiKey)),
-    };
     let parsed_base =
         match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_ANTHROPIC_BASE_URL)) {
             Ok(url) => url,
             Err(err) => return Some(Err(err)),
         };
+    let (api_key_env, key_value, use_bearer, auth_label) = match (api_key, auth_token) {
+        (Some(val), _) => ("ANTHROPIC_API_KEY", val.trim(), false, "Anthropic API Key"),
+        (None, Some(val)) => (
+            "ANTHROPIC_AUTH_TOKEN",
+            val.trim(),
+            true,
+            "Anthropic API Key",
+        ),
+        (None, None) if is_loopback_url(&parsed_base) => {
+            ("ANTHROPIC_BASE_URL", "", false, "Local API Endpoint")
+        }
+        (None, None) => return Some(Err(ApiEndpointError::MissingApiKey)),
+    };
     let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::Anthropic) {
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
@@ -287,11 +325,49 @@ pub fn resolve_claude_api_endpoint(
     Some(Ok(ConfiguredApiEndpoint {
         protocol: ApiProtocol::Anthropic,
         api_key_env: api_key_env.to_string(),
-        api_key: key_value.trim().to_string(),
+        api_key: key_value.to_string(),
         models_url,
-        auth_label: "Anthropic API Key".to_string(),
+        auth_label: auth_label.to_string(),
         model_prefix: None,
         use_bearer_for_anthropic: use_bearer,
+    }))
+}
+
+/// Resolves one OpenAI-compatible provider slot, allowing keyless access for loopback base URLs.
+fn resolve_openai_slot(
+    environment: &[(String, String)],
+    api_key_env: &str,
+    base_url_env: &str,
+    default_base_url: &str,
+    auth_label: &str,
+    model_prefix: Option<&'static str>,
+) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
+    let api_key = lookup_env_non_empty(environment, api_key_env);
+    let base_url_raw = lookup_env_non_empty(environment, base_url_env);
+    if api_key.is_none() && base_url_raw.is_none() {
+        return None;
+    }
+    let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(default_base_url)) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    let (key_value, label) = match api_key {
+        Some(val) => (val.trim().to_string(), auth_label.to_string()),
+        None if is_loopback_url(&parsed_base) => (String::new(), "Local API Endpoint".to_string()),
+        None => return Some(Err(ApiEndpointError::MissingApiKey)),
+    };
+    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
+        Ok(url) => url,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(Ok(ConfiguredApiEndpoint {
+        protocol: ApiProtocol::OpenAi,
+        api_key_env: api_key_env.to_string(),
+        api_key: key_value,
+        models_url,
+        auth_label: label,
+        model_prefix,
+        use_bearer_for_anthropic: false,
     }))
 }
 
@@ -300,341 +376,75 @@ pub fn resolve_claude_api_endpoint(
 pub fn resolve_codex_api_endpoint(
     environment: &[(String, String)],
 ) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
-    let api_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
-    let base_url_raw = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
-    if api_key.is_none() && base_url_raw.is_none() {
-        return None;
-    }
-    let Some(key_value) = api_key else {
-        return Some(Err(ApiEndpointError::MissingApiKey));
-    };
-    let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_OPENAI_BASE_URL)) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
-    };
-    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
-    };
-    Some(Ok(ConfiguredApiEndpoint {
-        protocol: ApiProtocol::OpenAi,
-        api_key_env: "OPENAI_API_KEY".to_string(),
-        api_key: key_value.trim().to_string(),
-        models_url,
-        auth_label: "OpenAI API Key".to_string(),
-        model_prefix: None,
-        use_bearer_for_anthropic: false,
-    }))
+    resolve_openai_slot(
+        environment,
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        DEFAULT_OPENAI_BASE_URL,
+        "OpenAI API Key",
+        None,
+    )
 }
 
-/// Resolves an OpenCode or Pi instance's API-key endpoint when managed API credentials or Base URLs
-/// are configured on the instance; returns `None` when relying on local `auth.json` / CLI defaults.
-pub fn resolve_multi_provider_api_endpoint(
+/// Resolves all configured API-key or keyless-loopback endpoints for a multi-provider instance
+/// (OpenCode, Pi) without short-circuiting secondary providers. Returns `Ok(vec![])` when relying
+/// strictly on local `auth.json` / CLI defaults.
+pub fn resolve_multi_provider_api_endpoints(
     environment: &[(String, String)],
     prefix_models: bool,
-) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
-    let anthropic_url = lookup_env_non_empty(environment, "ANTHROPIC_BASE_URL");
-    let anthropic_key = lookup_env_non_empty(environment, "ANTHROPIC_API_KEY");
-    let anthropic_token = lookup_env_non_empty(environment, "ANTHROPIC_AUTH_TOKEN");
-    let openai_url = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
-    let openai_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
-    let openrouter_key = lookup_env_non_empty(environment, "OPENROUTER_API_KEY");
-    let deepseek_key = lookup_env_non_empty(environment, "DEEPSEEK_API_KEY");
+) -> Result<Vec<ConfiguredApiEndpoint>, ApiEndpointError> {
+    let mut resolved = Vec::new();
+    let mut first_invalid_url: Option<ApiEndpointError> = None;
+    let mut saw_missing_key = false;
 
-    let has_anthropic_cred = anthropic_key.is_some() || anthropic_token.is_some();
-    let has_anthropic = anthropic_url.is_some() || has_anthropic_cred;
-    let has_openai_cred =
-        openai_key.is_some() || openrouter_key.is_some() || deepseek_key.is_some();
-    let has_openai = openai_url.is_some() || has_openai_cred;
-
-    if !has_anthropic && !has_openai {
-        return None;
-    }
-
-    if has_anthropic_cred || (has_anthropic && !has_openai_cred) {
-        return resolve_claude_api_endpoint(environment).map(|res| {
-            res.map(|mut ep| {
+    if let Some(anthropic_res) = resolve_claude_api_endpoint(environment) {
+        match anthropic_res {
+            Ok(mut ep) => {
                 if prefix_models {
                     ep.model_prefix = Some("anthropic");
                 }
-                ep
-            })
-        });
-    }
-
-    let (api_key_env, key_value, resolved_base, prefix) = if let Some(val) = openai_key {
-        (
-            "OPENAI_API_KEY",
-            val,
-            openai_url.unwrap_or(DEFAULT_OPENAI_BASE_URL),
-            "openai",
-        )
-    } else if let Some(val) = openrouter_key {
-        (
-            "OPENROUTER_API_KEY",
-            val,
-            lookup_env_non_empty(environment, "OPENROUTER_BASE_URL")
-                .unwrap_or(DEFAULT_OPENROUTER_BASE_URL),
-            "openrouter",
-        )
-    } else if let Some(val) = deepseek_key {
-        (
-            "DEEPSEEK_API_KEY",
-            val,
-            lookup_env_non_empty(environment, "DEEPSEEK_BASE_URL")
-                .unwrap_or(DEFAULT_DEEPSEEK_BASE_URL),
-            "deepseek",
-        )
-    } else {
-        return Some(Err(ApiEndpointError::MissingApiKey));
-    };
-
-    let parsed_base = match validate_api_base_url(resolved_base) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
-    };
-    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
-    };
-    Some(Ok(ConfiguredApiEndpoint {
-        protocol: ApiProtocol::OpenAi,
-        api_key_env: api_key_env.to_string(),
-        api_key: key_value.trim().to_string(),
-        models_url,
-        auth_label: format!("API Key ({api_key_env})"),
-        model_prefix: prefix_models.then_some(prefix),
-        use_bearer_for_anthropic: false,
-    }))
-}
-
-/// Performs a real, bounded-timeout authenticated probe against `endpoint` and returns
-/// `Authenticated` on a valid JSON models response or `Unauthenticated` with a redacted detail.
-pub async fn probe_api_endpoint_auth(
-    endpoint: &ConfiguredApiEndpoint,
-    secret_values: &[String],
-) -> ProviderAuthStatus {
-    match probe_api_endpoint_models(endpoint, secret_values).await {
-        Ok(_) => ProviderAuthStatus::Authenticated {
-            label: Some(endpoint.auth_label.clone()),
-            account: None,
-        },
-        Err(error) => ProviderAuthStatus::Unauthenticated {
-            detail: Some(error.to_string()),
-        },
-    }
-}
-
-/// Sentinel error surfaced by `SafeApiEndpointDnsResolver` when DNS returns a blocked SSRF address.
-#[derive(Debug)]
-struct BlockedApiEndpointIpError;
-
-impl fmt::Display for BlockedApiEndpointIpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("resolved endpoint IP address is blocked")
-    }
-}
-
-impl std::error::Error for BlockedApiEndpointIpError {}
-
-/// DNS resolver validating every resolved IP against `is_blocked_api_ip` at connect time to prevent
-/// DNS rebinding TOCTOU. Note: when a user-configured HTTP/SOCKS proxy resolves DNS remotely,
-/// `validate_api_base_url` still guards literal IPs and known cloud metadata hostnames.
-struct SafeApiEndpointDnsResolver;
-
-impl reqwest::dns::Resolve for SafeApiEndpointDnsResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_string();
-        Box::pin(async move {
-            let addrs: Vec<SocketAddr> = tokio::time::timeout(
-                Duration::from_secs(2),
-                tokio::net::lookup_host((host.as_str(), 0)),
-            )
-            .await
-            .map_err(|_| -> Box<dyn std::error::Error + Send + Sync> {
-                Box::new(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "DNS resolution timed out",
-                ))
-            })?
-            .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) })?
-            .collect();
-            if addrs.is_empty() {
-                return Err(Box::new(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "DNS resolution returned no addresses",
-                ))
-                    as Box<dyn std::error::Error + Send + Sync>);
+                resolved.push(ep);
             }
-            if addrs.iter().any(|addr| is_blocked_api_ip(addr.ip())) {
-                return Err(
-                    Box::new(BlockedApiEndpointIpError) as Box<dyn std::error::Error + Send + Sync>
-                );
-            }
-            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
-            Ok(iter)
-        })
-    }
-}
-
-/// Queries `endpoint.models_url` with the configured API key and bounded timeout/body size,
-/// validating the HTTP status and JSON model list payload without leaking credentials.
-pub async fn probe_api_endpoint_models(
-    endpoint: &ConfiguredApiEndpoint,
-    secret_values: &[String],
-) -> Result<Vec<ModelInfo>, ApiEndpointError> {
-    let client = build_no_redirect_http_client_with_dns_resolver(
-        is_loopback_url(&endpoint.models_url),
-        API_ENDPOINT_PROBE_TIMEOUT,
-        Arc::new(SafeApiEndpointDnsResolver),
-    )
-    .map_err(|_| ApiEndpointError::ConnectFailed)?;
-
-    let mut request = client
-        .get(endpoint.models_url.clone())
-        .header(reqwest::header::ACCEPT, "application/json")
-        .timeout(API_ENDPOINT_PROBE_TIMEOUT);
-
-    request = match endpoint.protocol {
-        ApiProtocol::Anthropic => {
-            let req = request.header("anthropic-version", "2023-06-01");
-            if endpoint.use_bearer_for_anthropic {
-                req.bearer_auth(&endpoint.api_key)
-            } else {
-                req.header("x-api-key", &endpoint.api_key)
+            Err(ApiEndpointError::MissingApiKey) => saw_missing_key = true,
+            Err(err) => {
+                if first_invalid_url.is_none() {
+                    first_invalid_url = Some(err);
+                }
             }
         }
-        ApiProtocol::OpenAi => request.bearer_auth(&endpoint.api_key),
-    };
-
-    let response = tokio::time::timeout(API_ENDPOINT_PROBE_TIMEOUT, request.send())
-        .await
-        .map_err(|_| ApiEndpointError::Timeout)?
-        .map_err(|err| classify_reqwest_error(&err, &endpoint.api_key, secret_values))?;
-
-    let status = response.status();
-    if matches!(status.as_u16(), 401 | 403) {
-        return Err(ApiEndpointError::Unauthorized(status.as_u16()));
-    }
-    if !status.is_success() {
-        return Err(ApiEndpointError::HttpStatus(status.as_u16()));
     }
 
-    let body = tokio::time::timeout(
-        API_ENDPOINT_PROBE_TIMEOUT,
-        read_bounded_response(response, API_ENDPOINT_MAX_RESPONSE_BYTES),
-    )
-    .await
-    .map_err(|_| ApiEndpointError::Timeout)?
-    .map_err(|err| match err {
-        BoundedHttpError::Timeout => ApiEndpointError::Timeout,
-        BoundedHttpError::TooLarge { .. } => ApiEndpointError::ResponseTooLarge,
-        BoundedHttpError::HttpStatus(code) => ApiEndpointError::HttpStatus(code),
-        BoundedHttpError::Request(_) | BoundedHttpError::Stream(_) => {
-            ApiEndpointError::ConnectFailed
+    for slot in MULTI_PROVIDER_OPENAI_SLOTS {
+        let label = format!("API Key ({})", slot.api_key_env);
+        let prefix = prefix_models.then_some(slot.model_prefix);
+        if let Some(res) = resolve_openai_slot(
+            environment,
+            slot.api_key_env,
+            slot.base_url_env,
+            slot.default_base_url,
+            &label,
+            prefix,
+        ) {
+            match res {
+                Ok(ep) => resolved.push(ep),
+                Err(ApiEndpointError::MissingApiKey) => saw_missing_key = true,
+                Err(err) => {
+                    if first_invalid_url.is_none() {
+                        first_invalid_url = Some(err);
+                    }
+                }
+            }
         }
-    })?;
-
-    let parsed: Value =
-        serde_json::from_slice(&body).map_err(|_| ApiEndpointError::UnexpectedResponse)?;
-    parse_models_payload(&parsed, endpoint.model_prefix)
-}
-
-/// Classifies a `reqwest::Error` into a secret-free `ApiEndpointError`, logging a redacted diagnostic.
-fn classify_reqwest_error(
-    error: &reqwest::Error,
-    api_key: &str,
-    secret_values: &[String],
-) -> ApiEndpointError {
-    let mut source = error.source();
-    while let Some(err) = source {
-        if err.is::<BlockedApiEndpointIpError>() {
-            return ApiEndpointError::InvalidBaseUrl;
-        }
-        source = err.source();
     }
-    let mut secrets = secret_values.to_vec();
-    if !api_key.is_empty() {
-        secrets.push(api_key.to_string());
-    }
-    let scrubbed = redact_secrets_with_values(&error.to_string(), &secrets);
-    log::debug!("api endpoint probe failed: {scrubbed}");
-    if error.is_timeout() {
-        ApiEndpointError::Timeout
-    } else {
-        ApiEndpointError::ConnectFailed
-    }
-}
 
-/// Parses an Anthropic or OpenAI-compatible JSON `/models` payload into normalized `ModelInfo` items.
-fn parse_models_payload(
-    payload: &Value,
-    model_prefix: Option<&str>,
-) -> Result<Vec<ModelInfo>, ApiEndpointError> {
-    let entries = payload
-        .get("data")
-        .and_then(Value::as_array)
-        .or_else(|| payload.get("models").and_then(Value::as_array))
-        .ok_or(ApiEndpointError::UnexpectedResponse)?;
-
-    let mut seen = HashSet::new();
-    let mut models = Vec::with_capacity(entries.len().min(MAX_API_DISCOVERED_MODELS));
-    for entry in entries {
-        if models.len() >= MAX_API_DISCOVERED_MODELS {
-            break;
-        }
-        let Some(raw_id) = entry
-            .get("id")
-            .or_else(|| entry.get("model"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        let id = match model_prefix {
-            Some(prefix) if !raw_id.contains('/') => format!("{prefix}/{raw_id}"),
-            _ => raw_id.to_string(),
-        };
-        if !seen.insert(id.to_ascii_lowercase()) {
-            continue;
-        }
-        let display_name = entry
-            .get("display_name")
-            .or_else(|| entry.get("displayName"))
-            .or_else(|| entry.get("name"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| id.clone());
-        let description = entry
-            .get("description")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|desc| !desc.is_empty())
-            .map(str::to_string);
-        let context_window = entry
-            .get("context_window")
-            .or_else(|| entry.get("contextWindow"))
-            .or_else(|| entry.get("context_length"))
-            .or_else(|| entry.get("max_context_tokens"))
-            .and_then(Value::as_u64)
-            .filter(|val| *val > 0);
-        let supports_vision = entry
-            .get("supports_vision")
-            .or_else(|| entry.get("supportsVision"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        models.push(ModelInfo {
-            id,
-            display_name,
-            description,
-            supports_vision,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window,
-        });
+    if let Some(err) = first_invalid_url {
+        return Err(err);
     }
-    Ok(models)
+    if !resolved.is_empty() {
+        return Ok(resolved);
+    }
+    if saw_missing_key {
+        return Err(ApiEndpointError::MissingApiKey);
+    }
+    Ok(Vec::new())
 }

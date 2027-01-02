@@ -32,14 +32,14 @@
 - `fresh_session`（默认）：固定复用同一条线程展示历史，但每次触发清空 `native_session_id` 与上下文计数并断开空闲连接，保持恒定上下文成本且不刷屏侧栏。
 - `new_thread`：每次运行新建独立线程并锁定任务标题。
 - `continue_thread`：在同一线程内连续追问；若目标线程繁忙则记 `Skipped(ThreadBusy)`；绑定线程归档或硬删时在同一 SQLite 事务内暂停并解绑任务。
-- `NewWorktree` 模式遵循工作区 `auto_run_worktree_setup` 偏好（不再经 SHA-256 摘要门禁）；轮次结束后自动回收零脏改动且零新提交的临时 Worktree。
+- `NewWorktree` 模式遵循工作区 `auto_run_worktree_setup` 偏好（不再经 SHA-256 摘要门禁）；临时受管 Worktree 初始化钩子使用独立超时 `SCHEDULED_TASK_WORKTREE_SETUP_TIMEOUT_MS`（`120 s`，不与 `60 s` 前置检查超时共享）并在失败时保留退出码与脱敏输出；轮次结束后自动回收零脏改动且零新提交的临时 Worktree。
 
 ### 显式资源上界
 
 - `MAX_SCHEDULED_TASKS = 100`（`BEGIN IMMEDIATE` 事务内校验）。
 - `MAX_RUNS_PER_SCHEDULED_TASK = 100`、`SCHEDULED_TASK_RUN_RETENTION_DAYS = 90`（插入时同事务按数量与保留期裁剪）。
 - 移除全局并发派发硬上限信号量（原 `MAX_CONCURRENT_SCHEDULED_DISPATCHES = 3`），避免单工作区等待阻塞其他工作区任务；保留 `MIN_SCHEDULE_INTERVAL_MS = 60_000`。
-- `SCHEDULED_TASK_GATE_TIMEOUT_MS = 60_000`、`SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8_192`。
+- `SCHEDULED_TASK_GATE_TIMEOUT_MS = 60_000`、`SCHEDULED_TASK_WORKTREE_SETUP_TIMEOUT_MS = 120_000`、`SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8_192`。
 - `MAX_SCHEDULED_TASK_TITLE_CHARS = 120`、`MAX_SCHEDULED_TASK_PROMPT_BYTES = 262_144`、`MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS = 2_048`。
 - `KeepAwake` 仅覆盖真正活跃执行期；`active_scheduled_pre_turns` 不再触发退出或更新确认弹窗。
 

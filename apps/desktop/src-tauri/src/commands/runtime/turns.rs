@@ -5,9 +5,9 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::stage,
     model::{
-        HistoryPageDirection, RegenerateTurnInput, SteerTurnInput, SteerTurnResult,
-        StreamCloseReason, StreamMessage, ThreadHistoryPage, ThreadSnapshot, ThreadTraceSnapshot,
-        Turn, TurnItemDetail,
+        HistoryPageDirection, RegenerateTurnInput, RegenerateTurnResult, SteerTurnInput,
+        SteerTurnResult, StreamCloseReason, StreamMessage, ThreadHistoryPage, ThreadSnapshot,
+        ThreadTraceSnapshot, TurnItemDetail,
     },
 };
 use pamu_provider_api::{InteractionReply, TurnInput};
@@ -66,14 +66,14 @@ pub async fn agent_steer_turn(
         .map_err(HostCommandError::from)
 }
 
-/// Regenerates the latest settled standard turn on `thread_id` with current execution settings.
+/// Regenerates or retries the latest settled standard turn on `thread_id` with current execution settings.
 #[tauri::command]
 pub async fn agent_regenerate_turn(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     thread_id: Uuid,
     input: RegenerateTurnInput,
-) -> HostResult<Turn> {
+) -> HostResult<RegenerateTurnResult> {
     host.require_services()?
         .runtime
         .regenerate_turn(thread_id, input)

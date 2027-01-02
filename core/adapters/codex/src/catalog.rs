@@ -14,69 +14,52 @@ use crate::{
     rpc_client::{CodexRpcClient, CodexRpcError},
 };
 
-/// Bounded total time budget for one standalone `codex app-server` `model/list` probe.
-const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Default total time budget (12 s) for one standalone `codex app-server` `model/list` probe.
+pub(crate) const DEFAULT_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Maximum number of `model/list` pagination pages fetched per catalog refresh.
 const MAX_MODEL_LIST_PAGES: usize = 10;
 
-/// Probes Codex's available models from the configured OpenAI-compatible API endpoint in API Key mode,
-/// or on demand using a short-lived `codex app-server` process in official ChatGPT login mode.
-pub(crate) async fn run_list_catalog(
-    workspace: PathBuf,
-    launch: ResolvedProviderLaunch,
-) -> Result<ProviderCatalog, ProviderError> {
-    let custom_models = home::custom_models(&launch.spec).to_vec();
-    if let Some(endpoint_result) =
-        pamu_adapter_support::auth::resolve_codex_api_endpoint(&launch.runtime.environment)
-    {
-        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
-            &endpoint,
-            &launch.runtime.secret_values,
-        )
-        .await
-        .map_err(|err| err.into_provider_error())?;
-        merge_custom_models(&mut models, &custom_models);
-        return Ok(ProviderCatalog {
-            models,
-            slash_commands: Vec::new(),
-        });
-    }
-
-    let result = CodexRpcClient::run(
-        &launch,
-        None,
-        None,
-        Some(&workspace),
-        CATALOG_PROBE_TIMEOUT,
-        async |peer| {
-            let mut models = Vec::new();
-            let mut cursor: Option<String> = None;
-            for _ in 0..MAX_MODEL_LIST_PAGES {
-                let params = match cursor.as_deref() {
-                    Some(token) => json!({ "cursor": token }),
-                    None => json!({}),
-                };
-                let page = peer
-                    .call_within("model/list", params, CATALOG_PROBE_TIMEOUT)
-                    .await
-                    .map_err(ProviderError::Protocol)?;
-                let (page_models, next_cursor) = parse_model_list_page(&page);
-                models.extend(page_models);
-                match next_cursor {
-                    Some(next) if !next.is_empty() => cursor = Some(next),
-                    _ => break,
-                }
-            }
-            merge_custom_models(&mut models, &custom_models);
-            Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
-                models,
-                // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
-                slash_commands: Vec::new(),
-            })
-        },
+/// Returns the bounded Codex `model/list` catalog probe timeout (default 12 s, max 180 s).
+pub(crate) fn codex_catalog_timeout() -> Duration {
+    pamu_platform::process::bounded_timeout_from_env(
+        "PAMU_CODEX_CATALOG_TIMEOUT_SECS",
+        DEFAULT_CATALOG_PROBE_TIMEOUT,
+        Duration::from_secs(pamu_platform::process::MAX_PROBE_TIMEOUT_SECS),
     )
+}
+
+/// Queries Codex's native `model/list` RPC via a short-lived `codex app-server` subprocess.
+async fn run_native_catalog_probe(
+    workspace: &std::path::Path,
+    launch: &ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let timeout = codex_catalog_timeout();
+    let result = CodexRpcClient::run(launch, None, None, Some(workspace), timeout, async |peer| {
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_MODEL_LIST_PAGES {
+            let params = match cursor.as_deref() {
+                Some(token) => json!({ "cursor": token }),
+                None => json!({}),
+            };
+            let page = peer
+                .call_within("model/list", params, timeout)
+                .await
+                .map_err(ProviderError::Protocol)?;
+            let (page_models, next_cursor) = parse_model_list_page(&page);
+            models.extend(page_models);
+            match next_cursor {
+                Some(next) if !next.is_empty() => cursor = Some(next),
+                _ => break,
+            }
+        }
+        Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
+            models,
+            // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
+            slash_commands: Vec::new(),
+        })
+    })
     .await;
 
     match result {
@@ -89,6 +72,37 @@ pub(crate) async fn run_list_catalog(
             "Codex model catalog lookup timed out".into(),
         )),
     }
+}
+
+/// Probes Codex's available models using the native `model/list` catalog as base and additively
+/// enriching with remote `/v1/models` results when API Key mode is configured.
+pub(crate) async fn run_list_catalog(
+    workspace: PathBuf,
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let custom_models = home::custom_models(&launch.spec).to_vec();
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_codex_api_endpoint(&launch.runtime.environment)
+    {
+        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
+        let (native_res, remote_res) = tokio::join!(
+            run_native_catalog_probe(&workspace, &launch),
+            pamu_adapter_support::auth::probe_api_endpoint_models(
+                &endpoint,
+                &launch.runtime.secret_values,
+            ),
+        );
+        return pamu_adapter_support::models::reconcile_api_key_catalog(
+            native_res,
+            vec![remote_res],
+            &custom_models,
+            Vec::new(),
+        );
+    }
+
+    let mut catalog = run_native_catalog_probe(&workspace, &launch).await?;
+    merge_custom_models(&mut catalog.models, &custom_models);
+    Ok(catalog)
 }
 
 /// Parses one `model/list` JSON-RPC response page into normalized `ModelInfo` items and optional next cursor.

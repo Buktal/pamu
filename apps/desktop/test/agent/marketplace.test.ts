@@ -48,7 +48,7 @@ describe("agent marketplace transport and contracts", () => {
     expect(ACP_REGISTRY_MAX_AGENTS).toBe(512);
     expect(ACP_REGISTRY_FETCH_TIMEOUT_MS).toBe(15_000);
     expect(MARKETPLACE_CACHE_TTL_MS).toBe(10 * 60 * 1_000);
-    expect(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS).toBe(5_000);
+    expect(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS).toBe(15_000);
     expect(MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS).toBe(10_000);
     expect(MARKETPLACE_PROBE_MAX_CONCURRENCY).toBe(6);
     expect(COMMAND_FAILURE_CODES).toContain("marketplace_registry_unavailable");

@@ -152,6 +152,9 @@ if (process.argv.includes("--version")) {
     const { id, method, params, result } = JSON.parse(line);
     switch (method) {
       case "initialize":
+        if (process.env.CODEX_TEST_HANG_INIT === "1") {
+          break;
+        }
         reply(id, { userAgent: "Codex fixture" });
         break;
       case "account/read": {
@@ -216,6 +219,9 @@ if (process.argv.includes("--version")) {
         }
         break;
       case "thread/resume":
+        if (process.env.CODEX_TEST_HANG_RESUME === "1") {
+          break;
+        }
         if (params.threadId !== threadId) throw new Error("Resume must reuse the original ID");
         resumed = true;
         resumeCount += 1;

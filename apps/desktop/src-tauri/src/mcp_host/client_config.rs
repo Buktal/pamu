@@ -104,8 +104,8 @@ pub fn resolve_client_config_path_with_roots(
 
 /// Resolves the canonical path to the currently running Pamu executable for `pamu mcp` configs.
 pub fn resolve_stdio_command_path() -> String {
-    std::env::current_exe()
-        .map(|exe| dunce::simplified(&exe).to_string_lossy().into_owned())
+    pamu_platform::paths::current_executable_path()
+        .map(|exe| exe.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "pamu".to_string())
 }
 

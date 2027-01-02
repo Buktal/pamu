@@ -96,7 +96,9 @@ export interface ManagedWorktreesDialogState {
   setMergeBackStrategy: (strategy: WorktreeMergeStrategy) => void;
   setMergeBackRemoveAfterMerge: (checked: boolean) => void;
   submitMergeBack: () => Promise<boolean>;
-  resolveMergeBackConflictsWithAgent: () => Promise<boolean>;
+  resolveMergeBackConflictsWithAgent: (
+    mainRepoPath?: string | null,
+  ) => Promise<boolean>;
   requestBulkCleanup: () => void;
   cancelBulkCleanup: () => void;
   setBulkCleanupDeleteMergedBranches: (checked: boolean) => void;

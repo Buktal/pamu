@@ -226,4 +226,78 @@ describe("claude-bridge MCP elicitation", () => {
     );
     expect(capped).toEqual({ action: "decline" });
   });
+
+  test("unwraps nullable single-scalar/array type unions, clears required, omits empty values, and rejects multi-type unions", async () => {
+    const { state, events } = createHarness();
+    const onElicitation = createOnElicitation(state);
+
+    const pending = onElicitation(
+      {
+        serverName: "nullable-mcp",
+        message: "Optional fields",
+        mode: "form",
+        requestedSchema: {
+          type: "object",
+          required: ["tag", "retries", "enabled", "ratio", "modes"],
+          properties: {
+            tag: { type: ["string", "null"], title: "Tag" },
+            retries: { type: ["null", "integer"], minimum: 0, maximum: 5 },
+            enabled: { type: ["boolean", "null"] },
+            ratio: { type: ["number", "null"] },
+            modes: {
+              type: ["array", "null"],
+              items: { enum: ["fast", "safe"] },
+            },
+          },
+        },
+      },
+      { signal: new AbortController().signal, requestId: "ctrl-null-1" },
+    );
+
+    const request = findOpenedRequest(events);
+    expect(request.kind).toBe("question");
+    if (request.kind !== "question") return;
+    // Nullable union clears `required` even when listed in `schema.required`.
+    expect(request.questions.every((q) => q.required === false)).toBe(true);
+
+    // Omitting or sending empty answers omits keys instead of writing `null`; filled fields serialize typed values.
+    state.requests.get(request.id)?.({
+      type: "answer",
+      answers: {
+        tag: { type: "text", text: "   " },
+        retries: { type: "text", text: "2" },
+        modes: { type: "choices", optionIds: [] },
+      },
+    });
+
+    const result = await pending;
+    expect(result).toEqual({
+      action: "accept",
+      content: { retries: 2 },
+    });
+    if (result?.action === "accept") {
+      expect(result.content && "tag" in result.content).toBe(false);
+      expect(result.content && "enabled" in result.content).toBe(false);
+      expect(result.content && "ratio" in result.content).toBe(false);
+      expect(result.content && "modes" in result.content).toBe(false);
+    }
+
+    // Invalid union arrays must be rejected cleanly.
+    for (const badType of [
+      [],
+      ["null"],
+      ["string"],
+      ["string", "integer"],
+      ["string", "integer", "null"],
+      ["object", "null"],
+      ["string", 123],
+    ]) {
+      expect(
+        parseElicitationFormSchema("bad", {
+          type: "object",
+          properties: { field: { type: badType } },
+        }),
+      ).toBeNull();
+    }
+  });
 });

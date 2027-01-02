@@ -104,7 +104,7 @@ export function buildThreadDailyDriverParams(params: {
     Boolean(summary.snapshot?.capabilities?.steer) &&
     actions.activity.activeTurnRunning &&
     summary.activeTurn?.kind === "standard" &&
-    summary.activeTurn.status !== "stopping" &&
+    summary.activeTurn?.status === "running" &&
     summary.compactionState === "idle" &&
     !hasPendingInteraction &&
     !hasPendingProviderSwitch &&
@@ -134,7 +134,6 @@ export function buildThreadActionsParams(params: {
   summary: ThreadProjectionSummary;
   providerSwitch: ThreadProviderSwitchBinding;
   resolvedCapabilities: ProviderCapabilities;
-  effectiveDeletedBlock: boolean;
   exitSettling: boolean;
   session: ReturnType<typeof useThreadComposerSession>;
   pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
@@ -144,6 +143,8 @@ export function buildThreadActionsParams(params: {
 }) {
   const { summary, providerSwitch, resolvedCapabilities, session } = params;
   const { projectedThread, pendingRequests } = summary;
+  const effectiveDeletedBlock =
+    summary.isInstanceDeleted && !providerSwitch.draft;
   return {
     threadId: params.threadId,
     projectedThreadId: projectedThread.id,
@@ -162,7 +163,7 @@ export function buildThreadActionsParams(params: {
     isCompactionStopping: summary.isCompactionStopping,
     latestTurnId: summary.latestTurnId,
     isArchived: summary.isArchived,
-    isInstanceDeleted: params.effectiveDeletedBlock,
+    isInstanceDeleted: effectiveDeletedBlock,
     hasPendingInteraction: pendingRequests.length > 0,
     workspaceMissing: summary.workspaceMissing,
     worktreeMissing: summary.worktreeMissing,
@@ -272,5 +273,32 @@ export function buildThreadComposerProps(
         useNavigationStore.getState().openUsageSettings(),
     },
     followupQueue: params.followupQueue,
+  };
+}
+
+// Assembles `useThreadComposerSession` parameters from derived thread projection, switch, and capability state.
+export function buildThreadComposerSessionParams(params: {
+  threadId: string;
+  summary: ThreadProjectionSummary;
+  providerSwitch: ThreadProviderSwitchBinding;
+  resolvedCapabilities: ProviderCapabilities;
+  composerEditorRef: RefObject<ComposerEditorHandle | null>;
+  exitSettling: boolean;
+  hasPendingInteraction: boolean;
+}) {
+  const { summary, providerSwitch } = params;
+  return {
+    threadId: params.threadId,
+    providerId: providerSwitch.effectiveProviderSettings.provider,
+    capabilities: params.resolvedCapabilities,
+    workspacePath: summary.resolvedExecutionPath,
+    workspaceId: summary.threadWorkspaceId,
+    worktreePath: summary.threadWorktreePath,
+    composerEditorRef: params.composerEditorRef,
+    isArchived: summary.isArchived,
+    effectiveDeletedBlock: summary.isInstanceDeleted && !providerSwitch.draft,
+    worktreeMissing: summary.worktreeMissing,
+    exitSettling: params.exitSettling,
+    hasPendingRequests: params.hasPendingInteraction,
   };
 }

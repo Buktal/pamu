@@ -207,7 +207,11 @@ function useDiffReviewSubmitShortcut(params: {
       onSubmitReview();
       return true;
     },
-    { scope: "thread", enabled: Boolean(onSubmitReview) && hasComments },
+    {
+      scope: "thread",
+      enabled: Boolean(onSubmitReview) && hasComments,
+      containerRef: paneRef,
+    },
   );
 }
 

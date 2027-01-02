@@ -75,7 +75,8 @@ export function SchedulesView(props: SchedulesViewProps) {
             saving={ctrl.saving}
             running={
               ctrl.activeTask !== null &&
-              ctrl.runningTaskId === ctrl.activeTask.id
+              (ctrl.runningTaskId === ctrl.activeTask.id ||
+                ctrl.activeTask.lastRunStatus === "running")
             }
             renderPromptComposer={props.renderPromptComposer}
             onChangeDraft={ctrl.setEditorDraft}

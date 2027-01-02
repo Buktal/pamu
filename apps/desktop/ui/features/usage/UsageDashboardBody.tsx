@@ -4,6 +4,7 @@
  * switcher controlling the multi-model trend line chart and donut distribution chart.
  */
 import type {
+  PricingSyncStatus,
   UsageDailyPoint,
   UsageDashboardSnapshot,
   UsageDateRange,
@@ -11,7 +12,7 @@ import type {
   UsageSummary,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { RefreshCw } from "lucide-react";
+import { AlertCircle, RefreshCw } from "lucide-react";
 import { Fragment, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
@@ -23,6 +24,7 @@ import {
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsDashedEmptyState } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
 import {
   formatCompactTokens,
   formatPercent,
@@ -44,7 +46,51 @@ export interface UsageDashboardBodyProps {
   onDateRangeChange: (next: UsageDateRange) => void;
   refreshing?: boolean;
   onRefresh?: () => void;
+  retryingPricing?: boolean;
+  onRetryPricingSync?: () => void;
   anchorDate?: Date;
+}
+
+// Renders a compact warning banner with Retry action strictly when remote pricing sync failed.
+function UsagePricingErrorBanner({
+  pricingStatus,
+  retrying,
+  onRetry,
+}: {
+  pricingStatus: PricingSyncStatus;
+  retrying: boolean;
+  onRetry?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (pricingStatus.lastError === null) return null;
+  const title = pricingStatus.usingCachedFallback
+    ? t("usage.pricingSyncFailedCachedTitle")
+    : t("usage.pricingSyncFailedTitle");
+  return (
+    <StatusAlert
+      tone="warning"
+      density="compact"
+      role="status"
+      data-testid="usage-pricing-error-banner"
+      icon={<AlertCircle />}
+      title={title}
+      description={pricingStatus.lastError}
+      action={
+        onRetry ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={retrying}
+            data-testid="usage-pricing-retry-button"
+            onClick={onRetry}
+          >
+            {t("usage.retry")}
+          </Button>
+        ) : undefined
+      }
+    />
+  );
 }
 
 const DATE_RANGES: readonly {
@@ -247,10 +293,16 @@ export function UsageDashboardBody({
   onDateRangeChange,
   refreshing = false,
   onRefresh,
+  retryingPricing = false,
+  onRetryPricingSync,
   anchorDate,
 }: UsageDashboardBodyProps) {
   const { t } = useTranslation();
   const lifetime = lifetimeSnapshot ?? snapshot;
+  const activePricingStatus =
+    snapshot.pricingStatus.lastError !== null
+      ? snapshot.pricingStatus
+      : lifetime.pricingStatus;
   const lifetimeEmpty =
     lifetime.summary.totalTurns === 0 &&
     lifetime.heatmapDays.length === 0 &&
@@ -262,6 +314,11 @@ export function UsageDashboardBody({
   if (lifetimeEmpty) {
     return (
       <div className="flex flex-col gap-5" data-testid="usage-dashboard-body">
+        <UsagePricingErrorBanner
+          pricingStatus={activePricingStatus}
+          retrying={retryingPricing}
+          onRetry={onRetryPricingSync}
+        />
         <SettingsDashedEmptyState
           testId="usage-empty-state"
           title={t("usage.emptyTitle")}
@@ -293,6 +350,12 @@ export function UsageDashboardBody({
 
   return (
     <div className="flex flex-col gap-5" data-testid="usage-dashboard-body">
+      <UsagePricingErrorBanner
+        pricingStatus={activePricingStatus}
+        retrying={retryingPricing}
+        onRetry={onRetryPricingSync}
+      />
+
       <UsageSummaryStrip
         summary={lifetime.summary}
         dailySeries={lifetime.dailySeries}

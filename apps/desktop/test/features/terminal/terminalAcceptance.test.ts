@@ -532,7 +532,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       onClosed: (closedId) =>
         useTerminalStore
           .getState()
-          .handleSessionClosed(ROOT_ALPHA.rootKey, closedId),
+          .handleSessionClosed(closedId, ROOT_ALPHA.rootKey),
     });
 
     await controller.attach(terminalId);
