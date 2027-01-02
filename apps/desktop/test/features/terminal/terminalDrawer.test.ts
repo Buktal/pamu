@@ -422,6 +422,8 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
         },
         hasSelection: () => false,
         getSelection: () => "",
+        clearSelection: () => {},
+        paste: () => {},
         blur() {
           blurCount += 1;
         },
@@ -490,6 +492,8 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           },
           hasSelection: () => false,
           getSelection: () => "",
+          clearSelection: () => {},
+          paste: () => {},
           blur() {
             drawerBlurs += 1;
           },
@@ -542,6 +546,8 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           },
           hasSelection: () => false,
           getSelection: () => "",
+          clearSelection: () => {},
+          paste: () => {},
           blur() {
             modalBlurs += 1;
           },

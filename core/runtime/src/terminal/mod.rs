@@ -7,6 +7,7 @@ mod live_pty;
 mod manager;
 mod model;
 mod pty_session;
+mod registry;
 mod scrollback;
 mod setup;
 mod shell;

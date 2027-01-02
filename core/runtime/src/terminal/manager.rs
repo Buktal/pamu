@@ -1,11 +1,11 @@
 //! Host-decoupled `TerminalManager` owning interactive PTY session lifecycles, global active PTY
-//! concurrency upper bound (64 active PTYs globally; no per-execution-root cap), unified workspace
-//! path boundary `cwd` validation, 64 KiB write validation, and parallel shutdown reclamation.
+//! concurrency upper bound (64 active PTYs globally including active sessions undergoing background
+//! close reclamation; no per-execution-root cap), unified workspace path boundary `cwd` validation,
+//! 64 KiB write validation, and parallel shutdown reclamation.
 
 use std::{
-    collections::{HashMap, HashSet},
     future::Future,
-    path::{Path, PathBuf},
+    path::PathBuf,
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -18,7 +18,6 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     workspace::{ExecutionRoot, WorkspaceRoots, normalize_identity_key},
-    workspace_files::resolve_workspace_directory_path,
     worktrees::WorktreeRemovalGate,
 };
 
@@ -26,12 +25,15 @@ use super::{
     backpressure::TerminalSubscription,
     live_pty::PtyLaunchCommand,
     model::{
-        CreateTerminalInput, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_COLS,
-        TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalPolicy,
+        CreateTerminalInput, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TerminalPolicy,
         TerminalSessionInfo,
     },
     pty_session::{SessionHandle, SessionSpawnSpec},
-    shell::{normalize_terminal_shell_input, resolve_terminal_shell},
+    registry::{
+        SessionRegistry, allocate_stable_label, evict_excess_exited_sessions, validate_cols,
+        validate_rows, validate_terminal_cwd,
+    },
+    shell::{interactive_shell_args, normalize_terminal_shell_input, resolve_terminal_shell},
 };
 
 /// Trims `value` and maps empty strings to `None`.
@@ -42,7 +44,7 @@ fn normalize_trimmed_option(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Host-independent manager coordinating all active and exited terminal sessions in memory.
+/// Host-independent manager coordinating all active, exited, and closing terminal sessions in memory.
 #[derive(Clone)]
 pub struct TerminalManager {
     inner: Arc<TerminalManagerInner>,
@@ -53,7 +55,7 @@ struct TerminalManagerInner {
     policy: TerminalPolicy,
     workspace_roots: WorkspaceRoots,
     removal_gate: Arc<WorktreeRemovalGate>,
-    sessions: Mutex<HashMap<Uuid, Arc<SessionHandle>>>,
+    registry: Mutex<SessionRegistry>,
     shutting_down: AtomicBool,
 }
 
@@ -78,7 +80,7 @@ impl TerminalManager {
                 policy,
                 workspace_roots,
                 removal_gate,
-                sessions: Mutex::new(HashMap::new()),
+                registry: Mutex::new(SessionRegistry::default()),
                 shutting_down: AtomicBool::new(false),
             }),
         }
@@ -120,9 +122,10 @@ impl TerminalManager {
 
         if let Err(error) = spawn_result {
             self.inner
-                .sessions
+                .registry
                 .lock()
                 .expect("lock poisoned")
+                .sessions
                 .remove(&terminal_id);
             return Err(error);
         }
@@ -130,7 +133,8 @@ impl TerminalManager {
     }
 
     /// Validates `cwd` within the resolved `ExecutionRoot`, enforces the global active PTY cap
-    /// (64 active globally; exited sessions do not count), resolves the target shell, and spawns a new PTY session.
+    /// (64 active globally including in-flight closes; exited sessions do not count), resolves the
+    /// target shell, and spawns a new PTY session.
     pub async fn create(
         &self,
         input: CreateTerminalInput,
@@ -175,11 +179,14 @@ impl TerminalManager {
         let session_label =
             normalize_trimmed_option(label.as_deref()).unwrap_or_else(|| "Setup".to_string());
         let (session, evicted_exited) = {
-            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
+            let mut registry = self.inner.registry.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
-            let evicted_exited =
-                evict_excess_exited_sessions(&mut sessions, workspace_id, &execution_root_key);
-            self.check_global_active_cap(&sessions)?;
+            let evicted_exited = evict_excess_exited_sessions(
+                &mut registry.sessions,
+                workspace_id,
+                &execution_root_key,
+            );
+            registry.check_global_active_cap(self.inner.policy.max_global_active)?;
             let session = SessionHandle::new(SessionSpawnSpec {
                 terminal_id,
                 workspace_id,
@@ -194,7 +201,7 @@ impl TerminalManager {
                 rows,
                 policy: self.inner.policy,
             });
-            sessions.insert(terminal_id, Arc::clone(&session));
+            registry.sessions.insert(terminal_id, Arc::clone(&session));
             (session, evicted_exited)
         };
         for evicted in evicted_exited {
@@ -267,14 +274,22 @@ impl TerminalManager {
 
         // Reserve the global active PTY slot atomically before spawning OS processes.
         let (session, evicted_exited) = {
-            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
+            let mut registry = self.inner.registry.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
-            let evicted_exited =
-                evict_excess_exited_sessions(&mut sessions, workspace_id, &execution_root_key);
-            self.check_global_active_cap(&sessions)?;
+            let evicted_exited = evict_excess_exited_sessions(
+                &mut registry.sessions,
+                workspace_id,
+                &execution_root_key,
+            );
+            registry.check_global_active_cap(self.inner.policy.max_global_active)?;
 
             let label = requested_label.unwrap_or_else(|| {
-                allocate_stable_label(&sessions, workspace_id, &execution_root_key, &canonical_cwd)
+                allocate_stable_label(
+                    &registry.sessions,
+                    workspace_id,
+                    &execution_root_key,
+                    &canonical_cwd,
+                )
             });
             let session = SessionHandle::new(SessionSpawnSpec {
                 terminal_id,
@@ -290,7 +305,7 @@ impl TerminalManager {
                 rows,
                 policy: self.inner.policy,
             });
-            sessions.insert(terminal_id, Arc::clone(&session));
+            registry.sessions.insert(terminal_id, Arc::clone(&session));
             (session, evicted_exited)
         };
         drop(_removal_guard);
@@ -299,8 +314,8 @@ impl TerminalManager {
         }
 
         let launch = custom_launch.unwrap_or_else(|| PtyLaunchCommand {
+            args: interactive_shell_args(&effective_shell, cfg!(windows)),
             program: effective_shell,
-            args: Vec::new(),
             temp_script: None,
         });
         self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, launch)
@@ -311,9 +326,10 @@ impl TerminalManager {
     pub fn list(&self, workspace_id: Option<Uuid>) -> Vec<TerminalSessionInfo> {
         let mut items: Vec<TerminalSessionInfo> = self
             .inner
-            .sessions
+            .registry
             .lock()
             .expect("lock poisoned")
+            .sessions
             .values()
             .filter(|session| workspace_id.is_none_or(|id| session.workspace_id() == id))
             .map(|session| session.info())
@@ -347,9 +363,10 @@ impl TerminalManager {
             });
         let mut items: Vec<TerminalSessionInfo> = self
             .inner
-            .sessions
+            .registry
             .lock()
             .expect("lock poisoned")
+            .sessions
             .values()
             .filter(|session| workspace_id.is_none_or(|id| session.workspace_id() == id))
             .filter(|session| match filter_wt_key.as_deref() {
@@ -368,9 +385,10 @@ impl TerminalManager {
     pub fn count_for_execution_root(&self, workspace_id: Uuid, execution_root_key: &str) -> usize {
         let wanted = normalize_identity_key(execution_root_key);
         self.inner
-            .sessions
+            .registry
             .lock()
             .expect("lock poisoned")
+            .sessions
             .values()
             .filter(|session| {
                 session.workspace_id() == workspace_id
@@ -418,22 +436,23 @@ impl TerminalManager {
 
     /// Removes and closes every session matching `predicate` concurrently outside the registry lock.
     async fn close_sessions_matching(&self, predicate: impl Fn(&SessionHandle) -> bool) -> usize {
-        let targets: Vec<Arc<SessionHandle>> = {
-            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
-            let ids: Vec<Uuid> = sessions
-                .iter()
-                .filter(|(_, session)| predicate(session))
-                .map(|(&id, _)| id)
-                .collect();
-            ids.into_iter()
-                .filter_map(|id| sessions.remove(&id))
-                .collect()
-        };
+        let targets = self
+            .inner
+            .registry
+            .lock()
+            .expect("lock poisoned")
+            .begin_close_matching(predicate);
         let closed_count = targets.len();
         let mut handles = Vec::with_capacity(closed_count);
-        for session in targets {
+        for (terminal_id, session) in targets {
+            let inner = Arc::clone(&self.inner);
             handles.push(tokio::spawn(async move {
                 session.close().await;
+                inner
+                    .registry
+                    .lock()
+                    .expect("lock poisoned")
+                    .finish_close(terminal_id);
             }));
         }
         for handle in handles {
@@ -549,16 +568,16 @@ impl TerminalManager {
             }
         };
 
-        // Atomically enforce the global active PTY cap before releasing `sessions`.
+        // Atomically enforce the global active PTY cap across open & closing sessions before spawning.
         {
-            let sessions = self.inner.sessions.lock().expect("lock poisoned");
+            let registry = self.inner.registry.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
-            if !sessions.contains_key(&terminal_id) {
+            if !registry.sessions.contains_key(&terminal_id) {
                 return Err(RuntimeError::Terminal(
                     crate::error::TerminalError::NotFound,
                 ));
             }
-            self.check_global_active_cap(&sessions)?;
+            registry.check_global_active_cap(self.inner.policy.max_global_active)?;
             session.reserve_restart_slot()?;
         }
 
@@ -594,33 +613,43 @@ impl TerminalManager {
         self.get_session(terminal_id)?.clear()
     }
 
-    /// Terminates the PTY process tree, emits `Closed`, and removes `terminal_id` from the manager.
+    /// Removes `terminal_id` from open listings immediately while tracking its active slot and
+    /// shutdown barrier until its entire OS process tree has been reclaimed.
     pub async fn close(&self, terminal_id: Uuid) -> Result<(), RuntimeError> {
         let session = self
             .inner
-            .sessions
+            .registry
             .lock()
             .expect("lock poisoned")
-            .remove(&terminal_id)
-            .ok_or(RuntimeError::Terminal(
-                crate::error::TerminalError::NotFound,
-            ))?;
+            .begin_close(terminal_id)?;
         session.close().await;
+        self.inner
+            .registry
+            .lock()
+            .expect("lock poisoned")
+            .finish_close(terminal_id);
         Ok(())
     }
 
-    /// Stops accepting new sessions and terminates/reclaims every managed PTY process tree in parallel.
+    /// Stops accepting new sessions and waits for every open and in-flight closing PTY tree to reclaim.
     pub async fn shutdown_all(&self) {
         self.inner.shutting_down.store(true, Ordering::Release);
-        let sessions: Vec<Arc<SessionHandle>> = {
-            let mut guard = self.inner.sessions.lock().expect("lock poisoned");
-            guard.drain().map(|(_, session)| session).collect()
-        };
+        let (open_sessions, closing_sessions) = self
+            .inner
+            .registry
+            .lock()
+            .expect("lock poisoned")
+            .take_all_for_shutdown();
 
-        let mut handles = Vec::with_capacity(sessions.len());
-        for session in sessions {
+        let mut handles = Vec::with_capacity(open_sessions.len() + closing_sessions.len());
+        for session in open_sessions {
             handles.push(tokio::spawn(async move {
                 session.close().await;
+            }));
+        }
+        for session in closing_sessions {
+            handles.push(tokio::spawn(async move {
+                session.wait_reclaimed().await;
             }));
         }
         for handle in handles {
@@ -641,155 +670,14 @@ impl TerminalManager {
     /// Looks up one open terminal session by ID.
     fn get_session(&self, terminal_id: Uuid) -> Result<Arc<SessionHandle>, RuntimeError> {
         self.inner
-            .sessions
+            .registry
             .lock()
             .expect("lock poisoned")
+            .sessions
             .get(&terminal_id)
             .cloned()
             .ok_or(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
             ))
-    }
-
-    /// Enforces the global active PTY ceiling (`starting | running`) without evicting existing sessions.
-    fn check_global_active_cap(
-        &self,
-        sessions: &HashMap<Uuid, Arc<SessionHandle>>,
-    ) -> Result<(), RuntimeError> {
-        let active = sessions
-            .values()
-            .filter(|session| session.is_active_pty())
-            .count();
-        if active >= self.inner.policy.max_global_active {
-            return Err(RuntimeError::Terminal(
-                crate::error::TerminalError::GlobalLimitReached,
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Maximum retained exited terminal tabs per execution root before evicting the oldest exited tab.
-const MAX_EXITED_TERMINALS_PER_ROOT: usize = 16;
-/// Maximum retained exited terminal tabs globally before evicting the oldest exited tab.
-const MAX_GLOBAL_EXITED_TERMINALS: usize = 64;
-
-/// Evicts the oldest non-active (`Exited`/`Error`) terminal sessions exceeding per-root or global caps
-/// so retained scrollback buffers and exited OS process guards never grow without bound.
-fn evict_excess_exited_sessions(
-    sessions: &mut HashMap<Uuid, Arc<SessionHandle>>,
-    workspace_id: Uuid,
-    execution_root_key: &str,
-) -> Vec<Arc<SessionHandle>> {
-    let mut evicted = Vec::new();
-    let mut root_exited: Vec<(i64, Uuid)> = sessions
-        .iter()
-        .filter(|(_, s)| {
-            !s.is_active_pty()
-                && s.workspace_id() == workspace_id
-                && s.execution_root_key() == execution_root_key
-        })
-        .map(|(&id, s)| (s.info().updated_at, id))
-        .collect();
-    if root_exited.len() > MAX_EXITED_TERMINALS_PER_ROOT {
-        root_exited.sort_unstable();
-        let excess = root_exited.len() - MAX_EXITED_TERMINALS_PER_ROOT;
-        for (_, id) in root_exited.into_iter().take(excess) {
-            if let Some(session) = sessions.remove(&id) {
-                evicted.push(session);
-            }
-        }
-    }
-
-    let mut global_exited: Vec<(i64, Uuid)> = sessions
-        .iter()
-        .filter(|(_, s)| !s.is_active_pty())
-        .map(|(&id, s)| (s.info().updated_at, id))
-        .collect();
-    if global_exited.len() > MAX_GLOBAL_EXITED_TERMINALS {
-        global_exited.sort_unstable();
-        let excess = global_exited.len() - MAX_GLOBAL_EXITED_TERMINALS;
-        for (_, id) in global_exited.into_iter().take(excess) {
-            if let Some(session) = sessions.remove(&id) {
-                evicted.push(session);
-            }
-        }
-    }
-    evicted
-}
-
-/// Validates that `workspace_root` exists on disk as a directory and resolves an optional
-/// workspace-relative `cwd` strictly through Pamu's unified workspace path boundary.
-pub(crate) fn validate_terminal_cwd(
-    workspace_root: &Path,
-    relative_cwd: Option<&str>,
-) -> Result<PathBuf, RuntimeError> {
-    if workspace_root.as_os_str().is_empty() {
-        return Err(RuntimeError::Core(
-            crate::error::RuntimeCoreError::WorkspaceNotFound,
-        ));
-    }
-    let canonical_root = dunce::canonicalize(workspace_root).map_err(|_| {
-        RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryNotFound)
-    })?;
-    if !canonical_root.is_dir() {
-        return Err(RuntimeError::WorkspaceFile(
-            crate::error::WorkspaceFileError::PathNotDirectory,
-        ));
-    }
-    let resolved = resolve_workspace_directory_path(&canonical_root, relative_cwd)?;
-    Ok(resolved.canonical_path)
-}
-
-/// Validates PTY column count bounds.
-fn validate_cols(cols: u16) -> Result<u16, RuntimeError> {
-    if !(TERMINAL_MIN_COLS..=TERMINAL_MAX_COLS).contains(&cols) {
-        return Err(RuntimeError::Terminal(
-            crate::error::TerminalError::InvalidSize,
-        ));
-    }
-    Ok(cols)
-}
-
-/// Validates PTY row count bounds.
-fn validate_rows(rows: u16) -> Result<u16, RuntimeError> {
-    if !(TERMINAL_MIN_ROWS..=TERMINAL_MAX_ROWS).contains(&rows) {
-        return Err(RuntimeError::Terminal(
-            crate::error::TerminalError::InvalidSize,
-        ));
-    }
-    Ok(rows)
-}
-
-/// Computes the smallest available stable tab label (`<dir>`, `<dir> 2`, ...) in one execution root.
-fn allocate_stable_label(
-    sessions: &HashMap<Uuid, Arc<SessionHandle>>,
-    workspace_id: Uuid,
-    execution_root_key: &str,
-    canonical_cwd: &Path,
-) -> String {
-    let base = canonical_cwd
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("terminal");
-    let used: HashSet<String> = sessions
-        .values()
-        .filter(|session| {
-            session.workspace_id() == workspace_id
-                && session.execution_root_key() == execution_root_key
-        })
-        .map(|session| session.info().label)
-        .collect();
-    if !used.contains(base) {
-        return base.to_string();
-    }
-    let mut index = 2usize;
-    loop {
-        let candidate = format!("{base} {index}");
-        if !used.contains(&candidate) {
-            return candidate;
-        }
-        index += 1;
     }
 }

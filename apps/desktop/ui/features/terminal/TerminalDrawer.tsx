@@ -219,6 +219,7 @@ interface TerminalDrawerPaneProps {
   executionRoot: ExecutionRootContext | null;
   rootKey: string | null;
   platform: HostPlatform;
+  isVisible: boolean;
   isResizing: boolean;
   onSelectTab: (rootKey: string, terminalId: string) => void;
   onFocusAndSelectTab: (terminalId: string) => void;
@@ -255,6 +256,7 @@ function TerminalDrawerPane({
   executionRoot,
   rootKey,
   platform,
+  isVisible,
   isResizing,
   onSelectTab,
   onFocusAndSelectTab,
@@ -303,6 +305,7 @@ function TerminalDrawerPane({
         session={pane}
         executionRoot={executionRoot}
         platform={platform}
+        isVisible={isVisible}
         isResizing={isResizing}
         autoFocus={isFocused}
         focusRequestNonce={paneState.focusNonce}
@@ -360,6 +363,7 @@ interface TerminalDrawerBodyProps {
   activeTerminalId: string | null;
   paneStateById: Record<string, PaneTransientState>;
   platform: HostPlatform;
+  isVisible: boolean;
   combinedResizing: boolean;
   onCreateTab: () => void;
   onStartSplitResize: () => void;
@@ -372,6 +376,7 @@ interface TerminalDrawerBodyProps {
     | "executionRoot"
     | "rootKey"
     | "platform"
+    | "isVisible"
     | "isResizing"
   >;
 }
@@ -389,6 +394,7 @@ function TerminalDrawerBody({
   activeTerminalId,
   paneStateById,
   platform,
+  isVisible,
   combinedResizing,
   onCreateTab,
   onStartSplitResize,
@@ -442,6 +448,7 @@ function TerminalDrawerBody({
                 executionRoot={executionRoot}
                 rootKey={rootKey}
                 platform={platform}
+                isVisible={isVisible}
                 isResizing={combinedResizing}
                 {...paneCallbacks}
               />
@@ -463,6 +470,7 @@ function TerminalDrawerBody({
       executionRoot={executionRoot}
       rootKey={rootKey}
       platform={platform}
+      isVisible={isVisible}
       isResizing={combinedResizing}
       {...paneCallbacks}
     />
@@ -762,6 +770,7 @@ export function TerminalDrawer({
           activeTerminalId={activeTerminalId}
           paneStateById={paneStateById}
           platform={platform}
+          isVisible={drawerOpen}
           combinedResizing={combinedResizing}
           onCreateTab={handleCreateTab}
           onStartSplitResize={() => setIsSplitResizing(true)}
