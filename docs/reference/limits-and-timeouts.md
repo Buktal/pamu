@@ -35,6 +35,8 @@
 | `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                                | `120` / `80` 字符                   |
 | `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                                     | `200` 轮 / `2 MiB`                  |
 | `DEFAULT_ARCHIVED_THREADS_PAGE_SIZE` / `MAX_ARCHIVED_THREADS_PAGE_SIZE`（`model/archive.rs`）           | `50` / `200` 条                     |
+| `MAX_ARCHIVED_BATCH_IDS`（`model/archive.rs`）                                                          | `10,000` 条                         |
+| `MAX_THREAD_HISTORY_ENTRIES`（`ui/state/navigationStore.ts`）                                           | `50` 条                             |
 | `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`                                        | `500` 轮 / `400` 段                 |
 | `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                                                   | `64` 条                             |
 | `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                                            | `50` 条                             |
@@ -139,6 +141,9 @@
 | `MAX_WEB_ELEMENT_TEXT_CHARS` / `MAX_WEB_ELEMENT_HTML_CHARS`                                                         | `2,000` / `4,000` 字符                 |
 | 本地 HTML 预览服务（`local_server.rs`）：Token LRU / 并发连接 / 请求头 / 读超时 / 写超时                            | `32` / `32` / `8 KiB` / `5 s` / `15 s` |
 | 元素拾取轮询（`browser_preview/mod.rs`）：间隔 / 最大次数（总超时）                                                 | `75 ms` / `4,000`（`5 min`）           |
+| `PERCEPTION_EVAL_TIMEOUT`（`browser_preview/perception.rs`）                                                        | `2 s`                                  |
+| `MCP_BROWSER_DOM_DEFAULT_MAX_CHARS` / `MCP_BROWSER_DOM_HARD_MAX_CHARS`（`mcp/host_toolkit.rs`）                     | `2,000` / `4,000` 字符                 |
+| `MCP_BROWSER_CONSOLE_DEFAULT_LIMIT` / `MCP_BROWSER_CONSOLE_HARD_LIMIT`（`mcp/host_toolkit.rs`）                     | `20` / `50` 条                         |
 | `MAX_SELECTION_QUOTE_CHARS` / `MAX_SELECTION_QUOTES_TOTAL_CHARS`                                                    | `8,000` / `16,000` 字符                |
 | `MAX_PPTX_ELEMENT_COMMENT_CHARS`                                                                                    | `1,000` 字符                           |
 | `MAX_THREAD_SESSION_CURSORS`                                                                                        | `16` 条                                |
@@ -154,50 +159,52 @@
 
 ### 扩展、外部 MCP、市场与用量定价
 
-| 常量                                                                                             | 值                                                            |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                           | `64` / `64`                                                   |
-| `LOCAL_MCP_MIN_HTTP_PORT` / `LOCAL_MCP_MAX_HTTP_PORT` / `MAX_LOCAL_MCP_HTTP_SESSIONS`            | `1024` / `65535` / `64`                                       |
-| 本地 MCP 传输与守卫（`mcp_host/`）：重连预算 / 退避 / 会话空闲 / 并发 / 请求体 / 客户端配置上限  | `15 s` / `50 ms→500 ms` / `30 min` / `64` / `4 MiB` / `4 MiB` |
-| `MAX_LOCAL_IPC_CONNECTIONS` / `MAX_BRIDGE_LINE_BYTES` / `MAX_INFLIGHT_PROXY_REQUESTS`            | `64` / `8 MiB` / `32`                                         |
-| `BRIDGE_UPSTREAM_HEADER_TIMEOUT` / `MAX_TOOLS_LIST_NORMALIZE_BYTES`                              | `30 s` / `8 MiB`                                              |
-| `MAX_INTERNAL_MCP_TOKENS` / `INTERNAL_TOKEN_IDLE_TTL` / `MAX_GATEWAY_TOKENS`                     | `512` / `24 h` / `512`                                        |
-| `OAUTH_INTERACTIVE_LOGIN_TIMEOUT` / `DEFAULT_OAUTH_REQUEST_TIMEOUT` / `MAX_OAUTH_RESPONSE_BYTES` | `5 min` / `30 s` / `1 MiB`                                    |
-| `MCP_WAIT_MAX_MS` / `MCP_PROGRESS_INTERVAL_MS` / `MCP_WAIT_MAX_TASKS`（`mcp/config.rs`）         | `150 s` / `15 s` / `32`                                       |
-| `MCP_INSPECT_MAX_BYTES` / `MCP_IDEMPOTENCY_LRU_CAPACITY` / `HEAVY_HISTORY_READ_MAX_CONCURRENCY`  | `8 KiB` / `256` / `2`                                         |
-| `MAX_MCP_CALLER_LABEL_CHARS`                                                                     | `128` 字符                                                    |
-| `MAX_EXTERNAL_MCP_ENV_VARS` / `MAX_EXTERNAL_MCP_HEADERS`                                         | `64` / `64`                                                   |
-| `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                                 | `32` / `100 KiB`                                              |
-| `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                       | `128` / `16` / `250` 字符                                     |
-| `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                           | `4 KiB` / `4`                                                 |
-| `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                                 | `20 s` / `5 s`                                                |
-| `EXTENSIONS_DISCOVERY_CACHE_TTL_MS`                                                              | `20 s`                                                        |
-| `MAX_CLAUDE_RULES_DEPTH` / `MAX_ELICITATION_QUESTIONS`                                           | `4` 层 / `32` 项                                              |
-| `MAX_BYPASS_CACHE_ENTRIES` / `BYPASS_CACHE_TTL_MS`（`claude-bridge/src/policy.ts`）              | `32` 条 / `15 s`                                              |
-| `MAX_NODE_VERSION_CACHE_ENTRIES`（`adapters/claude/src/runner.rs`）                              | `16` 条                                                       |
-| `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT`   | `25 s` / `20 s` / `30 s`                                      |
-| `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                        | `30 s` / `4` 个                                               |
-| `MAX_PROBE_TIMEOUT_SECS`（全部探测 / 握手超时环境变量夹紧上限）                                  | `180 s`                                                       |
-| 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server & login                   | `15 s` / `15 s` / `20 s` / `20 s` & `15 s`                    |
-| 探测与握手默认超时：OpenCode 远程 / ACP 握手 / Antigravity（握手、版本、配额、目录）             | `8 s` / `30 s` / `90 s`、`90 s`、`60 s`、`90 s`               |
-| `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS`           | `1 MiB` / `512` / `15 s`                                      |
-| `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_PROBE_MAX_CONCURRENCY`                                 | `10 min` / `6`                                                |
-| `MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS` / `MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS`                   | `5 s` / `10 s`                                                |
-| `USAGE_RAW_RETENTION_DAYS` / `USAGE_RAW_MAX_ROWS` / `USAGE_THREAD_RANKING_LIMIT`                 | `90` 天 / `200,000` 行 / `100`                                |
-| `PRICING_CATALOG_MAX_BYTES` / `PRICING_CATALOG_TTL_SECS`                                         | `16 MiB` / `24 h`                                             |
-| `PRICING_SYNC_COOLDOWN_SECS` / `PRICING_FETCH_TIMEOUT_SECS`                                      | `60 s` / `15 s`                                               |
+| 常量                                                                                                                    | 值                                                            |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                                                  | `64` / `64`                                                   |
+| `LOCAL_MCP_MIN_HTTP_PORT` / `LOCAL_MCP_MAX_HTTP_PORT` / `MAX_LOCAL_MCP_HTTP_SESSIONS`                                   | `1024` / `65535` / `64`                                       |
+| 本地 MCP 传输与守卫（`mcp_host/`）：重连预算 / 退避 / 会话空闲 / 并发 / 请求体 / 客户端配置上限                         | `15 s` / `50 ms→500 ms` / `30 min` / `64` / `4 MiB` / `4 MiB` |
+| `MAX_LOCAL_IPC_CONNECTIONS` / `MAX_BRIDGE_LINE_BYTES` / `MAX_INFLIGHT_PROXY_REQUESTS`                                   | `64` / `8 MiB` / `32`                                         |
+| `BRIDGE_UPSTREAM_HEADER_TIMEOUT` / `BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT` / `MAX_TOOLS_LIST_NORMALIZE_BYTES`             | `30 s` / `180 s` / `8 MiB`                                    |
+| `MAX_INTERNAL_MCP_TOKENS` / `INTERNAL_TOKEN_IDLE_TTL` / `MAX_GATEWAY_TOKENS`                                            | `512` / `24 h` / `512`                                        |
+| `OAUTH_INTERACTIVE_LOGIN_TIMEOUT` / `DEFAULT_OAUTH_REQUEST_TIMEOUT` / `MAX_OAUTH_RESPONSE_BYTES`                        | `5 min` / `30 s` / `1 MiB`                                    |
+| `MCP_WAIT_MAX_MS` / `MCP_PROGRESS_INTERVAL_MS` / `MCP_WAIT_MAX_TASKS` / `MCP_POST_TURN_CLEANUP_WAIT`（`mcp/config.rs`） | `150 s` / `15 s` / `32` / `5 s`                               |
+| `MCP_INSPECT_MAX_BYTES` / `MCP_IDEMPOTENCY_LRU_CAPACITY` / `HEAVY_HISTORY_READ_MAX_CONCURRENCY`                         | `8 KiB` / `256` / `2`                                         |
+| `MAX_MCP_CALLER_LABEL_CHARS`                                                                                            | `128` 字符                                                    |
+| `MAX_EXTERNAL_MCP_ENV_VARS` / `MAX_EXTERNAL_MCP_HEADERS` / `MAX_EXTERNAL_MCP_ARGS`                                      | `64` / `64` / `128`                                           |
+| `MAX_MCP_JSON_PASTE_BYTES` / `MAX_MCP_JSON_PASTE_SERVERS`（`extensions/mcp/paste/`）                                    | `256 KiB` / `64`                                              |
+| `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                                                        | `32` / `100 KiB`                                              |
+| `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                              | `128` / `16` / `250` 字符                                     |
+| `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                                                  | `4 KiB` / `4`                                                 |
+| `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                                                        | `20 s` / `5 s`                                                |
+| `EXTENSIONS_DISCOVERY_CACHE_TTL_MS`                                                                                     | `20 s`                                                        |
+| `MAX_CLAUDE_RULES_DEPTH` / `MAX_ELICITATION_QUESTIONS`                                                                  | `4` 层 / `32` 项                                              |
+| `MAX_BYPASS_CACHE_ENTRIES` / `BYPASS_CACHE_TTL_MS`（`claude-bridge/src/policy.ts`）                                     | `32` 条 / `15 s`                                              |
+| `MAX_NODE_VERSION_CACHE_ENTRIES`（`adapters/claude/src/runner.rs`）                                                     | `16` 条                                                       |
+| `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT`                          | `25 s` / `20 s` / `30 s`                                      |
+| `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                                               | `30 s` / `4` 个                                               |
+| `MAX_PROBE_TIMEOUT_SECS`（全部探测 / 握手超时环境变量夹紧上限）                                                         | `180 s`                                                       |
+| 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server & login                                          | `15 s` / `15 s` / `20 s` / `20 s` & `15 s`                    |
+| 探测与握手默认超时：OpenCode 远程 / ACP 握手 / Antigravity（握手、版本、配额、目录）                                    | `8 s` / `30 s` / `90 s`、`90 s`、`60 s`、`90 s`               |
+| `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS`                                  | `1 MiB` / `512` / `15 s`                                      |
+| `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_PROBE_MAX_CONCURRENCY`                                                        | `10 min` / `6`                                                |
+| `MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS` / `MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS`                                          | `5 s` / `10 s`                                                |
+| `USAGE_RAW_RETENTION_DAYS` / `USAGE_RAW_MAX_ROWS` / `USAGE_THREAD_RANKING_LIMIT`                                        | `90` 天 / `200,000` 行 / `100`                                |
+| `PRICING_CATALOG_MAX_BYTES` / `PRICING_CATALOG_TTL_SECS`                                                                | `16 MiB` / `24 h`                                             |
+| `PRICING_SYNC_COOLDOWN_SECS` / `PRICING_FETCH_TIMEOUT_SECS`                                                             | `60 s` / `15 s`                                               |
 
 ### 诊断包、自动更新、日志与启停预算
 
-| 常量 / 项                                                                                | 值                                            |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                            | `10 MiB`                                      |
-| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                         | `15 s` / `6 h`                                |
-| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT`          | `512 MiB` / `60 s` / `600 s`                  |
-| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                           | `5 MiB` / `9` / `7` 天 / `50 MiB`             |
-| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                         | `5 MiB` / `2` / `64 KiB`                      |
-| 启动与退出（`startup.rs` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms` |
-| 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`             | `5` 份 / `2 GiB`                              |
+| 常量 / 项                                                                              | 值                                            |
+| -------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                          | `10 MiB`                                      |
+| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                       | `15 s` / `6 h`                                |
+| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT`        | `512 MiB` / `60 s` / `600 s`                  |
+| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                         | `5 MiB` / `9` / `7` 天 / `50 MiB`             |
+| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                       | `5 MiB` / `2` / `64 KiB`                      |
+| 启动与退出（`startup/` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms` |
+| `HEADLESS_IDLE_EXIT_TIMEOUT`（`lifecycle/idle_exit.rs`）                               | `15 min`                                      |
+| 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`           | `5` 份 / `2 GiB`                              |
 
 ## 默认远端端点
 

@@ -126,6 +126,7 @@ export async function openPushDialog(options?: {
 
 // Opens the Changes side pane and reveals the active branch's Pull Request status & checks popover.
 export function openPullRequestStatusInChangesPane(): void {
+  useNavigationStore.getState().setActiveView("home");
   useLayoutStore.getState().openSidePaneTab("changes");
   pullRequestStore.getState().openStatusPopover();
 }

@@ -4,9 +4,10 @@
  */
 import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { MessageCirclePlus } from "lucide-react";
+import { AlertCircle, MessageCirclePlus } from "lucide-react";
 import { lazy, type RefObject, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { threadProjectionStore } from "@/agent/projection";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
@@ -20,6 +21,7 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
 import { BrandBadge, WindowControls } from "@/components/shell-chrome";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
 import { useCompactSettingsRail } from "@/features/settings/useCompactSettingsRail";
@@ -94,11 +96,56 @@ const SchedulesStage = lazy(() =>
   })),
 );
 
-// Lightweight spinner shown briefly while the lazy ThreadView chunk loads on first navigation.
+// Lightweight spinner shown briefly while the lazy ThreadView chunk or archived projection loads.
 function ThreadStageFallback() {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
       <AppSpinner className="size-5" />
+    </div>
+  );
+}
+
+// Inline recovery surface shown when an active/archived thread snapshot fails to hydrate.
+function ThreadStageError({ error }: { error: string | null }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="thread-stage-error"
+      className="flex min-h-0 flex-1 items-center justify-center px-6"
+    >
+      <div className="w-full max-w-md">
+        <StatusAlert
+          tone="destructive"
+          icon={<AlertCircle />}
+          description={
+            error ?? t("errors.codes.subscription_state_unavailable")
+          }
+          action={
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void threadProjectionStore
+                    .getState()
+                    .retryActiveSubscription()
+                }
+              >
+                {t("common.retry")}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => useNavigationStore.getState().startNewThread()}
+              >
+                {t("common.close")}
+              </Button>
+            </div>
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -391,6 +438,12 @@ function DesktopStageContent({
     );
   }
   if (!stage.activeThread) {
+    if (stage.stageThreadId !== null) {
+      if (stage.activeThreadProjection?.status === "error") {
+        return <ThreadStageError error={stage.activeThreadProjection.error} />;
+      }
+      return <ThreadStageFallback />;
+    }
     return <HomeView />;
   }
   return (
