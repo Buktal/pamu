@@ -354,10 +354,13 @@ fn resolve_watch_paths(
                 crate::error::WorkspaceFileError::EntryNotFound
                 | crate::error::WorkspaceFileError::PathNotDirectory,
             )) => {}
-            Err(RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)) => {
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::EntryUnreadable
+                | crate::error::WorkspaceFileError::InvalidPath,
+            )) => {
                 log::warn!(
                     target: "pamu::workspace_files",
-                    "Skipping unreadable workspace directory '{relative_dir}' from watch list"
+                    "Skipping invalid or unreadable workspace directory '{relative_dir}' from watch list"
                 );
             }
             Err(error) => return Err(error),

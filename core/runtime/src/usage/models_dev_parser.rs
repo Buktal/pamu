@@ -259,6 +259,42 @@ enum BareVendorPriority {
     PrimaryFirstParty = 3,
 }
 
+/// Canonical first-party model vendor IDs shared between `models.dev` bare-key priority
+/// classification and provider-agnostic pricing catalog prefix lookups.
+pub(super) const PRIMARY_VENDOR_IDS: &[&str] = &[
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "xai",
+    "mistral",
+    "cohere",
+    "perplexity",
+    "zhipuai",
+    "zai",
+    "moonshotai",
+    "minimax",
+    "alibaba",
+    "qwen",
+    "meta",
+    "llama",
+    "stepfun",
+    "xiaomi",
+    "ai21",
+    "01-ai",
+    "baichuan",
+    "inception",
+    "reka",
+    "upstage",
+    "voyage",
+    "voyageai",
+    "nvidia",
+    "amazon",
+    "bytedance",
+    "baidu",
+    "tencent",
+];
+
 /// Classifies the bare-key precedence of `(provider_lower, model_lower)` so resold foreign-prefixed
 /// models never shadow the canonical first-party vendor rate.
 fn classify_bare_vendor_priority(provider_lower: &str, model_lower: &str) -> BareVendorPriority {
@@ -267,12 +303,10 @@ fn classify_bare_vendor_priority(provider_lower: &str, model_lower: &str) -> Bar
     {
         return BareVendorPriority::Aggregator;
     }
+    if PRIMARY_VENDOR_IDS.contains(&provider_lower) {
+        return BareVendorPriority::PrimaryFirstParty;
+    }
     match provider_lower {
-        "anthropic" | "openai" | "google" | "deepseek" | "xai" | "mistral" | "cohere"
-        | "perplexity" | "zhipuai" | "zai" | "moonshotai" | "minimax" | "alibaba" | "qwen"
-        | "meta" | "llama" | "stepfun" | "xiaomi" | "ai21" | "01-ai" | "baichuan" | "inception"
-        | "reka" | "upstage" | "voyage" | "voyageai" | "nvidia" | "amazon" | "bytedance"
-        | "baidu" | "tencent" => BareVendorPriority::PrimaryFirstParty,
         "alibaba-cn"
         | "moonshotai-cn"
         | "minimax-cn"

@@ -1,12 +1,15 @@
-//! Shared filesystem removal helpers for clearing read-only attributes and safely unlinking
-//! POSIX symlinks or Windows NTFS junctions without touching link targets.
+//! Shared filesystem removal helpers for clearing read-only attributes, safely unlinking
+//! POSIX symlinks or Windows NTFS junctions without touching link targets, and recursively
+//! deleting directory trees without following links or reparse points.
 
 use std::{fs, io, path::Path};
+
+use pamu_platform::paths::is_symlink_or_name_surrogate;
 
 /// Clears the read-only attribute on `path` if set so Windows files and directories can be removed cleanly.
 #[expect(
     clippy::permissions_set_readonly_false,
-    reason = "clearing read-only attributes is required before deleting Windows worktree or checkpoint files"
+    reason = "clearing read-only attributes is required before deleting Windows worktree, workspace, or checkpoint files"
 )]
 pub(crate) fn clear_readonly_if_needed(path: &Path, meta: &fs::Metadata) {
     let mut perms = meta.permissions();
@@ -44,7 +47,14 @@ pub(crate) fn unlink_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> io
         const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
         if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
             // `RemoveDirectoryW` removes only the NTFS junction / directory symlink reparse point.
-            return fs::remove_dir(path);
+            return match fs::remove_dir(path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                    clear_readonly_if_needed(path, meta);
+                    fs::remove_dir(path)
+                }
+                Err(err) => Err(err),
+            };
         }
         remove_file_clearing_readonly(path, Some(meta))
     }
@@ -52,5 +62,30 @@ pub(crate) fn unlink_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> io
     {
         let _ = meta;
         fs::remove_file(path)
+    }
+}
+
+/// Recursively deletes any file, symlink, Windows NTFS junction, or directory tree without ever
+/// traversing across symlinks or NTFS reparse points, clearing Windows read-only attributes safely.
+pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+
+    if is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
+        return unlink_symlink_or_junction(path, &meta);
+    }
+
+    if meta.is_dir() {
+        for child_result in fs::read_dir(path)? {
+            let child = child_result?;
+            remove_entry_no_follow(&child.path())?;
+        }
+        clear_readonly_if_needed(path, &meta);
+        fs::remove_dir(path)
+    } else {
+        remove_file_clearing_readonly(path, Some(&meta))
     }
 }

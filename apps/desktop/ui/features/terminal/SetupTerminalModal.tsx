@@ -6,6 +6,8 @@
 import {
   type HostPlatform,
   type SetupTerminalAction,
+  TERMINAL_MAX_COLS,
+  TERMINAL_MAX_ROWS,
   TERMINAL_MIN_COLS,
   TERMINAL_MIN_ROWS,
   type TerminalSessionInfo,
@@ -50,8 +52,6 @@ import {
 
 const XTERM_HORIZONTAL_PADDING_PX = 20;
 const XTERM_VERTICAL_PADDING_PX = 12;
-const TERMINAL_MAX_COLS = 1_000;
-const TERMINAL_MAX_ROWS = 500;
 
 // Blocks accidental backdrop and Escape dismissal while a setup command PTY is actively running.
 export function shouldAllowSetupTerminalDialogClose(

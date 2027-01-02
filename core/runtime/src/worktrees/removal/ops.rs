@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use uuid::Uuid;
 
 use crate::{
@@ -176,18 +177,21 @@ impl ManagedWorktreeService {
                         spawn_background_trash_cleanup(trash_path);
                     }
                     StagedWorktreeDeletion::RemovedDirectly => {
-                        if let Some(bucket_dir) = canonical_wt.parent() {
-                            let _ = fs::remove_dir(bucket_dir);
-                        }
+                        remove_empty_parent_bucket_async(&canonical_wt).await;
                     }
                 }
                 Ok(outcome)
             }
             Err(err) => {
-                if let StagedWorktreeDeletion::Trashed(trash_path) = staged
-                    && fs::rename(&trash_path, &canonical_wt).is_err()
-                {
-                    spawn_background_trash_cleanup(trash_path);
+                if let StagedWorktreeDeletion::Trashed(trash_path) = staged {
+                    let restore_target = canonical_wt.clone();
+                    let rollback = tokio::task::spawn_blocking(move || {
+                        rename_with_retry(&trash_path, &restore_target).map_err(|_| trash_path)
+                    })
+                    .await;
+                    if let Ok(Err(trash_path)) = rollback {
+                        spawn_background_trash_cleanup(trash_path);
+                    }
                 }
                 Err(err)
             }
@@ -223,9 +227,7 @@ impl ManagedWorktreeService {
             .prune_and_delete_proven_branch(source, canonical_wt, locked, force, proof)
             .await?;
 
-        if let Some(bucket_dir) = canonical_wt.parent() {
-            let _ = fs::remove_dir(bucket_dir);
-        }
+        remove_empty_parent_bucket_async(canonical_wt).await;
         Ok(outcome)
     }
 
@@ -647,6 +649,16 @@ impl ManagedWorktreeService {
             lock_reason,
             has_submodules: false,
         })
+    }
+}
+
+/// Attempts best-effort removal of an empty `<8-hex>` bucket directory off the async executor.
+async fn remove_empty_parent_bucket_async(worktree_path: &Path) {
+    if let Some(bucket_dir) = worktree_path.parent().map(Path::to_path_buf) {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = fs::remove_dir(&bucket_dir);
+        })
+        .await;
     }
 }
 

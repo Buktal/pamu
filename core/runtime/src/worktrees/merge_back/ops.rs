@@ -14,6 +14,7 @@ use crate::{
     host_contracts::CommandFailureCode,
     workspace::normalize_identity_key,
     worktrees::{
+        branch_merge_proof::resolve_requested_target_branch,
         removal::{RemovalTarget, WorktreeRemovalSafetyCheck},
         removal_gate::{RemovalLeaseGuard, RemovalOperationGuard},
         service::ManagedWorktreeService,
@@ -150,7 +151,8 @@ impl ManagedWorktreeService {
         })
     }
 
-    /// Executes Phase 1 (preflight + main-checkout merge) under `read_common_dir -> branch -> git_dir`,
+    /// Executes Phase 1 (preflight + main-checkout merge) under
+    /// `read_common_dir -> branch(source & target in lex order) -> git_dir(main)`,
     /// releasing every lock guard before returning so Phase 2 can safely acquire `worktree_admin`.
     async fn run_locked_merge_phase(
         &self,
@@ -162,14 +164,21 @@ impl ManagedWorktreeService {
         let common_read = self
             .read_common_dir(&target.source.git_common_dir_key)
             .await;
-        let branch_guard = self
-            .lock_branch(&target.source.git_common_dir_key, source_branch)
+        let locked_target = self
+            .resolve_target_branch_for_locking(target, source_branch, request.target_branch.clone())
+            .await?;
+        let branch_guards = self
+            .lock_merge_branches(
+                &target.source.git_common_dir_key,
+                source_branch,
+                locked_target.as_deref(),
+            )
             .await;
         let main_git_dir_key = normalize_identity_key(&target.source.git_dir.to_string_lossy());
         let main_git_dir_guard = self.inner.git_locks.lock_git_dir(&main_git_dir_key).await;
 
         let preflight = self
-            .run_merge_back_preflight(target, source_branch, request)
+            .run_merge_back_preflight(target, source_branch, request, locked_target)
             .await?;
         let outcome = match preflight {
             MergeBackPreflight::Ready {
@@ -199,9 +208,63 @@ impl ManagedWorktreeService {
             MergeBackPreflight::Rejected(result) => Err(result),
         };
         drop(main_git_dir_guard);
-        drop(branch_guard);
+        drop(branch_guards);
         drop(common_read);
         Ok(outcome)
+    }
+
+    /// Resolves the target local branch under `read_common_dir` so both `source_branch` and
+    /// `target_branch` can be locked in deterministic order before mutating `refs/heads/<target>`.
+    async fn resolve_target_branch_for_locking(
+        &self,
+        target: &RemovalTarget,
+        source_branch: &str,
+        requested_target: Option<String>,
+    ) -> Result<Option<String>, RuntimeError> {
+        let cli = Arc::clone(&self.inner.cli);
+        let checkout_root = target.source.checkout_root.clone();
+        let common_dir = target.source.git_common_dir.clone();
+        let source_branch = source_branch.to_string();
+        self.run_blocking("worktree resolve merge target branch failed", move || {
+            Ok(resolve_requested_target_branch(
+                &cli,
+                &checkout_root,
+                &common_dir,
+                &source_branch,
+                requested_target.as_deref(),
+            ))
+        })
+        .await
+    }
+
+    /// Locks `source_branch` and optional `target_branch` in deterministic lexicographical order
+    /// (case-folded on Windows/macOS matching `GitLockCoordinator::lock_branch`), deduplicating equal keys.
+    async fn lock_merge_branches(
+        &self,
+        common_dir_key: &str,
+        source_branch: &str,
+        target_branch: Option<&str>,
+    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        let normalize_key = |name: &str| {
+            if cfg!(any(windows, target_os = "macos")) {
+                name.to_lowercase()
+            } else {
+                name.to_string()
+            }
+        };
+        let mut ordered: Vec<(&str, String)> = vec![(source_branch, normalize_key(source_branch))];
+        if let Some(target) = target_branch {
+            let key = normalize_key(target);
+            if key != ordered[0].1 {
+                ordered.push((target, key));
+            }
+        }
+        ordered.sort_by(|left, right| left.1.cmp(&right.1));
+        let mut guards = Vec::with_capacity(ordered.len());
+        for (branch, _) in ordered {
+            guards.push(self.lock_branch(common_dir_key, branch).await);
+        }
+        guards
     }
 
     /// Acquires the appropriate removal-gate guard and collects occupancy blockers.
@@ -280,6 +343,7 @@ impl ManagedWorktreeService {
         target: &RemovalTarget,
         source_branch: &str,
         request: &MergeBackManagedWorktreeRequest,
+        locked_target: Option<String>,
     ) -> Result<MergeBackPreflight, RuntimeError> {
         let cli = Arc::clone(&self.inner.cli);
         let ws_path = target.workspace_path.clone();
@@ -303,6 +367,7 @@ impl ManagedWorktreeService {
                 &common_dir,
                 source_branch,
                 requested_target,
+                locked_target,
                 strategy,
             )
         })

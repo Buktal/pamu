@@ -16,7 +16,7 @@ use pamu_platform::{
     process::strip_outer_quotes,
 };
 
-use super::canonical::{find_git_dir, normalize_identity_key};
+use super::canonical::{find_git_toplevel_and_dir, normalize_identity_key};
 
 /// Maximum wall-clock duration (seconds) allowed for a single `git worktree add` operation (ADR 0011).
 pub const WORKTREE_CREATE_TIMEOUT_SECS: u64 = 120;
@@ -378,20 +378,6 @@ fn verify_linked_git_worktree_inner(
         git_dir: wt_git_dir,
         git_common_dir: wt_common_dir,
     })
-}
-
-/// Walks ancestors from `start` to locate `(repo_toplevel, canonical_git_dir)`.
-fn find_git_toplevel_and_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
-    let git_dir = find_git_dir(start)?;
-    for ancestor in start.ancestors() {
-        let dot_git = ancestor.join(".git");
-        if dot_git.is_dir() || dot_git.is_file() {
-            let toplevel =
-                canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
-            return Some((toplevel, git_dir));
-        }
-    }
-    None
 }
 
 /// Resolves the canonical `git-common-dir` from a `.git` directory or linked worktree `gitdir`.

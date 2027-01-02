@@ -160,12 +160,17 @@ fn trim_trailing_separators(path: &str) -> &str {
     }
 }
 
-/// Walks parent directories to locate the canonical enclosing `.git` directory or linked worktree `gitdir`.
-pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
+/// Walks parent directories to locate `(canonical_toplevel, canonical_git_dir)` for a standard
+/// `.git` directory or validated linked worktree `gitdir:` file. Stops at broken `.git` files
+/// just like `git rev-parse` instead of climbing to an outer parent repository.
+pub(crate) fn find_git_toplevel_and_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
     for ancestor in start.ancestors() {
         let dot_git = ancestor.join(".git");
         if dot_git.is_dir() {
-            return Some(canonicalize_normalized(&dot_git).unwrap_or(dot_git));
+            let toplevel =
+                canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
+            let git_dir = canonicalize_normalized(&dot_git).unwrap_or(dot_git);
+            return Some((toplevel, git_dir));
         }
         if dot_git.is_file() {
             let content = fs::read_to_string(&dot_git).ok()?;
@@ -183,13 +188,21 @@ pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
                 ancestor.join(target_path)
             };
             if resolved.is_dir() {
-                return Some(canonicalize_normalized(&resolved).unwrap_or(resolved));
+                let toplevel =
+                    canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
+                let git_dir = canonicalize_normalized(&resolved).unwrap_or(resolved);
+                return Some((toplevel, git_dir));
             }
             // Stop at a broken `.git` file just like `git rev-parse` instead of climbing to an outer parent repo.
             return None;
         }
     }
     None
+}
+
+/// Walks parent directories to locate the canonical enclosing `.git` directory or linked worktree `gitdir`.
+pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
+    find_git_toplevel_and_dir(start).map(|(_, git_dir)| git_dir)
 }
 
 /// Parses a Git `HEAD` file without spawning a subprocess into a branch name, detached commit OID, or unknown state.

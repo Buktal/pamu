@@ -399,38 +399,13 @@ pub(crate) fn delete_workspace_entry_permanently(
     let target = parent.join(leaf);
 
     let meta = fs::symlink_metadata(&target).map_err(map_mutation_io_error)?;
-    let is_link = verify_regular_leaf_contained(&canonical_root, &target, &meta)?;
+    let _is_link = verify_regular_leaf_contained(&canonical_root, &target, &meta)?;
     let kind = if meta.is_dir() {
         WorkspaceReferenceKind::Directory
     } else {
         WorkspaceReferenceKind::File
     };
 
-    if is_link {
-        remove_link_entry_only(&target, &meta).map_err(map_mutation_io_error)?;
-    } else if meta.is_dir() {
-        fs::remove_dir_all(&target).map_err(map_mutation_io_error)?;
-    } else {
-        fs::remove_file(&target).map_err(map_mutation_io_error)?;
-    }
-
+    crate::support::remove_entry_no_follow(&target).map_err(map_mutation_io_error)?;
     Ok(build_result(&safe_rel, kind))
-}
-
-/// Removes a symlink or Windows directory junction entry itself without touching its target.
-fn remove_link_entry_only(target: &Path, meta: &fs::Metadata) -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileTypeExt;
-        if meta.file_type().is_symlink_dir() || meta.is_dir() {
-            fs::remove_dir(target)
-        } else {
-            fs::remove_file(target)
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        fs::remove_file(target)
-    }
 }

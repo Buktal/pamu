@@ -13,6 +13,7 @@ use std::{
 };
 
 use notify_debouncer_full::notify::{self, Event, EventKind, RecursiveMode};
+use pamu_platform::paths::{canonicalize_normalized, normalize_extended_path};
 use tokio::sync::{Mutex, broadcast};
 use uuid::Uuid;
 
@@ -223,7 +224,7 @@ async fn build_git_watch_debouncer(
     let batch_roots = raw_roots.clone();
     let raw_wt = working_tree_root
         .as_deref()
-        .map(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+        .map(|p| canonicalize_normalized(p).unwrap_or_else(|_| p.to_path_buf()));
     let batch_wt = raw_wt.clone();
     let raw_tracked = Arc::clone(&tracked_build_dirs);
     let batch_tracked = tracked_build_dirs;
@@ -332,11 +333,12 @@ fn collect_watch_roots(git_dir: &Path, git_common_dir: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Normalizes watch root paths via `dunce::canonicalize` so prefix stripping aligns symlinks and `/private`.
+/// Normalizes watch root paths via `canonicalize_normalized` so prefix stripping aligns symlinks,
+/// WSL2 UNC paths, and macOS `/private`.
 fn normalize_watch_roots(watch_roots: &[PathBuf]) -> Vec<PathBuf> {
     watch_roots
         .iter()
-        .map(|root| dunce::canonicalize(root).unwrap_or_else(|_| root.clone()))
+        .map(|root| canonicalize_normalized(root).unwrap_or_else(|_| root.clone()))
         .collect()
 }
 
@@ -503,11 +505,12 @@ fn is_conditional_build_dir_segment(lower_segment: &str) -> bool {
     matches!(lower_segment, "build" | "dist" | "target")
 }
 
-/// Strips `root` from `path`, handling Windows `\\?\` / case-insensitivity and macOS `/private` aliases.
+/// Strips `root` from `path`, handling Windows `\\?\` / `\\?\UNC\` / case-insensitivity and
+/// macOS `/private` aliases so WSL2 verbatim roots match non-verbatim watch events.
 fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
-    let clean_root = dunce::simplified(root);
-    let clean_path = dunce::simplified(path);
-    if let Ok(rel) = clean_path.strip_prefix(clean_root) {
+    let clean_root = normalize_extended_path(root);
+    let clean_path = normalize_extended_path(path);
+    if let Ok(rel) = clean_path.strip_prefix(&clean_root) {
         return Some(rel.to_path_buf());
     }
     #[cfg(target_os = "macos")]
@@ -536,8 +539,12 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let root_str = clean_root.to_string_lossy().replace('/', "\\");
-        let path_str = clean_path.to_string_lossy().replace('/', "\\");
+        let root_raw = clean_root.to_string_lossy();
+        let path_raw = clean_path.to_string_lossy();
+        let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&root_raw)
+            .replace('/', "\\");
+        let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&path_raw)
+            .replace('/', "\\");
         let root_lower = root_str.to_ascii_lowercase();
         let path_lower = path_str.to_ascii_lowercase();
         let rest = path_lower.strip_prefix(&root_lower)?;

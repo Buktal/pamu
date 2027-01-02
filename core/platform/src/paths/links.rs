@@ -207,8 +207,9 @@ pub fn ensure_mcp_scratch_dir(data_dir: &Path) -> io::Result<PathBuf> {
         if is_symlink_or_name_surrogate(&path, &meta).unwrap_or(true) {
             #[cfg(windows)]
             {
-                use std::os::windows::fs::FileTypeExt;
-                if meta.file_type().is_symlink_dir() || meta.file_type().is_dir() {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
+                if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
                     fs::remove_dir(&path)?;
                     continue;
                 }

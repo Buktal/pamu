@@ -2366,3 +2366,66 @@ fn watcher_reconcile_skips_single_failing_directory_without_clearing_healthy_wat
     );
     assert!(!installed.contains_key(&failing_dir));
 }
+
+/// Verifies `delete_workspace_entry_permanently` removes Windows read-only files and nested
+/// read-only directory trees cleanly via shared `remove_entry_no_follow`.
+#[test]
+fn delete_workspace_entry_permanently_removes_readonly_files_and_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = pamu_platform::paths::canonicalize_normalized(dir.path()).unwrap();
+
+    let ro_file = root.join("readonly.txt");
+    fs::write(&ro_file, "locked").unwrap();
+    let mut perms = fs::metadata(&ro_file).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&ro_file, perms).unwrap();
+
+    let ro_dir = root.join("readonly-dir");
+    fs::create_dir_all(&ro_dir).unwrap();
+    let nested_ro = ro_dir.join("inner.txt");
+    fs::write(&nested_ro, "inner").unwrap();
+    let mut nested_perms = fs::metadata(&nested_ro).unwrap().permissions();
+    nested_perms.set_readonly(true);
+    fs::set_permissions(&nested_ro, nested_perms).unwrap();
+
+    delete_workspace_entry_permanently(&root, "readonly.txt").unwrap();
+    assert!(!ro_file.exists());
+
+    delete_workspace_entry_permanently(&root, "readonly-dir").unwrap();
+    assert!(!ro_dir.exists());
+}
+
+/// Verifies `WorkspaceDirectoryWatcher::sync_watches_for_root` skips invalid directory entries
+/// (such as traversal or `.git`) per directory instead of aborting healthy sibling watches.
+#[tokio::test]
+async fn watcher_sync_skips_invalid_paths_without_aborting_healthy_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = pamu_platform::paths::canonicalize_normalized(dir.path()).unwrap();
+    fs::create_dir_all(root.join("healthy")).unwrap();
+
+    let (events_tx, _) = tokio::sync::broadcast::channel(8);
+    let cache = std::sync::Arc::new(std::sync::Mutex::new(WorkspaceFileIndexCache::default()));
+    let mut watcher = watcher::WorkspaceDirectoryWatcher::new(events_tx, cache);
+    let generation = watcher.begin_sync().expect("sync generation");
+    let resolved_root = crate::workspace::ResolvedExecutionRoot {
+        workspace_id: uuid::Uuid::new_v4(),
+        workspace_path: root.clone(),
+        worktree_path: None,
+        execution_path: root.clone(),
+        execution_root_key: crate::workspace::normalize_identity_key(&root.to_string_lossy()),
+    };
+
+    let watched_count = watcher
+        .sync_watches_for_root(
+            generation,
+            Some(resolved_root),
+            &[
+                "../escape".to_string(),
+                ".git".to_string(),
+                "healthy".to_string(),
+            ],
+        )
+        .expect("invalid individual entries must not abort healthy watch batch");
+    assert_eq!(watched_count, 1);
+    watcher.clear();
+}
