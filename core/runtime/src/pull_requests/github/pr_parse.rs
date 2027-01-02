@@ -7,11 +7,13 @@ use serde::Deserialize;
 
 use crate::{PullRequestError, RuntimeError};
 
-use super::{
+use crate::git_delivery::PullRequestForgeKind;
+use crate::pull_requests::{
     checks::{
         RawPullRequestCheck, check_group_for_status, compare_iso_timestamps,
         dedupe_and_sort_checks, rollup_check_statuses,
     },
+    provider::infer_forge_kind,
     types::{
         PullRequestCheck, PullRequestCheckStatus, PullRequestMergeability,
         PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerState,
@@ -160,8 +162,15 @@ fn convert_gh_pr_json(
         checks.iter().map(|check| check.status).collect();
     let checks_state = rollup_check_statuses(&check_statuses);
 
+    let normalized_host = host.trim().to_ascii_lowercase();
+    let forge_kind = match infer_forge_kind(&normalized_host) {
+        PullRequestForgeKind::GitHub => PullRequestForgeKind::GitHub,
+        _ => PullRequestForgeKind::GitHubEnterprise,
+    };
+
     PullRequestSnapshot {
-        host: host.trim().to_ascii_lowercase(),
+        forge_kind,
+        host: normalized_host,
         repository_key: repository_key.trim().to_string(),
         number: raw.number,
         url: raw.url,

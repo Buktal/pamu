@@ -15,10 +15,12 @@ import {
   evaluatePullRequestCreateGuard,
   evaluatePullRequestPushAndCreateGuard,
   formatPullRequestBranchRange,
+  formatPullRequestRef,
   groupPullRequestChecks,
   isPullRequestHeadEqualBase,
   resolveCheckStatusMeta,
   resolveChecksStateMeta,
+  resolvePullRequestForgeKind,
   resolvePullRequestStateMeta,
   resolveReviewDecisionMeta,
   resolveReviewerStateMeta,
@@ -80,6 +82,7 @@ function makePr(
   overrides: Partial<PullRequestSnapshot> = {},
 ): PullRequestSnapshot {
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 114,
@@ -194,6 +197,8 @@ describe("pullRequestModel", () => {
     const reasons: PullRequestUnavailableReason[] = [
       "gh_not_installed",
       "gh_unauthenticated",
+      "glab_not_installed",
+      "glab_unauthenticated",
       "gh_permission_denied",
       "unsupported_host",
       "no_remote",
@@ -220,8 +225,8 @@ describe("pullRequestModel", () => {
 
     const unsupported = resolveUnavailableGuidance(
       "unsupported_host",
-      "gitlab.com",
-      "https://gitlab.com/org/repo/-/compare/main...feat",
+      "bitbucket.org",
+      "https://bitbucket.org/org/repo/branches/compare/feat%0Dmain",
     );
     expect(unsupported.showCompareLink).toBe(true);
     expect(unsupported.descriptionKey).toBe(
@@ -372,5 +377,100 @@ describe("pullRequestModel", () => {
     });
     expect(isPullRequestHeadEqualBase(renamed, "main")).toBe(false);
     expect(isPullRequestHeadEqualBase(renamed, "feat-x")).toBe(true);
+  });
+
+  test("formats GitLab MR !N references, infers custom-domain GitLab URLs, and builds glab recovery commands", () => {
+    expect(formatPullRequestRef(114, "github")).toBe("#114");
+    expect(formatPullRequestRef(19, "gitlab")).toBe("!19");
+
+    expect(
+      resolvePullRequestForgeKind({
+        forgeKind: "gitlab",
+        host: "git.corp.example",
+        url: "https://git.corp.example/org/app/-/merge_requests/19",
+      }),
+    ).toBe("gitlab");
+    expect(
+      resolvePullRequestForgeKind({
+        host: "git.corp.example:8443",
+        url: "https://git.corp.example:8443/org/sub/app/-/merge_requests/19",
+      }),
+    ).toBe("gitlab");
+    expect(
+      resolvePullRequestForgeKind({
+        host: "gitlab.com",
+        url: "https://gitlab.com/org/app/-/merge_requests/19",
+      }),
+    ).toBe("gitlab");
+    expect(
+      resolvePullRequestForgeKind({
+        host: "github.com",
+        url: "https://github.com/Buktal/pamu/pull/114",
+      }),
+    ).toBe("github");
+
+    const glabNotInstalled = resolveUnavailableGuidance(
+      "glab_not_installed",
+      "gitlab.com",
+      null,
+      "gitlab",
+    );
+    expect(glabNotInstalled.commandHint).toBe(
+      "glab --version && glab auth login",
+    );
+    expect(glabNotInstalled.canRecheck).toBe(true);
+    expect(i18n.exists(glabNotInstalled.titleKey)).toBe(true);
+    expect(i18n.exists(glabNotInstalled.descriptionKey)).toBe(true);
+
+    const glabCloudAuth = resolveUnavailableGuidance(
+      "glab_unauthenticated",
+      "gitlab.com",
+      null,
+      "gitlab",
+    );
+    expect(glabCloudAuth.commandHint).toBe("glab auth login");
+
+    const glabSelfHostedAuth = resolveUnavailableGuidance(
+      "glab_unauthenticated",
+      "gitlab.corp.example",
+      null,
+      "gitlab",
+    );
+    expect(glabSelfHostedAuth.commandHint).toBe(
+      "glab auth login --hostname gitlab.corp.example",
+    );
+
+    const glabPortedAuth = resolveUnavailableGuidance(
+      "glab_unauthenticated",
+      "gitlab.corp.example:8443",
+      null,
+      "gitlab",
+    );
+    expect(glabPortedAuth.commandHint).toBe(
+      "GITLAB_HOST=gitlab.corp.example:8443 glab auth login",
+    );
+
+    const glabPerm = resolveUnavailableGuidance(
+      "gh_permission_denied",
+      "gitlab.corp.example:8443",
+      null,
+      "gitlab",
+    );
+    expect(glabPerm.commandHint).toBe(
+      "GITLAB_HOST=gitlab.corp.example:8443 glab auth status",
+    );
+    expect(glabPerm.titleKey).toBe(
+      "pullRequests.unavailableGlabPermissionDeniedTitle",
+    );
+
+    const glabTimeout = resolveUnavailableGuidance(
+      "gh_timeout",
+      "gitlab.com",
+      null,
+      "gitlab",
+    );
+    expect(glabTimeout.titleKey).toBe(
+      "pullRequests.unavailableGlabTimeoutTitle",
+    );
   });
 });

@@ -600,7 +600,11 @@ pub enum PullRequestError {
     GhNotInstalled,
     #[error("GitHub CLI (gh) is not authenticated for this host")]
     GhUnauthenticated,
-    #[error("GitHub CLI (gh) lacks permission for this pull request operation")]
+    #[error("GitLab CLI (glab) is not installed on this machine")]
+    GlabNotInstalled,
+    #[error("GitLab CLI (glab) is not authenticated for this host")]
+    GlabUnauthenticated,
+    #[error("Hosting CLI lacks permission for this pull request operation")]
     PermissionDenied,
     #[error("Branch must be pushed to a remote before creating a pull request")]
     BranchNotPushed,
@@ -621,6 +625,8 @@ impl PullRequestError {
             Self::UnsupportedHost => CommandFailureCode::PullRequestUnsupportedHost,
             Self::GhNotInstalled => CommandFailureCode::PullRequestGhNotInstalled,
             Self::GhUnauthenticated => CommandFailureCode::PullRequestGhUnauthenticated,
+            Self::GlabNotInstalled => CommandFailureCode::PullRequestGlabNotInstalled,
+            Self::GlabUnauthenticated => CommandFailureCode::PullRequestGlabUnauthenticated,
             Self::PermissionDenied => CommandFailureCode::PullRequestPermissionDenied,
             Self::BranchNotPushed => CommandFailureCode::PullRequestBranchNotPushed,
             Self::HeadEqualsBase => CommandFailureCode::PullRequestHeadEqualsBase,
@@ -636,7 +642,9 @@ impl PullRequestError {
             Self::UnsupportedHost => "Pull request integration is not supported for this host",
             Self::GhNotInstalled => "GitHub CLI (gh) is not installed",
             Self::GhUnauthenticated => "GitHub CLI (gh) is not authenticated for this host",
-            Self::PermissionDenied => "GitHub CLI (gh) lacks permission for this operation",
+            Self::GlabNotInstalled => "GitLab CLI (glab) is not installed",
+            Self::GlabUnauthenticated => "GitLab CLI (glab) is not authenticated for this host",
+            Self::PermissionDenied => "Hosting CLI lacks permission for this operation",
             Self::BranchNotPushed => "Branch must be pushed before creating a pull request",
             Self::HeadEqualsBase => "Pull request head branch cannot match base branch",
             Self::EmptyTitle => "Pull request title cannot be empty",

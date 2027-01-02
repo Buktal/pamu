@@ -26,13 +26,14 @@ impl ParsedRemoteRepository {
     }
 }
 
-/// Borrowed `(host, repository_key, head_branch, head_owner)` coordinate shared across provider PR lookups.
+/// Borrowed `(host, repository_key, head_branch, head_owner, head_repository_key)` coordinate shared across provider PR lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestBranchRef<'a> {
     pub host: &'a str,
     pub repository_key: &'a str,
     pub head_branch: &'a str,
     pub head_owner: Option<&'a str>,
+    pub head_repository_key: Option<&'a str>,
 }
 
 impl<'a> PullRequestBranchRef<'a> {
@@ -43,12 +44,19 @@ impl<'a> PullRequestBranchRef<'a> {
             repository_key,
             head_branch,
             head_owner: None,
+            head_repository_key: None,
         }
     }
 
     /// Attaches an explicit head repository owner for cross-repository fork lookups.
     pub const fn with_head_owner(mut self, head_owner: Option<&'a str>) -> Self {
         self.head_owner = head_owner;
+        self
+    }
+
+    /// Attaches the full head repository key (supporting nested subgroups on cross-fork MRs).
+    pub const fn with_head_repository_key(mut self, head_repository_key: Option<&'a str>) -> Self {
+        self.head_repository_key = head_repository_key;
         self
     }
 }
@@ -167,6 +175,8 @@ pub fn build_compare_url_for_head(
 }
 
 /// Parses scheme-prefixed remote URLs (`https://`, `http://`, `ssh://`, `git://`) via `url::Url`.
+/// Preserves explicit non-default HTTP/HTTPS ports (`host:port`) for self-hosted web/API instances
+/// while stripping SSH transport ports (`ssh://...:2222`).
 fn parse_scheme_remote_url(raw: &str) -> Option<(String, String, bool)> {
     let parsed = url::Url::parse(raw).ok()?;
     let is_ssh = match parsed.scheme() {
@@ -174,14 +184,24 @@ fn parse_scheme_remote_url(raw: &str) -> Option<(String, String, bool)> {
         "ssh" => true,
         _ => return None,
     };
-    let host = parsed
-        .host_str()?
+    let raw_host_str = parsed.host_str()?.to_ascii_lowercase();
+    let bare_host = raw_host_str
         .trim_start_matches('[')
         .trim_end_matches(']')
-        .to_ascii_lowercase();
-    if host.is_empty() {
+        .to_string();
+    if bare_host.is_empty() {
         return None;
     }
+    let host = match parsed.port() {
+        Some(port) if matches!(parsed.scheme(), "http" | "https") => {
+            if raw_host_str.starts_with('[') && raw_host_str.ends_with(']') {
+                format!("{raw_host_str}:{port}")
+            } else {
+                format!("{bare_host}:{port}")
+            }
+        }
+        _ => bare_host,
+    };
     let path = parsed.path().trim_start_matches('/');
     (!path.is_empty()).then(|| (host, path.to_string(), is_ssh))
 }
@@ -256,9 +276,9 @@ fn normalize_repository_path(raw_path: &str) -> Option<String> {
     Some(segments.join("/"))
 }
 
-/// Infers the hosting platform kind from a normalized lowercase hostname.
+/// Infers the hosting platform kind from a normalized lowercase hostname (ignoring optional `:port`).
 pub fn infer_forge_kind(host: &str) -> PullRequestForgeKind {
-    let lower = host.trim().to_ascii_lowercase();
+    let lower = strip_optional_port(host).unwrap_or_default();
     if lower == "github.com" {
         return PullRequestForgeKind::GitHub;
     }

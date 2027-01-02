@@ -1,16 +1,18 @@
 //! On-demand GitHub review-thread GraphQL parsing and GitHub Actions failure log extraction
 //! with explicit byte/line tail truncation and clean degradation for external or expired logs.
 
-use std::collections::VecDeque;
-
 use serde::Deserialize;
 
-use crate::{PullRequestError, RuntimeError};
-
-use super::types::{
-    PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES, PR_REVIEW_THREADS_MAX_ITEMS,
-    PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason, PullRequestReviewComment,
-    PullRequestReviewThread, PullRequestReviewThreadsResult,
+use crate::{
+    PullRequestError, RuntimeError,
+    pull_requests::{
+        checks::{truncate_log_tail, unavailable_check_log},
+        types::{
+            PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES, PR_REVIEW_THREADS_MAX_ITEMS,
+            PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason,
+            PullRequestReviewComment, PullRequestReviewThread, PullRequestReviewThreadsResult,
+        },
+    },
 };
 
 /// GraphQL query fetching one page of up to 50 pull-request review threads and up to 20 comments per thread.
@@ -176,53 +178,6 @@ pub fn parse_github_actions_target(
     Some(GitHubActionsTarget { run_id, job_id })
 }
 
-/// Truncates raw CI log text to its bounded tail (`<= max_lines` and `<= max_bytes`, UTF-8 safe)
-/// using a bounded ring buffer so large newline-dense logs never allocate all line slices.
-pub fn truncate_log_tail(raw: &str, max_bytes: usize, max_lines: usize) -> (String, bool, u32) {
-    let mut ring: VecDeque<&str> = VecDeque::with_capacity(max_lines.min(1024));
-    let mut total_count: usize = 0;
-    for line in raw.lines() {
-        total_count = total_count.saturating_add(1);
-        if max_lines == 0 {
-            continue;
-        }
-        if ring.len() == max_lines {
-            ring.pop_front();
-        }
-        ring.push_back(line);
-    }
-    let total_lines = u32::try_from(total_count).unwrap_or(u32::MAX);
-    if ring.is_empty() {
-        return (String::new(), total_count > 0, total_lines);
-    }
-
-    let mut truncated = total_count > ring.len();
-    let mut joined = String::new();
-    for (idx, line) in ring.iter().enumerate() {
-        if idx > 0 {
-            joined.push('\n');
-        }
-        joined.push_str(line);
-    }
-    if joined.len() > max_bytes {
-        truncated = true;
-        let mut start = joined.len() - max_bytes;
-        while start < joined.len() && !joined.is_char_boundary(start) {
-            start += 1;
-        }
-        // Prefer starting on a clean line boundary when one exists near the cut point.
-        if let Some(newline_rel) = joined[start..].find('\n')
-            && newline_rel < 256
-            && start + newline_rel + 1 < joined.len()
-        {
-            start += newline_rel + 1;
-        }
-        joined = joined[start..].to_string();
-    }
-
-    (joined, truncated, total_lines)
-}
-
 /// Builds a bounded `PullRequestCheckLogResult` from raw log stdout using default byte/line caps.
 pub fn build_check_log_excerpt_result(
     target: &GitHubActionsTarget,
@@ -250,27 +205,6 @@ pub fn build_check_log_excerpt_result(
         excerpt: Some(excerpt),
         truncated: tail_truncated || stream_truncated,
         total_lines: (!stream_truncated).then_some(counted_lines),
-        fetched_at,
-    }
-}
-
-/// Builds a graceful unavailable `PullRequestCheckLogResult` without failing the UI popover.
-pub fn unavailable_check_log(
-    run_id: Option<u64>,
-    job_id: Option<u64>,
-    reason: PullRequestCheckLogUnavailableReason,
-    message: impl Into<String>,
-    fetched_at: i64,
-) -> PullRequestCheckLogResult {
-    PullRequestCheckLogResult {
-        available: false,
-        unavailable_reason: Some(reason),
-        message: Some(message.into()),
-        run_id,
-        job_id,
-        excerpt: None,
-        truncated: false,
-        total_lines: Some(0),
         fetched_at,
     }
 }

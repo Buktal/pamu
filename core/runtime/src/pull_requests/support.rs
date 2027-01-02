@@ -20,7 +20,7 @@ use super::{
     },
 };
 
-/// Resolved push/target remote pair supporting same-repo PRs and cross-repository fork PRs.
+/// Resolved push/target remote pair supporting same-repo PRs/MRs and cross-repository forks.
 pub(super) struct ResolvedPrRemotes {
     pub target_repo: ParsedRemoteRepository,
     pub push_remote_name: Option<String>,
@@ -28,6 +28,7 @@ pub(super) struct ResolvedPrRemotes {
     pub available_target_remotes: Vec<PullRequestTargetRemote>,
     pub is_cross_repo_fork: bool,
     pub head_owner: Option<String>,
+    pub head_repository_key: Option<String>,
 }
 
 /// Resolves target remote selection, cross-repo fork coordinates, and candidate target remotes.
@@ -87,6 +88,11 @@ pub(super) fn resolve_pr_remotes(
     } else {
         None
     };
+    let head_repository_key = if is_cross_repo_fork {
+        push_repo.as_ref().map(|push| push.repository_key.clone())
+    } else {
+        None
+    };
 
     let available_target_remotes = ctx
         .remote_urls
@@ -124,6 +130,7 @@ pub(super) fn resolve_pr_remotes(
         available_target_remotes,
         is_cross_repo_fork,
         head_owner,
+        head_repository_key,
     }))
 }
 
@@ -173,17 +180,15 @@ pub(super) fn extract_branch_and_remote(
     Ok((branch, remotes, compare_url))
 }
 
-/// Returns whether a forge kind is explicitly non-GitHub and cannot be served by `GitHubCliProvider`.
+/// Returns whether a forge kind is explicitly unsupported by all built-in CLI providers.
 pub(super) const fn is_known_unsupported_forge(kind: PullRequestForgeKind) -> bool {
     matches!(
         kind,
-        PullRequestForgeKind::GitLab
-            | PullRequestForgeKind::Gitea
-            | PullRequestForgeKind::Bitbucket
+        PullRequestForgeKind::Gitea | PullRequestForgeKind::Bitbucket
     )
 }
 
-/// Returns whether `probe` confirms `host` is claimed by an authenticated GitHub Enterprise CLI session.
+/// Returns whether `probe` confirms `host` is claimed by an authenticated CLI session.
 pub(super) fn is_host_claimed_by_probe(probe: &ProviderAuthProbe, host: &str) -> bool {
     probe.installed
         && probe
@@ -192,31 +197,48 @@ pub(super) fn is_host_claimed_by_probe(probe: &ProviderAuthProbe, host: &str) ->
             .any(|claimed| claimed.eq_ignore_ascii_case(host))
 }
 
-/// Validates CLI installation and authentication state on a `ProviderAuthProbe`.
+/// Validates CLI installation and authentication state on a `ProviderAuthProbe` for `forge_kind`.
 pub(super) fn check_probe_readiness(
+    forge_kind: PullRequestForgeKind,
     probe: &ProviderAuthProbe,
 ) -> Option<(PullRequestUnavailableReason, &'static str)> {
+    let is_gitlab = forge_kind == PullRequestForgeKind::GitLab;
     if !probe.installed {
-        return Some((
-            PullRequestUnavailableReason::GhNotInstalled,
-            PullRequestError::GhNotInstalled.summary(),
-        ));
+        return Some(if is_gitlab {
+            (
+                PullRequestUnavailableReason::GlabNotInstalled,
+                PullRequestError::GlabNotInstalled.summary(),
+            )
+        } else {
+            (
+                PullRequestUnavailableReason::GhNotInstalled,
+                PullRequestError::GhNotInstalled.summary(),
+            )
+        });
     }
     if !probe.authenticated {
-        return Some((
-            PullRequestUnavailableReason::GhUnauthenticated,
-            PullRequestError::GhUnauthenticated.summary(),
-        ));
+        return Some(if is_gitlab {
+            (
+                PullRequestUnavailableReason::GlabUnauthenticated,
+                PullRequestError::GlabUnauthenticated.summary(),
+            )
+        } else {
+            (
+                PullRequestUnavailableReason::GhUnauthenticated,
+                PullRequestError::GhUnauthenticated.summary(),
+            )
+        });
     }
     None
 }
 
-/// Returns whether a provider creation error indicates a concurrent duplicate PR already exists.
+/// Returns whether a provider creation error indicates a concurrent duplicate PR or MR already exists.
 pub(super) fn is_already_exists_pr_error(error: &RuntimeError) -> bool {
     match error {
         RuntimeError::PullRequest(PullRequestError::CommandFailed(detail)) => {
             let lower = detail.to_ascii_lowercase();
-            lower.contains("already exists") && lower.contains("pull request")
+            lower.contains("already exists")
+                && (lower.contains("pull request") || lower.contains("merge request"))
         }
         _ => false,
     }
@@ -232,6 +254,14 @@ pub(super) fn map_provider_error(error: &RuntimeError) -> (PullRequestUnavailabl
         RuntimeError::PullRequest(PullRequestError::GhUnauthenticated) => (
             PullRequestUnavailableReason::GhUnauthenticated,
             PullRequestError::GhUnauthenticated.summary().to_string(),
+        ),
+        RuntimeError::PullRequest(PullRequestError::GlabNotInstalled) => (
+            PullRequestUnavailableReason::GlabNotInstalled,
+            PullRequestError::GlabNotInstalled.summary().to_string(),
+        ),
+        RuntimeError::PullRequest(PullRequestError::GlabUnauthenticated) => (
+            PullRequestUnavailableReason::GlabUnauthenticated,
+            PullRequestError::GlabUnauthenticated.summary().to_string(),
         ),
         RuntimeError::PullRequest(PullRequestError::PermissionDenied) => (
             PullRequestUnavailableReason::GhPermissionDenied,
@@ -416,6 +446,7 @@ pub(super) struct PreparedBaseFields {
     pub available_target_remotes: Vec<PullRequestTargetRemote>,
     pub is_cross_repo_fork: bool,
     pub head_owner: Option<String>,
+    pub head_repository_key: Option<String>,
     pub head_branch: String,
     pub pushed_remote_branch: Option<String>,
     pub default_base: Option<String>,

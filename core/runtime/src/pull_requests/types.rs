@@ -12,6 +12,18 @@ pub const GH_CLI_TIMEOUT_MS: u64 = 30_000;
 /// Global concurrency ceiling for simultaneously executing `gh` CLI subprocesses.
 pub const GH_CLI_MAX_CONCURRENCY: usize = 4;
 
+/// Hard timeout (30 seconds) for a single `glab` CLI invocation.
+pub const GLAB_CLI_TIMEOUT_MS: u64 = 30_000;
+
+/// Global concurrency ceiling for simultaneously executing `glab` CLI subprocesses.
+pub const GLAB_CLI_MAX_CONCURRENCY: usize = 4;
+
+/// Maximum child bridge pipelines expanded per GitLab merge request pipeline tree.
+pub const GITLAB_MAX_CHILD_PIPELINES: usize = 20;
+
+/// Maximum concurrent GitLab child pipeline fetches during bridge expansion.
+pub const GITLAB_PIPELINE_FETCH_CONCURRENCY: usize = 4;
+
 /// Maximum number of pull-request snapshots retained in the in-memory LRU cache.
 pub const PR_CACHE_MAX_ENTRIES: usize = 128;
 
@@ -40,6 +52,8 @@ pub enum PullRequestUnavailableReason {
     UnsupportedHost,
     GhNotInstalled,
     GhUnauthenticated,
+    GlabNotInstalled,
+    GlabUnauthenticated,
     GhPermissionDenied,
     GhTimeout,
     GhFailed,
@@ -287,6 +301,8 @@ pub struct PullRequestReviewer {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSnapshot {
+    #[serde(default)]
+    pub forge_kind: PullRequestForgeKind,
     pub host: String,
     pub repository_key: String,
     pub number: u64,
@@ -503,6 +519,8 @@ pub struct PullRequestReviewThread {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestReviewThreadsRequest {
+    #[serde(default)]
+    pub forge_kind: Option<PullRequestForgeKind>,
     pub host: String,
     pub repository_key: String,
     pub pr_number: u64,
@@ -527,10 +545,12 @@ pub enum PullRequestCheckLogUnavailableReason {
     LogsUnavailable,
 }
 
-/// Request payload for on-demand fetching of a failing GitHub Actions check log excerpt.
+/// Request payload for on-demand fetching of a failing CI check log excerpt.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestCheckLogRequest {
+    #[serde(default)]
+    pub forge_kind: Option<PullRequestForgeKind>,
     pub host: String,
     pub repository_key: String,
     pub pr_number: u64,

@@ -9,6 +9,7 @@
 | `PAMU_TERMINAL_SHELL`                      | 未设                          | 覆盖默认终端 Shell（优先级高于 `settings.json` `terminalShell` 与平台自动探测） |
 | `PAMU_GIT_BINARY`                          | 未设                          | 覆盖本机 `git` 可执行文件路径                                                   |
 | `PAMU_GH_BINARY`                           | 未设                          | 覆盖本机 `gh` 可执行文件路径                                                    |
+| `PAMU_GLAB_BINARY`                         | 未设                          | 覆盖本机 `glab` 可执行文件路径                                                  |
 | `PAMU_PRICING_CATALOG_URL`                 | `https://models.dev/api.json` | 覆盖模型定价目录远端地址                                                        |
 | `PAMU_UPDATE_ENDPOINT`                     | GitHub Releases `latest.json` | 覆盖自动更新清单端点（仅允许 `https://`）                                       |
 | `PAMU_DISABLE_AUTO_UPDATE`                 | 未设                          | 设为 `1` / `true` / `yes`（忽略大小写）禁用自动更新                             |

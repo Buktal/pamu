@@ -632,6 +632,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     ).toBe(true);
     expect(
       shouldShowComposerGitPill(makeSnapshot({ aheadCount: 0, staged: [] }), {
+        forgeKind: "github",
         host: "github.com",
         repositoryKey: "Buktal/pamu",
         number: 113,
@@ -658,6 +659,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     ).toBe(true);
     expect(
       shouldShowComposerGitPill(makeSnapshot({ aheadCount: 0, staged: [] }), {
+        forgeKind: "github",
         host: "github.com",
         repositoryKey: "Buktal/pamu",
         number: 99,

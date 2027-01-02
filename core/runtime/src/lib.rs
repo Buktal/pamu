@@ -90,8 +90,9 @@ pub use pamu_provider_api::{
 };
 pub use pull_requests::{
     GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GitHubCliProvider, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestProvider,
-    PullRequestService,
+    GITLAB_MAX_CHILD_PIPELINES, GITLAB_PIPELINE_FETCH_CONCURRENCY, GLAB_CLI_MAX_CONCURRENCY,
+    GLAB_CLI_TIMEOUT_MS, GitHubCliProvider, GitLabCliProvider, PR_CACHE_MAX_ENTRIES,
+    PR_CACHE_TTL_MS, PullRequestProvider, PullRequestProviderRegistry, PullRequestService,
 };
 pub use redaction::{REDACTED_MARKER, redact_absolute_paths, redact_secrets};
 pub use runtime::{

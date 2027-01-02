@@ -19,7 +19,7 @@ use crate::{
     attachments::{AttachmentManager, PERIODIC_SWEEP_INTERVAL, STAGED_FILE_TTL, STAGED_PART_TTL},
     extensions::ExtensionsCoordinator,
     model::ExitBlockerSource,
-    pull_requests::{GitHubCliProvider, PullRequestProvider},
+    pull_requests::{PullRequestProvider, PullRequestProviderRegistry},
     storage::StoreHandle,
     usage::{PricingCatalogService, PricingResolver, UsageCoordinator},
     workspace::{
@@ -51,6 +51,8 @@ pub struct RuntimeBuilder {
     workspace_command_rules_provider: Option<Arc<dyn WorkspaceCommandRulesProvider>>,
     worktree_roots_provider: Option<Arc<dyn ManagedWorktreeRootsProvider>>,
     pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
+    gitlab_pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
+    pull_request_registry: Option<PullRequestProviderRegistry>,
     pricing_resolver: Option<Arc<dyn PricingResolver>>,
     pricing_catalog_service: Option<Arc<PricingCatalogService>>,
     internal_mcp_bridge: Option<Arc<dyn crate::mcp::InternalMcpBridge>>,
@@ -74,6 +76,8 @@ impl RuntimeBuilder {
             workspace_command_rules_provider: None,
             worktree_roots_provider: None,
             pull_request_provider: None,
+            gitlab_pull_request_provider: None,
+            pull_request_registry: None,
             pricing_resolver: None,
             pricing_catalog_service: None,
             internal_mcp_bridge: None,
@@ -133,9 +137,21 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Injects a custom `PullRequestProvider` used when assembling `RuntimeServices`.
+    /// Injects a custom GitHub `PullRequestProvider` used when assembling `RuntimeServices`.
     pub fn pull_request_provider(mut self, provider: Arc<dyn PullRequestProvider>) -> Self {
         self.pull_request_provider = Some(provider);
+        self
+    }
+
+    /// Injects a custom GitLab `PullRequestProvider` used when assembling `RuntimeServices`.
+    pub fn gitlab_pull_request_provider(mut self, provider: Arc<dyn PullRequestProvider>) -> Self {
+        self.gitlab_pull_request_provider = Some(provider);
+        self
+    }
+
+    /// Injects an explicit multi-forge `PullRequestProviderRegistry` when assembling `RuntimeServices`.
+    pub fn pull_request_registry(mut self, registry: PullRequestProviderRegistry) -> Self {
+        self.pull_request_registry = Some(registry);
         self
     }
 
@@ -174,16 +190,29 @@ impl RuntimeBuilder {
         Ok(runtime)
     }
 
-    /// Opens SQLite, wires `AgentRuntime` with all 7 sibling services, seals bindings once, and returns `RuntimeServices`.
+    /// Opens SQLite, wires `AgentRuntime` with all 9 sibling services, seals bindings once, and returns `RuntimeServices`.
     pub fn build_services(self) -> Result<RuntimeServices, RuntimeError> {
         let (runtime, parts) = self.open_core()?;
-        let pull_request_provider = parts
-            .pull_request_provider
-            .unwrap_or_else(|| Arc::new(GitHubCliProvider::default()));
+        let pull_request_registry = if let Some(registry) = parts.pull_request_registry {
+            registry
+        } else if parts.pull_request_provider.is_some()
+            || parts.gitlab_pull_request_provider.is_some()
+        {
+            let mut registry = PullRequestProviderRegistry::new();
+            if let Some(github) = parts.pull_request_provider {
+                registry = registry.with_github(github);
+            }
+            if let Some(gitlab) = parts.gitlab_pull_request_provider {
+                registry = registry.with_gitlab(gitlab);
+            }
+            registry
+        } else {
+            PullRequestProviderRegistry::default_cli()
+        };
         Ok(assemble_runtime_services(
             runtime,
             parts.options,
-            pull_request_provider,
+            pull_request_registry,
             parts.exit_blocker_sources,
             parts.checkpoint_lifecycle_hook,
         ))
@@ -277,6 +306,8 @@ impl RuntimeBuilder {
             SiblingAssemblyParts {
                 options: self.options,
                 pull_request_provider: self.pull_request_provider,
+                gitlab_pull_request_provider: self.gitlab_pull_request_provider,
+                pull_request_registry: self.pull_request_registry,
                 exit_blocker_sources: self.exit_blocker_sources,
                 checkpoint_lifecycle_hook: self.checkpoint_lifecycle_hook,
             },
@@ -288,6 +319,8 @@ impl RuntimeBuilder {
 struct SiblingAssemblyParts {
     options: RuntimeServicesOptions,
     pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
+    gitlab_pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
+    pull_request_registry: Option<PullRequestProviderRegistry>,
     exit_blocker_sources: Vec<Arc<dyn ExitBlockerSource>>,
     checkpoint_lifecycle_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
 }

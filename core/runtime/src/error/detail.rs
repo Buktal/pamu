@@ -158,6 +158,8 @@ impl PullRequestError {
             Self::UnsupportedHost
             | Self::GhNotInstalled
             | Self::GhUnauthenticated
+            | Self::GlabNotInstalled
+            | Self::GlabUnauthenticated
             | Self::PermissionDenied
             | Self::BranchNotPushed
             | Self::HeadEqualsBase

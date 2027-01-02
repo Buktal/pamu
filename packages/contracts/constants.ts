@@ -105,6 +105,14 @@ export const GIT_PUSH_MAX_OUTPUT_BYTES = 2097152;
 export const GIT_PUSH_PREVIEW_MAX_COMMITS = 50;
 export const GH_CLI_TIMEOUT_MS = 30000;
 export const GH_CLI_MAX_CONCURRENCY = 4;
+export const GLAB_CLI_TIMEOUT_MS = 30000;
+export const GLAB_CLI_MAX_CONCURRENCY = 4;
+export const GITLAB_MAX_CHILD_PIPELINES = 20;
+export const GITLAB_PIPELINE_FETCH_CONCURRENCY = 4;
+export const PR_REVIEW_THREADS_MAX_ITEMS = 50;
+export const PR_REVIEW_COMMENTS_PER_THREAD_MAX = 20;
+export const PR_CHECK_LOG_MAX_BYTES = 16384;
+export const PR_CHECK_LOG_MAX_LINES = 200;
 export const PR_CACHE_MAX_ENTRIES = 128;
 export const PR_CACHE_TTL_MS = 60000;
 export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
@@ -357,6 +365,8 @@ export const COMMAND_FAILURE_CODES = [
   "pull_request_unsupported_host",
   "pull_request_gh_not_installed",
   "pull_request_gh_unauthenticated",
+  "pull_request_glab_not_installed",
+  "pull_request_glab_unauthenticated",
   "pull_request_permission_denied",
   "pull_request_branch_not_pushed",
   "pull_request_head_equals_base",

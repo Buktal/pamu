@@ -221,11 +221,13 @@ export const gitEn = {
   composerPillCommitsToPush: "{{count}} commit(s) to push",
   composerPillAheadBadge: "↑{{count}}",
   composerPillPrBadge: "PR #{{number}}",
+  composerPillMrBadge: "MR !{{number}}",
   composerPillDirtyAria:
     "{{count}} file(s) changed, +{{additions}} additions, -{{deletions}} deletions",
   composerPillAheadAria:
     "Branch {{branch}}, {{count}} outgoing commit(s) to push",
   composerPillPrAria: "Branch {{branch}}, linked pull request #{{number}}",
+  composerPillMrAria: "Branch {{branch}}, linked merge request !{{number}}",
   composerPillCleanAria: "Branch {{branch}}, working tree clean",
   composerPillCommitCleanTooltip: "No local changes to commit",
   composerPillAheadSummary: "{{count}} local commit(s) ready to push",
@@ -238,6 +240,7 @@ export const gitEn = {
   publishBranchAction: "Publish branch",
   createPullRequestAction: "Create PR",
   viewPullRequestAction: "View PR #{{number}}",
+  viewMergeRequestAction: "View MR !{{number}}",
   pushDialogTitle: "Push to remote",
   pushDialogDescriptionTracked:
     "Review the target remote, branch mapping, and outgoing commits before pushing using your local Git / SSH credentials.",
@@ -286,6 +289,7 @@ export const gitEn = {
   pushSuccessNotice: "Pushed branch {{branch}} to {{remote}}",
   pushOpenPrAction: "Create PR",
   pushViewPrAction: "View PR #{{number}}",
+  pushViewMrAction: "View MR !{{number}}",
   pushCloseAction: "Close",
   pushFailureDetailsLabel: "Sanitized error details",
   pushFailureCopyDetails: "Copy error",
