@@ -12,10 +12,9 @@ import type {
   WorkspaceRemovePreview,
 } from "@pamu/contracts";
 import { Clock, MessageCirclePlus, Search } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useMemo } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { previewBatchThreadDelete, previewThreadDelete } from "@/agent/client";
-import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
 import {
@@ -29,16 +28,9 @@ import {
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
 import type { BatchDeleteTarget } from "@/components/thread-dialogs/BatchThreadDeleteDialog";
-import { useProviderInstances } from "@/features/providers/status";
-import { useScheduledTasksSubscription } from "@/features/schedules";
 import { resolveActiveLogFilePath } from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
-import { useThreadExport } from "@/features/threads/export";
-import {
-  useThreadsQuery,
-  useWorkspacesQuery,
-} from "@/features/workspace/useWorkspaces";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
   useDialogStore,
@@ -57,13 +49,8 @@ import {
 } from "./SidebarQueryStates";
 import { SidebarWorkspaceList } from "./SidebarWorkspaceList";
 import { ThreadTagEditorDialog } from "./ThreadTagEditorDialog";
+import { useSidebarController } from "./useSidebarController";
 import { useSidebarFiltersAndSelection } from "./useSidebarFiltersAndSelection";
-import {
-  requestRemoveWorkspace,
-  useSidebarRowMutations,
-} from "./useSidebarRowMutations";
-
-export { requestRemoveWorkspace };
 
 const BatchThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/BatchThreadDeleteDialog").then((m) => ({
@@ -371,12 +358,6 @@ export function Sidebar({
   const hostInfo = useSettingsStore((state) => state.hostInfo);
   const platform = hostInfo.platform;
   const logFilePath = resolveActiveLogFilePath(hostInfo.logDir);
-  const { exportingThreadId, runExport } = useThreadExport();
-  const activeView = useNavigationStore((state) => state.activeView);
-  const activeWorkspaceId = useNavigationStore(
-    (state) => state.activeWorkspaceId,
-  );
-  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const openSchedules = useNavigationStore((state) => state.openSchedules);
   const selectThread = useNavigationStore((state) => state.selectThread);
@@ -394,35 +375,16 @@ export function Sidebar({
     (state) => state.settings.shortcutOverrides,
   );
   const setTheme = useSettingsStore((state) => state.setTheme);
-
-  const { instances } = useProviderInstances();
-  const availableInstanceIds = useMemo(
-    () => new Set(instances.map((entry) => entry.instance.id)),
-    [instances],
-  );
-  const {
-    workspaces,
-    isLoading: workspacesLoading,
-    isError: workspacesError,
-    refetch: refetchWorkspaces,
-  } = useWorkspacesQuery();
-  const {
-    threads,
-    isLoading: threadsLoading,
-    isError: threadsError,
-    refetch: refetchThreads,
-  } = useThreadsQuery();
-  const hostActionsAvailable = isDesktopHost();
-  useScheduledTasksSubscription(hostActionsAvailable);
+  const ctrl = useSidebarController();
 
   const isMac = platform === "macos";
   const { sidebarToggleShortcut, newThreadShortcut, searchShortcut } =
     formatSidebarShortcuts(platform, shortcutOverrides);
 
-  const filters = useSidebarFiltersAndSelection({ workspaces, threads });
-  const grouped = filters.grouped;
-  const mutations = useSidebarRowMutations(startNewThread, runExport);
-
+  const filters = useSidebarFiltersAndSelection({
+    workspaces: ctrl.workspacesQuery.workspaces,
+    threads: ctrl.threadsQuery.threads,
+  });
   return (
     <aside
       aria-label={t("sidebar.threadListHeading")}
@@ -443,7 +405,7 @@ export function Sidebar({
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
-        schedulesActive={activeView === "schedules"}
+        schedulesActive={ctrl.activeView === "schedules"}
         onStartNewThread={() => startNewThread()}
         onOpenSchedules={openSchedules}
       />
@@ -464,7 +426,8 @@ export function Sidebar({
           onOpenSearch={() => setCommandPaletteOpen(true)}
         />
 
-        {workspaces.length > 0 && (
+        {(ctrl.workspacesQuery.workspaces.length > 0 ||
+          ctrl.threadsQuery.threads.length > 0) && (
           <SidebarFilterStrip
             statusFilter={filters.statusFilter}
             selectedTagKeys={filters.selectedTagKeys}
@@ -475,50 +438,54 @@ export function Sidebar({
         )}
 
         <SidebarScrollBody
-          hasGroups={grouped.groups.length > 0}
+          hasGroups={
+            filters.grouped.groups.length > 0 ||
+            filters.grouped.unmatchedThreads.length > 0
+          }
           hasActiveFilter={filters.hasActiveFilter}
-          workspacesLoading={workspacesLoading}
-          threadsLoading={threadsLoading}
-          workspacesError={workspacesError}
-          threadsError={threadsError}
+          workspacesLoading={ctrl.workspacesQuery.isLoading}
+          threadsLoading={ctrl.threadsQuery.isLoading}
+          workspacesError={ctrl.workspacesQuery.isError}
+          threadsError={ctrl.threadsQuery.isError}
           onClearFilters={filters.clearFilters}
           onRetryWorkspaces={() => {
-            void refetchWorkspaces();
+            void ctrl.workspacesQuery.refetch();
           }}
           onRetryThreads={() => {
-            void refetchThreads();
+            void ctrl.threadsQuery.refetch();
           }}
           workspaceList={
             <SidebarWorkspaceList
-              groups={grouped.groups}
-              collapsedIds={mutations.collapsedIds}
+              groups={filters.grouped.groups}
+              unmatchedThreads={filters.grouped.unmatchedThreads}
+              collapsedIds={ctrl.collapsedIds}
               showAllThreads={filters.hasActiveFilter}
               selectionMode={filters.selectionMode}
               selectedThreadIds={filters.selectedThreadIds}
               activeWorkspaceId={
-                activeView === "home" ? activeWorkspaceId : null
+                ctrl.activeView === "home" ? ctrl.activeWorkspaceId : null
               }
-              activeThreadId={activeView === "home" ? activeThreadId : null}
-              availableInstanceIds={availableInstanceIds}
-              forkingThreadId={mutations.forkingThreadId}
-              exportingThreadId={exportingThreadId}
+              activeThreadId={ctrl.effectiveActiveThreadId}
+              availableInstanceIds={ctrl.availableInstanceIds}
+              forkingThreadId={ctrl.forkingThreadId}
+              exportingThreadId={ctrl.exportingThreadId}
               locale={i18n.language}
               platform={platform}
               logFilePath={logFilePath}
-              hostActionsAvailable={hostActionsAvailable}
-              onToggleCollapse={mutations.toggleWorkspaceCollapsed}
+              hostActionsAvailable={ctrl.hostActionsAvailable}
+              onToggleCollapse={ctrl.toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
               onToggleMultiSelectThread={filters.handleToggleMultiSelectThread}
-              onQuickNewThread={mutations.handleQuickNewThread}
-              onReorderWorkspaces={mutations.handleReorderWorkspaces}
-              onRequestRemoveWorkspace={mutations.handleRequestRemoveWorkspace}
-              onRenameThread={mutations.handleRenameThread}
+              onQuickNewThread={ctrl.handleQuickNewThread}
+              onReorderWorkspaces={ctrl.handleReorderWorkspaces}
+              onRequestRemoveWorkspace={ctrl.handleRequestRemoveWorkspace}
+              onRenameThread={ctrl.handleRenameThread}
               onEditThreadTags={filters.handleOpenSingleTagEditor}
-              onForkThread={mutations.handleForkThread}
-              onTogglePinThread={mutations.handleTogglePinThread}
-              onArchiveThread={mutations.handleArchiveThread}
-              onExportThread={mutations.handleExportThread}
-              onRequestDeleteThread={mutations.setPendingDeleteThread}
+              onForkThread={ctrl.handleForkThread}
+              onTogglePinThread={ctrl.handleTogglePinThread}
+              onArchiveThread={ctrl.handleArchiveThread}
+              onExportThread={ctrl.handleExportThread}
+              onRequestDeleteThread={ctrl.setPendingDeleteThread}
             />
           }
         />
@@ -555,15 +522,15 @@ export function Sidebar({
       />
 
       <SidebarDialogs
-        pendingDeleteThread={mutations.pendingDeleteThread}
+        pendingDeleteThread={ctrl.pendingDeleteThread}
         pendingBatchDelete={filters.pendingBatchDelete}
-        pendingRemoveWorkspace={mutations.pendingRemoveWorkspace}
-        onConfirmDeleteThread={mutations.handleConfirmDeleteThread}
+        pendingRemoveWorkspace={ctrl.pendingRemoveWorkspace}
+        onConfirmDeleteThread={ctrl.handleConfirmDeleteThread}
         onConfirmBatchDelete={filters.handleConfirmBatchDelete}
-        onConfirmRemoveWorkspace={mutations.handleConfirmRemoveWorkspace}
-        onCloseDeleteThread={() => mutations.setPendingDeleteThread(null)}
+        onConfirmRemoveWorkspace={ctrl.handleConfirmRemoveWorkspace}
+        onCloseDeleteThread={() => ctrl.setPendingDeleteThread(null)}
         onCloseBatchDelete={filters.closeBatchDelete}
-        onCloseRemoveWorkspace={() => mutations.setPendingRemoveWorkspace(null)}
+        onCloseRemoveWorkspace={() => ctrl.setPendingRemoveWorkspace(null)}
       />
     </aside>
   );

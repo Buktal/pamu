@@ -15,7 +15,10 @@ export const composerLocale = defineLocaleBundle({
       modeAutoEditTitle: "自动编辑",
       modeAutoEditDescription: "自动修改工作区文件，运行命令前先确认",
       modeFullAccessTitle: "完全访问",
-      modeFullAccessDescription: "无需确认，直接修改文件并运行命令",
+      modeFullAccessDescription:
+        "跳过审批与工作区命令规则，直接修改文件并运行命令",
+      fullAccessActiveBanner:
+        "完全访问已开启：将跳过审批确认与工作区命令规则，直接修改文件并执行命令。",
       updateFailed: "更新当前对话权限模式失败，请重试。",
     },
     attachments: {
@@ -126,7 +129,10 @@ export const composerLocale = defineLocaleBundle({
       modeAutoEditTitle: "Auto-edit",
       modeAutoEditDescription: "Auto-approve file edits; ask before commands",
       modeFullAccessTitle: "Full access",
-      modeFullAccessDescription: "Auto-approve file edits and commands",
+      modeFullAccessDescription:
+        "Bypasses approvals and workspace command rules; auto-runs edits and commands",
+      fullAccessActiveBanner:
+        "Full access is active: approvals and workspace command rules are bypassed for file edits and commands.",
       updateFailed: "Could not update chat permission mode. Please try again.",
     },
     attachments: {

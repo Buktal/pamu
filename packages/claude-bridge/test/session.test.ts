@@ -13,7 +13,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnInput } from "@pamu/contracts";
-import { ClaudeBridgeSession } from "@/session";
+import { ClaudeBridgeSession, runBridgeCommandLoop } from "@/session";
 import type { ClaudeQueryFn } from "@/session/context";
 import {
   type BridgeEvent,
@@ -1810,6 +1810,263 @@ describe("ClaudeBridgeSession", () => {
       } finally {
         await session.close();
       }
+    }
+  });
+
+  test("times out hanging setPermissionMode, setModel, and closeIdleQuery and recovers on a fresh query", async () => {
+    const events: BridgeEvent[] = [];
+    let spawnCount = 0;
+    const handles: FakeQueryHandle[] = [];
+    const base = createFakeQueryFactory();
+    const queryFn: ClaudeQueryFn = (params) => {
+      spawnCount += 1;
+      const runIndex = spawnCount;
+      const inner = base.queryFn(params);
+      const handle = base.handles[base.handles.length - 1];
+      if (handle) handles.push(handle);
+      if (runIndex === 1) {
+        return {
+          ...inner,
+          setPermissionMode: () => new Promise<undefined>(() => {}),
+          setModel: () => new Promise<void>(() => {}),
+          // Simulate an SDK generator that ignores AbortController and hangs on closeIdleQuery.
+          [Symbol.asyncIterator]: () => {
+            const it = inner[Symbol.asyncIterator]();
+            return {
+              next: async () => {
+                const res = await it.next();
+                if (res.done) {
+                  await new Promise<void>(() => {});
+                }
+                return res;
+              },
+            };
+          },
+        };
+      }
+      if (runIndex === 2) {
+        return {
+          ...inner,
+          setModel: () => new Promise<void>(() => {}),
+        };
+      }
+      return inner;
+    };
+
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+      controlCallTimeoutMs: 40,
+      idleCloseTimeoutMs: 40,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-hang-1",
+        input: makeTurnInput({
+          permissionMode: "ask",
+          modelId: "claude-sonnet-4-6",
+        }),
+      });
+      handles[0]?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-timeout",
+      } as never);
+      handles[0]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok-1",
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-hang-1",
+          ),
+        "turn 1 completion",
+      );
+
+      // Turn 2 changes permission mode -> setPermissionMode hangs -> times out -> closeIdleQuery hangs -> times out -> opens query #2.
+      const t2Start = Date.now();
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-hang-2",
+        input: makeTurnInput({
+          permissionMode: "auto_edit",
+          modelId: "claude-sonnet-4-6",
+        }),
+      });
+      expect(Date.now() - t2Start).toBeLessThan(1_000);
+      expect(handles).toHaveLength(2);
+      handles[1]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok-2",
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-hang-2",
+          ),
+        "turn 2 completion",
+      );
+
+      // Turn 3 changes model -> setModel hangs -> times out -> closes query #2 -> opens query #3.
+      const t3Start = Date.now();
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-hang-3",
+        input: makeTurnInput({
+          permissionMode: "auto_edit",
+          modelId: "claude-opus-4-6",
+        }),
+      });
+      expect(Date.now() - t3Start).toBeLessThan(1_000);
+      expect(handles).toHaveLength(3);
+      handles[2]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "ok-3",
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-hang-3",
+          ),
+        "turn 3 completion",
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("stdin command loop does not starve interrupt or shutdown behind a hanging control RPC", async () => {
+    const events: BridgeEvent[] = [];
+    let spawnCount = 0;
+    const base = createFakeQueryFactory();
+    const queryFn: ClaudeQueryFn = (params) => {
+      spawnCount += 1;
+      const inner = base.queryFn(params);
+      if (spawnCount === 1) {
+        return {
+          ...inner,
+          setPermissionMode: () => new Promise<undefined>(() => {}),
+        };
+      }
+      return inner;
+    };
+
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+      // Deliberately long timeouts so only non-starving interrupt/shutdown can finish fast.
+      controlCallTimeoutMs: 10_000,
+      idleCloseTimeoutMs: 10_000,
+    });
+
+    const lineQueue: Array<string | null> = [];
+    let wakeLine: (() => void) | undefined;
+    const pushLine = (line: string | null) => {
+      lineQueue.push(line);
+      const fn = wakeLine;
+      wakeLine = undefined;
+      fn?.();
+    };
+    const lineStream: AsyncIterable<string> = {
+      async *[Symbol.asyncIterator]() {
+        while (true) {
+          const next = lineQueue.shift();
+          if (next === undefined) {
+            await new Promise<void>((resolve) => {
+              wakeLine = resolve;
+            });
+            continue;
+          }
+          if (next === null) return;
+          yield next;
+        }
+      },
+    };
+
+    const loopDone = runBridgeCommandLoop(lineStream, session);
+    try {
+      pushLine(
+        JSON.stringify({
+          type: "start",
+          turnId: "t-loop-1",
+          input: makeTurnInput({ permissionMode: "ask" }),
+        }),
+      );
+      await waitFor(() => base.handles.length === 1, "first query opened");
+      base.handles[0]?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-loop",
+      } as never);
+      base.handles[0]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "done",
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-loop-1",
+          ),
+        "turn 1 finished",
+      );
+
+      // Turn 2 blocks inside hanging `setPermissionMode` (10 s timeout).
+      const interruptStart = Date.now();
+      pushLine(
+        JSON.stringify({
+          type: "start",
+          turnId: "t-loop-2",
+          input: makeTurnInput({ permissionMode: "auto_edit" }),
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      // `interrupt` must preempt immediately without waiting for the 10 s control timeout.
+      pushLine(JSON.stringify({ type: "interrupt", turnId: "t-loop-2" }));
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-loop-2",
+          ),
+        "turn 2 interrupted promptly",
+      );
+      expect(Date.now() - interruptStart).toBeLessThan(1_500);
+      const t2Finished = events.find(
+        (ev): ev is Extract<BridgeEvent, { type: "turnFinished" }> =>
+          ev.type === "turnFinished" && ev.turnId === "t-loop-2",
+      );
+      expect(t2Finished?.status).toBe("interrupted");
+
+      // `shutdown` must also terminate the loop immediately.
+      const shutdownStart = Date.now();
+      pushLine(JSON.stringify({ type: "shutdown" }));
+      await loopDone;
+      expect(Date.now() - shutdownStart).toBeLessThan(1_500);
+      expect(session.isClosing()).toBe(true);
+    } finally {
+      pushLine(null);
+      await session.close();
+      await loopDone.catch(() => {});
     }
   });
 });

@@ -7,6 +7,7 @@ import pdfWorkerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Document, Page, pdfjs } from "react-pdf";
+import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -204,6 +205,12 @@ export default function PdfDocumentViewer({
         <Document
           file={fileProp}
           options={pdfOptions}
+          externalLinkRel="noopener noreferrer"
+          onItemClick={({ pageNumber: targetPage }) => {
+            if (typeof targetPage === "number" && targetPage >= 1) {
+              goToPage(targetPage);
+            }
+          }}
           suspense={false}
           loading={
             <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
@@ -239,7 +246,7 @@ export default function PdfDocumentViewer({
                 pageNumber={pageNumber}
                 scale={zoom}
                 renderTextLayer
-                renderAnnotationLayer={false}
+                renderAnnotationLayer
                 loading={null}
               />
             </div>

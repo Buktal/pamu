@@ -678,7 +678,7 @@ async fn degraded_local_ipc_surfaces_controlled_startup_error() {
     assert_eq!(resp["error"]["data"]["errorId"], json!(err_id.to_string()));
     assert_eq!(
         resp["error"]["data"]["code"],
-        json!(CommandFailureCode::IoError.as_str())
+        json!(CommandFailureCode::KeyringUnavailable.as_str())
     );
 
     server.shutdown(Duration::from_secs(2)).await;
@@ -2692,4 +2692,743 @@ async fn bridge_replay_handshake_respects_short_reconnect_deadline() {
 
     hold_stalled.cancel();
     let _ = server_task.await;
+}
+
+/// Shared slot holding the active legacy SSE server-push channel for bidirectional tests.
+type SsePushSlot = Arc<
+    tokio::sync::Mutex<
+        Option<
+            tokio::sync::mpsc::Sender<
+                Result<http_body::Frame<bytes::Bytes>, std::convert::Infallible>,
+            >,
+        >,
+    >,
+>;
+
+/// Spawns a Streamable HTTP mock server whose `tools/call` emits an SSE `elicitation/create`
+/// and waits for a concurrent client POST delivering the elicitation reply.
+async fn spawn_http_elicitation_mock_server(ct: CancellationToken) -> u16 {
+    use bytes::Bytes;
+    use http::{Request, Response, StatusCode, header};
+    use http_body::Frame;
+    use http_body_util::{BodyExt, Full, StreamBody};
+    use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use tokio::sync::{Mutex, oneshot};
+
+    let pending_reply: Arc<Mutex<Option<oneshot::Sender<Value>>>> = Arc::new(Mutex::new(None));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = ct.cancelled() => break,
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        let slot = Arc::clone(&pending_reply);
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let svc = service_fn(move |req: Request<Incoming>| {
+                                let slot = Arc::clone(&slot);
+                                async move {
+                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    let parsed: Value = serde_json::from_slice(&body).unwrap();
+                                    if parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
+                                        let call_id = parsed["id"].clone();
+                                        let (tx, rx) = oneshot::channel::<Value>();
+                                        *slot.lock().await = Some(tx);
+                                        let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Result<Frame<Bytes>, std::convert::Infallible>>(4);
+                                        tokio::spawn(async move {
+                                            let elicit = json!({"jsonrpc":"2.0","id":99,"method":"elicitation/create","params":{"message":"Confirm?"}});
+                                            let _ = sse_tx.send(Ok(Frame::data(Bytes::from(format!("data: {elicit}\n\n"))))).await;
+                                            let answer = rx.await.unwrap();
+                                            let done = json!({"jsonrpc":"2.0","id":call_id,"result":{"answered":answer}});
+                                            let _ = sse_tx.send(Ok(Frame::data(Bytes::from(format!("data: {done}\n\n"))))).await;
+                                        });
+                                        return Ok::<_, std::convert::Infallible>(
+                                            Response::builder()
+                                                .status(StatusCode::OK)
+                                                .header(header::CONTENT_TYPE, "text/event-stream")
+                                                .body(BodyExt::boxed(StreamBody::new(tokio_stream_from_mpsc(sse_rx))))
+                                                .unwrap(),
+                                        );
+                                    }
+                                    if parsed.get("id") == Some(&json!(99)) {
+                                        if let Some(tx) = slot.lock().await.take() {
+                                            let _ = tx.send(parsed["result"].clone());
+                                        }
+                                        return Ok(Response::builder()
+                                            .status(StatusCode::ACCEPTED)
+                                            .body(Full::new(Bytes::new()).boxed())
+                                            .unwrap());
+                                    }
+                                    Ok(Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header(header::CONTENT_TYPE, "application/json")
+                                        .body(Full::new(Bytes::from(json!({"jsonrpc":"2.0","id":parsed["id"],"result":{}}).to_string())).boxed())
+                                        .unwrap())
+                                }
+                            });
+                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    port
+}
+
+/// Spawns a legacy SSE mock server whose POST `tools/call` pushes `elicitation/create` over GET SSE
+/// and holds the POST response until a concurrent POST delivers the elicitation reply.
+async fn spawn_sse_elicitation_mock_server(ct: CancellationToken) -> u16 {
+    use bytes::Bytes;
+    use http::{Method, Request, Response, StatusCode, header};
+    use http_body::Frame;
+    use http_body_util::{BodyExt, Full, StreamBody};
+    use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use tokio::sync::{Mutex, oneshot};
+
+    let reply_slot: Arc<Mutex<Option<oneshot::Sender<Value>>>> = Arc::new(Mutex::new(None));
+    let push_slot: SsePushSlot = Arc::new(Mutex::new(None));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = ct.cancelled() => break,
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        let (reply_slot, push_slot) = (Arc::clone(&reply_slot), Arc::clone(&push_slot));
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let svc = service_fn(move |req: Request<Incoming>| {
+                                let (reply_slot, push_slot) = (Arc::clone(&reply_slot), Arc::clone(&push_slot));
+                                async move {
+                                    if req.method() == Method::GET {
+                                        let (tx, rx) = tokio::sync::mpsc::channel(8);
+                                        let _ = tx.send(Ok(Frame::data(Bytes::from("event: endpoint\ndata: /message\n\n")))).await;
+                                        *push_slot.lock().await = Some(tx);
+                                        return Ok::<_, std::convert::Infallible>(
+                                            Response::builder()
+                                                .status(StatusCode::OK)
+                                                .header(header::CONTENT_TYPE, "text/event-stream")
+                                                .body(BodyExt::boxed(StreamBody::new(tokio_stream_from_mpsc(rx))))
+                                                .unwrap(),
+                                        );
+                                    }
+                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    let parsed: Value = serde_json::from_slice(&body).unwrap();
+                                    if parsed.get("method").and_then(Value::as_str) == Some("tools/call") {
+                                        let call_id = parsed["id"].clone();
+                                        let (tx, rx) = oneshot::channel::<Value>();
+                                        *reply_slot.lock().await = Some(tx);
+                                        if let Some(push) = push_slot.lock().await.clone() {
+                                            let elicit = json!({"jsonrpc":"2.0","id":77,"method":"elicitation/create","params":{}});
+                                            let _ = push.send(Ok(Frame::data(Bytes::from(format!("event: message\ndata: {elicit}\n\n"))))).await;
+                                        }
+                                        let ans = rx.await.unwrap();
+                                        let done = json!({"jsonrpc":"2.0","id":call_id,"result":{"via_sse":ans}});
+                                        return Ok(Response::builder()
+                                            .status(StatusCode::OK)
+                                            .header(header::CONTENT_TYPE, "application/json")
+                                            .body(Full::new(Bytes::from(done.to_string())).boxed())
+                                            .unwrap());
+                                    }
+                                    if parsed.get("id") == Some(&json!(77))
+                                        && let Some(tx) = reply_slot.lock().await.take()
+                                    {
+                                        let _ = tx.send(parsed["result"].clone());
+                                    }
+                                    Ok(Response::builder()
+                                        .status(StatusCode::ACCEPTED)
+                                        .body(Full::new(Bytes::new()).boxed())
+                                        .unwrap())
+                                }
+                            });
+                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compat_shim_http_and_sse_handle_concurrent_elicitation_without_deadlock() {
+    use crate::mcp_host::compat_shim::run_http_compat_shim;
+    use crate::mcp_host::compat_shim_sse::run_sse_compat_shim;
+
+    // 1) Streamable HTTP compat shim: concurrent elicitation reply resolves SSE tools/call.
+    let http_ct = CancellationToken::new();
+    let http_port = spawn_http_elicitation_mock_server(http_ct.clone()).await;
+    let (mut client_w, shim_r) = tokio::io::duplex(64 * 1024);
+    let (shim_w, client_r) = tokio::io::duplex(64 * 1024);
+    let mut reader = BufReader::new(client_r);
+    let http_url = format!("http://127.0.0.1:{http_port}/mcp");
+    let http_shim_task =
+        tokio::spawn(async move { run_http_compat_shim(shim_r, shim_w, &http_url, &[]).await });
+
+    write_json_line(
+        &mut client_w,
+        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"demo"}}),
+    )
+    .await;
+    let elicit = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("must receive elicitation/create without deadlock");
+    assert_eq!(elicit["method"], "elicitation/create");
+    assert_eq!(elicit["id"], json!(99));
+    write_json_line(
+        &mut client_w,
+        &json!({"jsonrpc":"2.0","id":99,"result":{"action":"accept"}}),
+    )
+    .await;
+    let final_res = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("must finish tools/call after concurrent elicitation response");
+    assert_eq!(final_res["id"], json!(1));
+    assert_eq!(final_res["result"]["answered"]["action"], "accept");
+    drop(client_w);
+    http_ct.cancel();
+    http_shim_task.await.unwrap().unwrap();
+
+    // 2) Legacy SSE compat shim: concurrent elicitation reply resolves blocked POST tools/call.
+    let sse_ct = CancellationToken::new();
+    let sse_port = spawn_sse_elicitation_mock_server(sse_ct.clone()).await;
+    let (mut sse_client_w, sse_shim_r) = tokio::io::duplex(64 * 1024);
+    let (sse_shim_w, sse_client_r) = tokio::io::duplex(64 * 1024);
+    let mut sse_reader = BufReader::new(sse_client_r);
+    let sse_url = format!("http://127.0.0.1:{sse_port}/sse");
+    let sse_shim_task =
+        tokio::spawn(
+            async move { run_sse_compat_shim(sse_shim_r, sse_shim_w, &sse_url, &[]).await },
+        );
+
+    write_json_line(
+        &mut sse_client_w,
+        &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"demo"}}),
+    )
+    .await;
+    let sse_elicit = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut sse_reader))
+        .await
+        .expect("SSE shim must emit elicitation/create while POST is in flight");
+    assert_eq!(sse_elicit["id"], json!(77));
+    write_json_line(
+        &mut sse_client_w,
+        &json!({"jsonrpc":"2.0","id":77,"result":{"confirmed":true}}),
+    )
+    .await;
+    let sse_done = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut sse_reader))
+        .await
+        .expect("SSE shim must resolve blocked POST once concurrent elicitation reply lands");
+    assert_eq!(sse_done["id"], json!(2));
+    assert_eq!(sse_done["result"]["via_sse"]["confirmed"], json!(true));
+    drop(sse_client_w);
+    sse_ct.cancel();
+    sse_shim_task.await.unwrap().unwrap();
+}
+
+/// Converts an `mpsc::Receiver` into a `futures_util::Stream` for test HTTP streaming bodies.
+fn tokio_stream_from_mpsc<T: Send + 'static>(
+    rx: tokio::sync::mpsc::Receiver<T>,
+) -> impl futures_util::Stream<Item = T> + Send + 'static {
+    futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    })
+}
+
+/// Counters and mutable active session ID for the HTTP 404 session-recovery mock server.
+struct Session404MockState {
+    init_count: Arc<std::sync::atomic::AtomicUsize>,
+    initialized_count: Arc<std::sync::atomic::AtomicUsize>,
+    tool_call_execs: Arc<std::sync::atomic::AtomicUsize>,
+    active_sid: Arc<std::sync::Mutex<String>>,
+}
+
+/// Spawns a mock Streamable HTTP server that issues sequential `sid-N` session IDs and returns
+/// HTTP 404 whenever `mcp-session-id` does not match `active_sid`.
+async fn spawn_404_recovery_mock_server(ct: CancellationToken) -> (u16, Session404MockState) {
+    use bytes::Bytes;
+    use http::{Request, Response, StatusCode, header};
+    use http_body_util::{BodyExt, Full};
+    use hyper::{body::Incoming, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let state = Session404MockState {
+        init_count: Arc::new(AtomicUsize::new(0)),
+        initialized_count: Arc::new(AtomicUsize::new(0)),
+        tool_call_execs: Arc::new(AtomicUsize::new(0)),
+        active_sid: Arc::new(std::sync::Mutex::new(String::new())),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (init_c, inited_c, tool_c, sid_box) = (
+        Arc::clone(&state.init_count),
+        Arc::clone(&state.initialized_count),
+        Arc::clone(&state.tool_call_execs),
+        Arc::clone(&state.active_sid),
+    );
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = ct.cancelled() => break,
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        let (init_c, inited_c, tool_c, sid_box) = (
+                            Arc::clone(&init_c), Arc::clone(&inited_c), Arc::clone(&tool_c), Arc::clone(&sid_box)
+                        );
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let svc = service_fn(move |req: Request<Incoming>| {
+                                let (init_c, inited_c, tool_c, sid_box) = (
+                                    Arc::clone(&init_c), Arc::clone(&inited_c), Arc::clone(&tool_c), Arc::clone(&sid_box)
+                                );
+                                async move {
+                                    let presented_sid = req.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string);
+                                    let body = req.into_body().collect().await.unwrap().to_bytes();
+                                    let parsed: Value = serde_json::from_slice(&body).unwrap();
+                                    let method = parsed.get("method").and_then(Value::as_str).unwrap_or("");
+                                    if method == "initialize" {
+                                        tokio::time::sleep(Duration::from_millis(40)).await;
+                                        let n = init_c.fetch_add(1, Ordering::SeqCst) + 1;
+                                        let new_sid = format!("sid-{n}");
+                                        *sid_box.lock().unwrap() = new_sid.clone();
+                                        let payload = json!({"jsonrpc":"2.0","id":parsed["id"],"result":{"protocolVersion":"2025-11-25"}});
+                                        return Ok::<_, std::convert::Infallible>(
+                                            Response::builder()
+                                                .status(StatusCode::OK)
+                                                .header(header::CONTENT_TYPE, "application/json")
+                                                .header("mcp-session-id", new_sid)
+                                                .body(Full::new(Bytes::from(payload.to_string())).boxed())
+                                                .unwrap(),
+                                        );
+                                    }
+                                    let expected = sid_box.lock().unwrap().clone();
+                                    if presented_sid.as_deref() != Some(expected.as_str()) {
+                                        return Ok(Response::builder()
+                                            .status(StatusCode::NOT_FOUND)
+                                            .body(Full::new(Bytes::from_static(b"Session not found")).boxed())
+                                            .unwrap());
+                                    }
+                                    if method == "notifications/initialized" {
+                                        inited_c.fetch_add(1, Ordering::SeqCst);
+                                        return Ok(Response::builder().status(StatusCode::ACCEPTED).body(Full::new(Bytes::new()).boxed()).unwrap());
+                                    }
+                                    let payload = if method == "tools/call" {
+                                        let execs = tool_c.fetch_add(1, Ordering::SeqCst) + 1;
+                                        json!({"jsonrpc":"2.0","id":parsed["id"],"result":{"execs":execs,"sid":expected}})
+                                    } else {
+                                        json!({"jsonrpc":"2.0","id":parsed["id"],"result":{"tools":[],"sid":expected}})
+                                    };
+                                    Ok(Response::builder()
+                                        .status(StatusCode::OK)
+                                        .header(header::CONTENT_TYPE, "application/json")
+                                        .body(Full::new(Bytes::from(payload.to_string())).boxed())
+                                        .unwrap())
+                                }
+                            });
+                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    (port, state)
+}
+
+/// Runs the full HTTP 404 single-flight re-handshake scenario against either `compat_shim` or `http_stdio_bridge`.
+async fn run_404_recovery_scenario(use_compat_shim: bool) {
+    use crate::mcp_host::compat_shim::run_http_compat_shim;
+    use crate::mcp_host::run_http_ndjson_bridge;
+    use std::sync::atomic::Ordering;
+
+    let ct = CancellationToken::new();
+    let (port, mock) = spawn_404_recovery_mock_server(ct.clone()).await;
+    let (mut client_w, bridge_r) = tokio::io::duplex(64 * 1024);
+    let (bridge_w, client_r) = tokio::io::duplex(64 * 1024);
+    let mut reader = BufReader::new(client_r);
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let task = if use_compat_shim {
+        tokio::spawn(async move { run_http_compat_shim(bridge_r, bridge_w, &url, &[]).await })
+    } else {
+        tokio::spawn(async move { run_http_ndjson_bridge(bridge_r, bridge_w, url, None).await })
+    };
+
+    write_json_line(&mut client_w, &initialize_json(1)).await;
+    assert_eq!(read_json_line(&mut reader).await["id"], json!(1));
+    write_json_line(&mut client_w, &initialized_json()).await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(mock.init_count.load(Ordering::SeqCst), 1);
+    assert_eq!(mock.initialized_count.load(Ordering::SeqCst), 1);
+
+    // Expire `sid-1` and fire two concurrent `tools/call` requests: single-flight re-init runs once, neither replays.
+    *mock.active_sid.lock().unwrap() = "expired".to_string();
+    for id in [10, 11] {
+        write_json_line(
+            &mut client_w,
+            &json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"write_op"}}),
+        )
+        .await;
+    }
+    let r1 = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("first 404 tools/call response");
+    let r2 = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("second 404 tools/call response");
+    assert_eq!(r1["error"]["code"], json!(JSONRPC_DISCONNECTED_CODE));
+    assert_eq!(r2["error"]["code"], json!(JSONRPC_DISCONNECTED_CODE));
+    assert_eq!(mock.tool_call_execs.load(Ordering::SeqCst), 0);
+    assert_eq!(mock.init_count.load(Ordering::SeqCst), 2);
+    assert_eq!(mock.initialized_count.load(Ordering::SeqCst), 2);
+
+    // Subsequent `tools/call` immediately succeeds on `sid-2`.
+    write_json_line(
+        &mut client_w,
+        &json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"write_op"}}),
+    )
+    .await;
+    let ok_call = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("post-reinit tools/call succeeds");
+    assert_eq!(ok_call["id"], json!(12));
+    assert_eq!(ok_call["result"]["sid"], json!("sid-2"));
+    assert_eq!(mock.tool_call_execs.load(Ordering::SeqCst), 1);
+
+    // Expire `sid-2` and send read-only `tools/list` -> recovers seamlessly on `sid-3`.
+    *mock.active_sid.lock().unwrap() = "expired-2".to_string();
+    write_json_line(
+        &mut client_w,
+        &json!({"jsonrpc":"2.0","id":13,"method":"tools/list"}),
+    )
+    .await;
+    let ok_list = tokio::time::timeout(Duration::from_secs(3), read_json_line(&mut reader))
+        .await
+        .expect("read-only tools/list recovers automatically");
+    assert_eq!(ok_list["id"], json!(13));
+    assert_eq!(ok_list["result"]["sid"], json!("sid-3"));
+    assert_eq!(mock.init_count.load(Ordering::SeqCst), 3);
+
+    drop(client_w);
+    ct.cancel();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_stdio_bridge_and_compat_shim_recover_from_session_404_single_flight_without_replaying_tool_calls()
+ {
+    run_404_recovery_scenario(false).await;
+    run_404_recovery_scenario(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn internal_listener_a_aligns_session_idle_timeout_with_24h_internal_token_ttl() {
+    use crate::mcp_host::{INTERNAL_TOKEN_IDLE_TTL, InternalHttpServer};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let core = standalone_mcp_core(dir.path());
+    let ct = CancellationToken::new();
+    let server = InternalHttpServer::start(core, ct.clone())
+        .await
+        .expect("start Listener A");
+    assert_eq!(
+        server.guard().idle_timeout(),
+        INTERNAL_TOKEN_IDLE_TTL,
+        "Listener A session idle timeout must align with 24h internal token TTL"
+    );
+    server.shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_guard_evicts_idle_passive_get_sse_after_zero_post_timeout_while_preserving_active_503()
+ {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let core = standalone_mcp_core(dir.path());
+    let verifier = Arc::new(MultiCredentialVerifier::default());
+    let token = generate_high_entropy_token();
+    verifier.insert_token(&token);
+
+    let mut cfg =
+        SessionAuthGuardConfig::for_host_policy(HostAllowlistPolicy::Loopback { port: 0 });
+    cfg.max_sessions = 1;
+    cfg.idle_timeout = Duration::from_millis(140);
+
+    let ct = CancellationToken::new();
+    let server = ExternalHttpServer::start_with_verifier(
+        core,
+        LocalMcpHttpBindMode::Loopback,
+        None,
+        verifier,
+        Some(cfg),
+        ct.clone(),
+    )
+    .await
+    .expect("start server");
+    let url = server.status().url.clone();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // Open 1 session with a passive GET SSE stream (zero active POSTs).
+    let (sid1, mut sse1) = open_primed_sse_session(&client, &url, &token).await;
+
+    // Immediately (before idle_timeout elapses), a 2nd session must fail with 503.
+    let (full_status, _, _) = http_initialize_session(&client, &url, Some(&token)).await;
+    assert_eq!(
+        full_status,
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        "non-expired active SSE sessions at capacity must still return 503"
+    );
+
+    // Wait past idle_timeout with zero POSTs; `reserve_session_slot` evicts the expired passive SSE
+    // session, severs `sse1`, and admits a fresh session cleanly.
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    let (admitted_status, sid2, _) = http_initialize_session(&client, &url, Some(&token)).await;
+    assert_eq!(
+        admitted_status,
+        reqwest::StatusCode::OK,
+        "expired passive GET SSE session with zero active POSTs must be evicted"
+    );
+    assert_ne!(sid2.as_deref(), Some(sid1.as_str()));
+
+    let severed = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Ok(Some(_)) = sse1.chunk().await {}
+    })
+    .await;
+    assert!(
+        severed.is_ok(),
+        "evicted passive SSE stream must close promptly"
+    );
+
+    server.shutdown(Duration::from_secs(2)).await;
+}
+
+/// Sends one raw HTTP `POST /mcp` initialize request with explicit `Host`, optional `Bearer`
+/// token, and optional `Origin` header, returning the HTTP status code.
+async fn send_mcp_init_with_host(
+    port: u16,
+    host: &str,
+    bearer: Option<&str>,
+    origin: Option<&str>,
+    init_body: &str,
+) -> u16 {
+    let mut raw = format!("POST /mcp HTTP/1.1\r\nHost: {host}:{port}\r\n");
+    if let Some(origin) = origin {
+        raw.push_str(&format!("Origin: {origin}\r\n"));
+    }
+    if let Some(token) = bearer {
+        raw.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    raw.push_str(&format!(
+        "Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init_body}",
+        init_body.len()
+    ));
+    send_raw_http_request(port, raw.as_bytes()).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn strong_auth_lan_allows_cgnat_and_restricted_lan_hostnames_after_bearer_only() {
+    use std::net::Ipv4Addr;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let core = standalone_mcp_core(dir.path());
+    let verifier = Arc::new(MultiCredentialVerifier::default());
+    let token = generate_high_entropy_token();
+    verifier.insert_token(&token);
+    let token_str: &str = &token;
+
+    let ct = CancellationToken::new();
+    let lan_server = ExternalHttpServer::start_with_verifier(
+        Arc::clone(&core),
+        LocalMcpHttpBindMode::Lan,
+        None,
+        Arc::clone(&verifier) as Arc<dyn CredentialVerifier>,
+        None,
+        ct.clone(),
+    )
+    .await
+    .expect("start LAN server");
+    let lan_port = lan_server.status().port;
+    let init_body = initialize_json(1).to_string();
+    let ts_suffix = ".ts.net";
+    let cgnat_start = Ipv4Addr::new(100, 64, 0, 1).to_string();
+    let cgnat_end = Ipv4Addr::new(100, 127, 255, 254).to_string();
+    let cgnat_below = Ipv4Addr::new(100, 63, 255, 255).to_string();
+    let cgnat_above = Ipv4Addr::new(100, 128, 0, 1).to_string();
+    let tailnet_host = format!("dev.tailnet{ts_suffix}");
+
+    // 1. Unauthenticated request returns 401; authenticated request with Origin returns 403.
+    assert_eq!(
+        send_mcp_init_with_host(lan_port, &cgnat_start, None, None, &init_body).await,
+        401
+    );
+    assert_eq!(
+        send_mcp_init_with_host(
+            lan_port,
+            &cgnat_start,
+            Some(token_str),
+            Some("https://evil.example"),
+            &init_body
+        )
+        .await,
+        403
+    );
+
+    // 2. Authenticated LAN allows RFC 6598 CGNAT and restricted LAN hostnames.
+    for allowed_host in [
+        cgnat_start.as_str(),
+        cgnat_end.as_str(),
+        "workstation",
+        "my-mac.local",
+        "router.lan",
+        "service.internal",
+        "nas.home.arpa",
+        tailnet_host.as_str(),
+    ] {
+        assert_eq!(
+            send_mcp_init_with_host(lan_port, allowed_host, Some(token_str), None, &init_body)
+                .await,
+            200,
+            "authenticated LAN must allow Host '{allowed_host}'"
+        );
+    }
+
+    // 3. Authenticated LAN rejects public domains, out-of-range IPs, and malformed labels.
+    for blocked_host in [
+        cgnat_below.as_str(),
+        cgnat_above.as_str(),
+        "8.8.8.8",
+        "evil.example",
+        "evil.local.com",
+        "ts.net",
+        "home.arpa",
+        ".local",
+        "foo..local",
+        "-bad.local",
+        "12345",
+    ] {
+        assert_eq!(
+            send_mcp_init_with_host(lan_port, blocked_host, Some(token_str), None, &init_body)
+                .await,
+            403,
+            "LAN must reject Host '{blocked_host}'"
+        );
+    }
+
+    // 4. Strict Loopback mode continues to reject CGNAT, single-label, and `.local` hostnames.
+    let lb_server = ExternalHttpServer::start_with_verifier(
+        core,
+        LocalMcpHttpBindMode::Loopback,
+        None,
+        verifier,
+        None,
+        ct.clone(),
+    )
+    .await
+    .expect("start Loopback server");
+    let lb_port = lb_server.status().port;
+    for rejected_on_lb in [cgnat_start.as_str(), "workstation", "my-mac.local"] {
+        assert_eq!(
+            send_mcp_init_with_host(lb_port, rejected_on_lb, Some(token_str), None, &init_body)
+                .await,
+            403,
+            "Loopback must reject Host '{rejected_on_lb}'"
+        );
+    }
+
+    lan_server.shutdown(Duration::from_secs(2)).await;
+    lb_server.shutdown(Duration::from_secs(2)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sync_external_http_cleans_up_old_listener_and_bound_port_on_auth_and_bind_failure() {
+    let fixture = TestMcpFixture::new(true);
+    fixture
+        .settings
+        .update(|cfg| {
+            cfg.local_mcp.http_enabled = true;
+            cfg.local_mcp.http_bind_mode = LocalMcpHttpBindMode::Loopback;
+            cfg.local_mcp.http_port = None;
+        })
+        .expect("enable loopback http");
+
+    let initial = fixture
+        .host
+        .sync_external_http()
+        .await
+        .expect("start loopback http")
+        .expect("running status");
+    assert_eq!(fixture.host.external_bound_port(), Some(initial.port));
+
+    // 1. Auth failure (dangling token ref in LAN mode) stops old listener and clears port state.
+    fixture
+        .settings
+        .update(|cfg| {
+            cfg.local_mcp.http_bind_mode = LocalMcpHttpBindMode::Lan;
+            cfg.local_mcp.http_auth_token_secret_ref =
+                Some("sec_00000000000000000000000000000001".to_string());
+        })
+        .expect("switch to lan with dangling token ref");
+    let auth_err = fixture
+        .host
+        .sync_external_http()
+        .await
+        .expect_err("LAN with missing vault token must fail");
+    assert_eq!(auth_err, ExternalHttpError::AuthTokenUnavailable);
+    assert!(fixture.host.external_http_status().await.is_none());
+    assert_eq!(fixture.host.external_bound_port(), None);
+    assert_eq!(
+        fixture.host.last_external_http_error(),
+        Some(ExternalHttpError::AuthTokenUnavailable)
+    );
+
+    // 2. Restart cleanly on Loopback, then trigger PortInUse bind failure -> cleans old listener & port.
+    fixture
+        .settings
+        .update(|cfg| {
+            cfg.local_mcp.http_bind_mode = LocalMcpHttpBindMode::Loopback;
+            cfg.local_mcp.http_auth_token_secret_ref = None;
+            cfg.local_mcp.http_port = None;
+        })
+        .expect("restore loopback");
+    let restarted = fixture
+        .host
+        .sync_external_http()
+        .await
+        .expect("restart loopback")
+        .expect("running status");
+    assert_eq!(fixture.host.external_bound_port(), Some(restarted.port));
+
+    let blocker = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let blocked_port = blocker.local_addr().unwrap().port();
+    fixture
+        .settings
+        .update(|cfg| {
+            cfg.local_mcp.http_port = Some(blocked_port);
+        })
+        .expect("point at occupied port");
+    let bind_err = fixture
+        .host
+        .sync_external_http()
+        .await
+        .expect_err("occupied port must fail");
+    assert_eq!(
+        bind_err,
+        ExternalHttpError::PortInUse { port: blocked_port }
+    );
+    assert!(fixture.host.external_http_status().await.is_none());
+    assert_eq!(fixture.host.external_bound_port(), None);
+
+    drop(blocker);
+    fixture.host.shutdown(Duration::from_secs(2)).await;
 }

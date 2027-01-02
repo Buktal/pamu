@@ -1,7 +1,7 @@
 //! Active OpenCode 2.x session lifecycle: connecting to remote or shared local servers,
 //! hot-switching models and 4-tier permission rules, and driving the command/SSE loop.
 
-use std::time::Duration;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use reqwest::Method;
 use serde_json::json;
@@ -17,15 +17,71 @@ use pamu_adapter_support::{
     turn::{NativeOutcome, TurnDriver, build_compaction_rejection_events},
 };
 use pamu_provider_api::{
-    CompactionTrigger, InteractionReply, ProviderCommand, ProviderEvent, ProviderFailure, TurnInput,
+    CompactionTrigger, InteractionReply, ProviderCommand, ProviderEvent, ProviderFailure,
+    SessionContext, TurnInput, TurnStatus,
 };
 
 use super::dispatch::apply_session_model;
+use super::open::{fetch_default_model_ref, normalize_model_ref, open};
 use super::state::{Session, Turn};
 use crate::{
-    catalog,
+    RemoteMcpRegistry, catalog,
     interaction::{self, PendingRequest},
+    local_server::LocalServers,
 };
+
+/// Runs one OpenCode 2.x session connection task: stays responsive to `Interrupt` and `Shutdown`
+/// while `open()` connects/bootstraps, replays buffered commands once open, and emits `Disconnected`.
+pub(crate) async fn run_connection(
+    context: SessionContext,
+    mut input: mpsc::Receiver<ProviderCommand>,
+    output: mpsc::Sender<ProviderEvent>,
+    servers: Arc<LocalServers>,
+    remote_mcp_registry: Arc<RemoteMcpRegistry>,
+) {
+    let mut buffered = VecDeque::new();
+    let open_result = {
+        let mut open_fut = std::pin::pin!(open(
+            context,
+            output.clone(),
+            &servers,
+            &remote_mcp_registry,
+        ));
+        loop {
+            tokio::select! {
+                biased;
+                command = input.recv() => match command {
+                    Some(ProviderCommand::Shutdown) | None => {
+                        break Err("OpenCode session closed".to_string());
+                    }
+                    Some(ProviderCommand::Interrupt { turn_id }) => {
+                        let _ = output
+                            .send(ProviderEvent::TurnFinished {
+                                turn_id,
+                                status: TurnStatus::Interrupted,
+                                error: None,
+                                failure: None,
+                            })
+                            .await;
+                        break Err("OpenCode connection interrupted".to_string());
+                    }
+                    Some(other) => buffered.push_back(other),
+                },
+                res = &mut open_fut => break res,
+            }
+        }
+    };
+
+    let reason = match open_result {
+        Ok((mut session, _server)) => session
+            .run(input, buffered)
+            .await
+            .err()
+            .unwrap_or_else(|| "OpenCode session closed".into()),
+        Err(reason) => reason,
+    };
+    let _ = output.send(ProviderEvent::Disconnected { reason }).await;
+}
 
 /// Outcome returned after waiting out idle SSE backoff and attempting to re-subscribe.
 enum IdleReconnectOutcome {
@@ -39,7 +95,13 @@ impl Session {
     pub(crate) async fn run(
         &mut self,
         mut input: mpsc::Receiver<ProviderCommand>,
+        mut buffered: VecDeque<ProviderCommand>,
     ) -> Result<(), String> {
+        while let Some(cmd) = buffered.pop_front() {
+            if !self.handle_command(cmd).await? {
+                return Ok(());
+            }
+        }
         loop {
             tokio::select! {
                 command = input.recv() => match command {
@@ -202,11 +264,16 @@ impl Session {
                 apply_session_model(&self.api, &self.id, &model_ref).await?;
                 self.active_model = desired_model;
             } else {
-                let fallback_ref = self
-                    .default_model_ref
-                    .clone()
-                    .unwrap_or(serde_json::Value::Null);
-                apply_session_model(&self.api, &self.id, &fallback_ref).await?;
+                if let Some(default_ref) = self
+                    .resolve_default_model_ref(desired_model.1.as_deref())
+                    .await
+                {
+                    apply_session_model(&self.api, &self.id, &default_ref).await?;
+                } else {
+                    log::warn!(
+                        "OpenCode: could not resolve server default model ref; keeping active session model without sending null"
+                    );
+                }
                 self.active_model = desired_model;
             }
         }
@@ -219,6 +286,19 @@ impl Session {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Resolves and caches a valid server default `ModelRef`, optionally applying `variant`.
+    async fn resolve_default_model_ref(
+        &mut self,
+        variant: Option<&str>,
+    ) -> Option<serde_json::Value> {
+        if self.default_model_ref.is_none() {
+            self.default_model_ref = fetch_default_model_ref(&self.api, &self.directory).await;
+        }
+        self.default_model_ref
+            .as_ref()
+            .and_then(|base| normalize_model_ref(base, variant))
     }
 
     /// Triggers native OpenCode 2.x context compaction via `POST /api/session/{id}/compact`.

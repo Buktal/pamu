@@ -12,6 +12,7 @@ import {
   restoreDatabaseSnapshot,
 } from "@/agent/shell";
 import { resetUsageStats } from "@/agent/usage";
+import { useLifecycleStore } from "@/state";
 
 export type PendingDataAction =
   | { kind: "restore"; snapshotPath: string; summary: RuntimeExitSummary }
@@ -131,6 +132,7 @@ export function createDataStorageStore(
         return runAction(async () => {
           if (pending.kind === "reset_credentials") {
             const result = await resetCredentialsVault();
+            useLifecycleStore.getState().clearVaultError();
             await options.onCredentialsReset?.();
             set({
               pending: null,

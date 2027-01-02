@@ -298,8 +298,19 @@ export function isCandidateMarkdownFileTarget(
   return true;
 }
 
-// Normalizes POSIX segments, resolving `.` and `..`, and returns null on root underflow or `.git`.
-function normalizeRelativeSegments(rawPath: string): string[] | null {
+// Mirrors `core/runtime/src/workspace_files/validate.rs::is_git_metadata_name` to block NTFS aliases.
+function isGitMetadataSegment(part: string): boolean {
+  const base = part.split(":")[0] ?? part;
+  const cleaned = base.replace(/[. ]+$/, "").toLowerCase();
+  return cleaned === ".git" || cleaned === "git~1";
+}
+
+// Normalizes POSIX segments, resolving `.` and `..`, permitting nested `.git/<file>` read-only access
+// while rejecting bare `.git` directories, `.git/` directory targets, and obfuscated NTFS aliases.
+function normalizeRelativeSegments(
+  rawPath: string,
+  explicitDirectory: boolean,
+): string[] | null {
   const segments: string[] = [];
   for (const part of rawPath.replace(/\\/g, "/").split("/")) {
     if (!part || part === ".") continue;
@@ -308,8 +319,17 @@ function normalizeRelativeSegments(rawPath: string): string[] | null {
       segments.pop();
       continue;
     }
-    if (part.toLowerCase() === ".git") return null;
+    if (isGitMetadataSegment(part) && part.toLowerCase() !== ".git") {
+      return null;
+    }
     segments.push(part);
+  }
+  const hasExactGit = segments.some((part) => part.toLowerCase() === ".git");
+  if (hasExactGit) {
+    if (explicitDirectory) return null;
+    if (segments.length === 1 && segments[0]?.toLowerCase() === ".git") {
+      return null;
+    }
   }
   return segments;
 }
@@ -380,7 +400,10 @@ export function resolveWorkspaceMarkdownTarget(
     relativeCandidate = cleanBase ? `${cleanBase}/${posixPath}` : posixPath;
   }
 
-  const segments = normalizeRelativeSegments(relativeCandidate);
+  const segments = normalizeRelativeSegments(
+    relativeCandidate,
+    explicitDirectory,
+  );
   if (!segments) return null;
   const relativePath = segments.join("/");
   if (!relativePath && !explicitDirectory) return null;
@@ -475,11 +498,14 @@ export function resolveInlineCodeFileTarget(
 
   const segments = normalized.split("/").filter(Boolean);
   const basename = segments[segments.length - 1] ?? "";
+  const isNestedGitFile =
+    segments.length >= 2 && segments[0]?.toLowerCase() === ".git";
   if (!basename || (!isAbs && VERSION_SUFFIX_PATTERN.test(basename)))
     return null;
   if (!isAbs) {
     if (!hasSeparator && !hasKnownSourceExtension(basename)) return null;
-    if (hasSeparator && !isFileLikeBasename(basename)) return null;
+    if (hasSeparator && !isNestedGitFile && !isFileLikeBasename(basename))
+      return null;
   }
 
   const target = resolveWorkspaceMarkdownTarget(

@@ -45,7 +45,7 @@ pub(crate) enum SettingsPatchError {
     Settings(SettingsError),
     SecretStore(SecretStoreError),
     ProviderInstanceNotFound(String),
-    ProxyApplyFailed,
+    ProxyApplyFailed(String),
 }
 
 impl From<SettingsError> for SettingsPatchError {
@@ -149,7 +149,7 @@ fn prepare_proxy_patch(
         password_secret_ref: next_secret_ref,
     }
     .normalize_and_validate()
-    .map_err(|_| SettingsPatchError::ProxyApplyFailed)?;
+    .map_err(SettingsPatchError::ProxyApplyFailed)?;
     let username = next_settings.username.clone().unwrap_or_default();
     let credentials = if next_settings.mode != OutboundProxyMode::Custom
         || (username.is_empty() && next_password.is_empty())
@@ -231,10 +231,10 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                 if let Some(prepared) = prepared_proxy {
                     current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
-                    if apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
-                        .is_err()
+                    if let Err(reason) =
+                        apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
                     {
-                        return Err(SettingsPatchError::ProxyApplyFailed);
+                        return Err(SettingsPatchError::ProxyApplyFailed(reason));
                     }
                     proxy_applied = true;
                 } else {

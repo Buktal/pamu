@@ -27,40 +27,15 @@ const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bounded timeout for optional provider display names and slash commands so they never stall catalog reads.
 const AUX_CATALOG_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// Discovers OpenCode 2.x models and native slash commands against a remote or shared local server.
-pub(crate) async fn run_list_catalog(
+/// Queries OpenCode 2.x's native HTTP server for models, provider names, and slash commands.
+async fn run_native_catalog_probe(
     servers: &Arc<LocalServers>,
-    workspace: PathBuf,
-    launch: ResolvedProviderLaunch,
+    workspace: &std::path::Path,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    if crate::http::effective_server_url(&launch.spec).is_none()
-        && let Some(endpoint_result) =
-            pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
-                &launch.runtime.environment,
-                false,
-            )
-    {
-        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
-            &endpoint,
-            &launch.runtime.secret_values,
-        )
+    let (api, _owned_server) = local_server::acquire_auxiliary_endpoint(servers, workspace, launch)
         .await
-        .map_err(|err| err.into_provider_error())?;
-        pamu_adapter_support::models::merge_custom_models(
-            &mut models,
-            custom_models_from(&launch.spec),
-        );
-        return Ok(ProviderCatalog {
-            models,
-            slash_commands: Vec::new(),
-        });
-    }
-
-    let (api, _owned_server) =
-        local_server::acquire_auxiliary_endpoint(servers, &workspace, &launch)
-            .await
-            .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
+        .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
 
     let directory = workspace.to_str().filter(|dir| !dir.trim().is_empty());
     let query: Vec<(&str, &str)> = directory
@@ -99,12 +74,7 @@ pub(crate) async fn run_list_catalog(
         .map(|payload| parse_provider_names(&payload))
         .unwrap_or_default();
 
-    let mut models = parse_models(&models_payload, &provider_names);
-    pamu_adapter_support::models::merge_custom_models(
-        &mut models,
-        custom_models_from(&launch.spec),
-    );
-
+    let models = parse_models(&models_payload, &provider_names);
     let slash_commands = commands_res
         .ok()
         .map(|payload| parse_slash_commands(&payload))
@@ -114,6 +84,42 @@ pub(crate) async fn run_list_catalog(
         models,
         slash_commands,
     })
+}
+
+/// Discovers OpenCode 2.x models and native slash commands, using the native server catalog as base
+/// and additively enriching with all configured remote `/v1/models` endpoints in local API Key mode.
+pub(crate) async fn run_list_catalog(
+    servers: &Arc<LocalServers>,
+    workspace: PathBuf,
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let custom_models = custom_models_from(&launch.spec);
+    if crate::http::effective_server_url(&launch.spec).is_none() {
+        let endpoints = pamu_adapter_support::auth::resolve_multi_provider_api_endpoints(
+            &launch.runtime.environment,
+            true,
+        )
+        .map_err(|err| err.into_provider_error())?;
+        if !endpoints.is_empty() {
+            let (native_res, remote_results) = tokio::join!(
+                run_native_catalog_probe(servers, &workspace, &launch),
+                pamu_adapter_support::auth::probe_api_endpoints_models(
+                    &endpoints,
+                    &launch.runtime.secret_values,
+                ),
+            );
+            return pamu_adapter_support::models::reconcile_api_key_catalog(
+                native_res,
+                remote_results,
+                custom_models,
+                Vec::new(),
+            );
+        }
+    }
+
+    let mut catalog = run_native_catalog_probe(servers, &workspace, &launch).await?;
+    pamu_adapter_support::models::merge_custom_models(&mut catalog.models, custom_models);
+    Ok(catalog)
 }
 
 /// Fetches the active workspace's known native OpenCode 2.x slash command names for command dispatch.

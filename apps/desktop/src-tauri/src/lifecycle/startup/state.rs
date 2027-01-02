@@ -255,6 +255,7 @@ pub struct Startup {
     pending_activation: AtomicBool,
     page_load_finished: AtomicBool,
     pending_fullscreen_hide: AtomicBool,
+    initial_recovery_fetched: AtomicBool,
     activity: Arc<HeadlessActivityCounters>,
     deferred_native_failure: Mutex<Option<DeferredNativeFailure>>,
     pending_notification_click: Mutex<Option<NotificationClickedEvent>>,
@@ -425,6 +426,12 @@ impl Startup {
     /// Clears any previously recorded keyring/vault failure once credentials recover or reset.
     pub fn clear_vault_error(&self) {
         self.set_vault_error(None);
+    }
+
+    /// Marks the first startup recovery query complete, returning `true` only on the first call
+    /// so user-initiated retries can re-probe the OS keyring without causing a double boot prompt.
+    pub(crate) fn claim_initial_recovery_fetch(&self) -> bool {
+        !self.initial_recovery_fetched.swap(true, Ordering::AcqRel)
     }
 
     /// Returns the active controlled keyring/vault error, if any.

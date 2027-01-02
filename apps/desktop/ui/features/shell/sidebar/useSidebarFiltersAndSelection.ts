@@ -214,11 +214,13 @@ export function useSidebarFiltersAndSelection(params: {
 
   const filterState = useSidebarFilterState(workspaces, threads);
   const visibleThreadIds = useMemo(
-    () =>
-      filterState.grouped.groups.flatMap((group) =>
+    () => [
+      ...filterState.grouped.groups.flatMap((group) =>
         group.threads.map((thread) => thread.id),
       ),
-    [filterState.grouped.groups],
+      ...filterState.grouped.unmatchedThreads.map((thread) => thread.id),
+    ],
+    [filterState.grouped.groups, filterState.grouped.unmatchedThreads],
   );
   const selectionState = useSidebarSelectionState(
     visibleThreadIds,

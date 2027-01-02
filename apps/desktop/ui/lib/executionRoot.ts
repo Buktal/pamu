@@ -36,9 +36,9 @@ export interface ExecutionRootScopedEvent {
   executionRootKey?: string | null;
 }
 
-// Strips the Windows extended-length verbatim path prefix (`\\?\`) when present.
+// Strips Windows extended-length verbatim path prefixes (`\\?\UNC\` -> `\\`, `\\?\` -> ``).
 export function stripWindowsVerbatimPrefix(value: string): string {
-  return value.replace(/^\\\\\?\\/, "");
+  return value.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "");
 }
 
 // Normalizes an optional worktree path into a trimmed non-empty string or `null`.
@@ -49,16 +49,23 @@ export function normalizeWorktreePath(
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-// Normalizes a physical path or backend `executionRootKey` into a cross-platform comparable key.
+// Normalizes a physical path or backend `executionRootKey` into a cross-platform comparable key,
+// mirroring `core/runtime/src/workspace/canonical.rs::normalize_identity_key`.
 export function normalizeExecutionRootPathKey(rawPath: string): string {
-  const trimmed = rawPath.trim().replace(/\\/g, "/");
+  const trimmed = rawPath
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/^\/\/\?\/unc\/(?=[^/])/i, "//")
+    .replace(/^\/\/\?\/([A-Za-z]:\/)/, "$1");
   if (!trimmed) return "";
   if (/^\/+$/.test(trimmed)) return "/";
   if (/^[A-Za-z]:\/?$/.test(trimmed)) {
     return `${trimmed.slice(0, 1).toLowerCase()}:/`;
   }
   const stripped = trimmed.replace(/\/+$/, "");
-  return /^[A-Za-z]:/.test(stripped) ? stripped.toLowerCase() : stripped;
+  return /^[A-Za-z]:/.test(stripped) || stripped.startsWith("//")
+    ? stripped.toLowerCase()
+    : stripped;
 }
 
 // Builds the deterministic store bucket key identifying either a workspace main directory or one linked worktree.

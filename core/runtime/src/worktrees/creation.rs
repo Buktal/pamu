@@ -34,7 +34,6 @@ use super::{
         SourceRepo, delete_branch_for_rollback_if_unused, prune_worktrees, random_8_hex,
         unlock_worktree_best_effort,
     },
-    removal::remove_entry_no_follow,
     types::{
         ActiveWorktreeCreationSummary, MAX_RETAINED_WORKTREE_CREATIONS,
         PAMU_CREATE_LOCK_REASON_PREFIX, WORKTREE_CREATION_OUTPUT_MAX_BYTES,
@@ -274,7 +273,7 @@ impl ActiveCreationRegistry {
     /// Returns whether any active (`Creating`) creation targets `worktree_path`.
     pub(crate) fn active_for_path(&self, worktree_path: &Path) -> Vec<WorktreeCreationRecord> {
         let wanted_key = normalize_identity_key(&worktree_path.to_string_lossy());
-        let canonical_key = dunce::canonicalize(worktree_path)
+        let canonical_key = pamu_platform::paths::canonicalize_normalized(worktree_path)
             .ok()
             .map(|path| normalize_identity_key(&path.to_string_lossy()));
         self.active_records(None)
@@ -317,7 +316,7 @@ pub(crate) fn ensure_active_managed_root(active_root: &Path) -> Result<PathBuf, 
             let _ = fs::write(&marker, b"");
         }
     }
-    Ok(dunce::canonicalize(active_root)?)
+    Ok(pamu_platform::paths::canonicalize_normalized(active_root)?)
 }
 
 /// Atomically reserves a unique `<8-hex>` bucket directory directly inside `real_active_root`
@@ -342,14 +341,24 @@ pub(crate) fn allocate_bucket_dir(
     )))
 }
 
+/// Selects whether `git worktree add` creates a new branch or checks out an existing local branch.
+pub(crate) enum WorktreeAddMode<'a> {
+    CreateBranch {
+        branch_name: &'a str,
+        start_commit: &'a str,
+    },
+    CheckoutExistingBranch {
+        branch_name: &'a str,
+    },
+}
+
 /// Parameters configuring one cancellable `git worktree add` invocation.
 pub(crate) struct WorktreeAddSpec<'a> {
     pub cli: &'a GitCli,
     pub source: &'a SourceRepo,
     pub operation_id: Uuid,
-    pub branch_name: &'a str,
+    pub mode: WorktreeAddMode<'a>,
     pub worktree_path: &'a Path,
-    pub start_commit: &'a str,
     pub timeout: Duration,
     pub cancel: &'a CancellationToken,
     pub registry: &'a Arc<ActiveCreationRegistry>,
@@ -371,16 +380,32 @@ fn build_worktree_add_command(binary: &Path, spec: &WorktreeAddSpec<'_>) -> Comm
             "core.longpaths=true",
             "worktree",
             "add",
-            "--no-track",
-            "--lock",
-            "--reason",
-            &lock_reason,
-            "-b",
-            spec.branch_name,
-            "--",
-        ])
-        .arg(spec.worktree_path)
-        .arg(spec.start_commit);
+        ]);
+    match spec.mode {
+        WorktreeAddMode::CreateBranch {
+            branch_name,
+            start_commit,
+        } => {
+            command
+                .args([
+                    "--no-track",
+                    "--lock",
+                    "--reason",
+                    &lock_reason,
+                    "-b",
+                    branch_name,
+                    "--",
+                ])
+                .arg(spec.worktree_path)
+                .arg(start_commit);
+        }
+        WorktreeAddMode::CheckoutExistingBranch { branch_name } => {
+            command
+                .args(["--lock", "--reason", &lock_reason, "--"])
+                .arg(spec.worktree_path)
+                .arg(branch_name);
+        }
+    }
     apply_hardened_git_env_async(&mut command);
     command
 }
@@ -475,18 +500,16 @@ async fn settle_worktree_add_outcome(
     result
 }
 
-/// Rolls back a cancelled, timed-out, or failed worktree creation: unlocks any crash-lock,
-/// deletes the bucket directory without following links/junctions, prunes Git metadata,
-/// and deletes the newly created temporary branch if unused elsewhere.
+/// Rolls back Git metadata after a cancelled, timed-out, or failed worktree creation:
+/// unlocks any crash-lock, prunes Git metadata, and deletes the newly created temporary branch
+/// if unused elsewhere. Callers remove the bucket directory lock-free beforehand.
 pub(crate) fn rollback_failed_creation(
     cli: &GitCli,
     source: &SourceRepo,
-    bucket_dir: &Path,
     worktree_path: &Path,
     created_branch: Option<&str>,
 ) {
     unlock_worktree_best_effort(cli, &source.git_common_dir, worktree_path);
-    let _ = remove_entry_no_follow(bucket_dir);
     let _ = prune_worktrees(cli, &source.git_common_dir);
     if let Some(branch) = created_branch {
         delete_branch_for_rollback_if_unused(

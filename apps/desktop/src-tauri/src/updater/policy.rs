@@ -174,6 +174,31 @@ pub(crate) enum AutoUpdateFollowup {
     DownloadOnly,
 }
 
+/// Decides whether the host should start background network update checks for this build.
+/// Always skips background checks on `Dev` builds while keeping manual checks available.
+pub(crate) fn should_enable_background_checks(has_endpoint: bool, packaging_kind: Pkg) -> bool {
+    has_endpoint && packaging_kind != Pkg::Dev
+}
+
+/// Decides whether a scheduled background update check tick should execute given user preference
+/// and current updater status, preserving already-downloaded verified packages (`Status::Downloaded`).
+pub(crate) fn should_run_background_check(
+    auto_check_enabled: bool,
+    status: pamu_agent_runtime::updater::DesktopUpdateStatus,
+) -> bool {
+    use pamu_agent_runtime::updater::DesktopUpdateStatus;
+    auto_check_enabled
+        && !matches!(
+            status,
+            DesktopUpdateStatus::Disabled
+                | DesktopUpdateStatus::Checking
+                | DesktopUpdateStatus::Downloading
+                | DesktopUpdateStatus::Downloaded
+                | DesktopUpdateStatus::Preparing
+                | DesktopUpdateStatus::Installing
+        )
+}
+
 /// Decides whether an automatic background download should run.
 /// Requires `auto_check_updates` to remain enabled alongside `auto_download_updates`
 /// so the host always matches the disabled dependent toggle in Settings -> About.

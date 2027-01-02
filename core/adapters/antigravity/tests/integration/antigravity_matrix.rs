@@ -701,8 +701,8 @@ impl ExternalMcpResolver for StaticExternalMcpResolver {
     }
 
     /// Returns static test bearer secret values for redaction checks.
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec!["mcp-bearer-secret-999".into()]
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(vec!["mcp-bearer-secret-999".into()])
     }
 }
 

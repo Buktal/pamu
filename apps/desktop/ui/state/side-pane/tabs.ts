@@ -9,6 +9,7 @@ import {
 } from "@pamu/contracts";
 import type { LayoutStoreState } from "@/state/layoutStore";
 import { useSelectionQuoteStore } from "@/state/selectionQuoteStore";
+import { appToast } from "@/state/toast";
 import {
   buildBrowserTabId,
   buildSideChatTabId,
@@ -199,6 +200,33 @@ function normalizeBrowserReuseKey(url: string): string {
   }
 }
 
+// Returns whether a browser tab holds only an unnavigated blank document without a source file.
+function isBlankBrowserTab(tab: BrowserSidePaneTab): boolean {
+  if (tab.sourceFile) return false;
+  const trimmed = tab.url.trim().toLowerCase();
+  return trimmed.length === 0 || trimmed === "about:blank";
+}
+
+// Emits a lightweight toast after LRU browser-tab eviction without coupling state actions to `@/i18n`.
+function notifyBrowserTabEviction(
+  evictedTabs: readonly BrowserSidePaneTab[],
+): void {
+  if (evictedTabs.length === 0) return;
+  const nonBlank = evictedTabs.find((tab) => !isBlankBrowserTab(tab));
+  if (nonBlank) {
+    appToast.infoKey("browserPreview.tabEvictedNotice", {
+      params: {
+        title: nonBlank.title.trim() || nonBlank.url,
+        max: MAX_OPEN_BROWSER_TABS,
+      },
+    });
+    return;
+  }
+  appToast.infoKey("browserPreview.tabLimitEvictedNotice", {
+    params: { max: MAX_OPEN_BROWSER_TABS },
+  });
+}
+
 // Builds built-in browser preview tab mutation actions for `useLayoutStore`.
 function createBrowserTabActions(set: LayoutSet) {
   return {
@@ -209,6 +237,7 @@ function createBrowserTabActions(set: LayoutSet) {
       const now = Date.now();
       const reuse = input.reuseExistingUrl !== false && url !== "about:blank";
       let resolvedTabId = buildBrowserTabId(`tab-${accessSeq}`);
+      let evictedTabs: BrowserSidePaneTab[] = [];
       set((state) => {
         const existing = reuse
           ? state.browserTabs.find(
@@ -253,7 +282,18 @@ function createBrowserTabActions(set: LayoutSet) {
             openedAt: now,
             lastAccessedAt: accessSeq,
           },
+          (evicted) => {
+            evictedTabs = evicted;
+          },
         );
+        let recentClosedTabs = state.recentClosedTabs;
+        for (const evicted of evictedTabs) {
+          if (isBlankBrowserTab(evicted)) continue;
+          const snapshot = snapshotSidePaneTab(state, evicted.tabId);
+          if (snapshot) {
+            recentClosedTabs = pushRecentClosedTab(recentClosedTabs, snapshot);
+          }
+        }
         const orderAfterEvict = removeTabsFromOrder(
           state.sidePaneTabOrder,
           new Set(evictedIds),
@@ -263,9 +303,11 @@ function createBrowserTabActions(set: LayoutSet) {
           fullViewSurface: "side-pane",
           activeSidePaneTabId: resolvedTabId,
           browserTabs: nextTabs,
+          recentClosedTabs,
           sidePaneTabOrder: ensureTabInOrder(orderAfterEvict, resolvedTabId),
         };
       });
+      notifyBrowserTabEviction(evictedTabs);
       return resolvedTabId;
     },
     updateBrowserTabState: (

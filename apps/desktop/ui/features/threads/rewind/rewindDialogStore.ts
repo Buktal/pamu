@@ -23,7 +23,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { restoreCheckpoint, rewindThread } from "@/agent/client";
-import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import {
+  checkpointRestoreDialogStore,
+  isCheckpointRestoreActiveForRoot,
+} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import {
   hasLaterRestorableCheckpoint,
   parseCheckpointError,
@@ -235,8 +238,10 @@ function resolveLiveRewindAvailability(
 ): RewindAvailability | null {
   if (!state.request) return state.availability;
   const externalRestoreInProgress =
-    checkpointRestoreDialogStore.getState().restoreInProgress &&
-    !state.submitting;
+    isCheckpointRestoreActiveForRoot(
+      checkpointRestoreDialogStore.getState(),
+      state.request.executionRoot,
+    ) && !state.submitting;
   return evaluateRewindAvailability({
     ...state.request,
     restoreInProgress: externalRestoreInProgress,
@@ -416,8 +421,10 @@ export function createRewindDialogStore() {
         adapter.sessionGen += 1;
         adapter.seq.previewGen += 1;
         adapter.seq.diffGen += 1;
-        const restoreInProgress =
-          checkpointRestoreDialogStore.getState().restoreInProgress;
+        const restoreInProgress = isCheckpointRestoreActiveForRoot(
+          checkpointRestoreDialogStore.getState(),
+          input.executionRoot,
+        );
         const availability = evaluateRewindAvailability({
           ...input,
           restoreInProgress,

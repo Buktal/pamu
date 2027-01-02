@@ -32,10 +32,18 @@ export interface McpMaskedSecretEntry {
   value: string;
 }
 
-/** Secret snapshot keyed by canonical env var (uppercase), header (lowercase), Bearer slot, and OAuth client secret. */
+/** Explicit sensitivity and stored-secret metadata preserved across Form <-> JSON round-trips. */
+export interface McpKeyMetadataEntry {
+  sensitive: boolean;
+  hasStoredSecret: boolean;
+}
+
+/** Secret and sensitivity snapshot keyed by canonical env var (uppercase), header (lowercase), Bearer slot, and OAuth client secret. */
 export interface McpSecretSnapshot {
   envByUpperName: ReadonlyMap<string, McpMaskedSecretEntry>;
   headerByLowerName: ReadonlyMap<string, McpMaskedSecretEntry>;
+  envMetaByUpperName?: ReadonlyMap<string, McpKeyMetadataEntry>;
+  headerMetaByLowerName?: ReadonlyMap<string, McpKeyMetadataEntry>;
   bearer: McpMaskedSecretEntry | null;
   oauthClientSecret?: McpMaskedSecretEntry | null;
 }
@@ -44,6 +52,8 @@ export interface McpSecretSnapshot {
 export const EMPTY_MCP_SECRET_SNAPSHOT: McpSecretSnapshot = {
   envByUpperName: new Map(),
   headerByLowerName: new Map(),
+  envMetaByUpperName: new Map(),
+  headerMetaByLowerName: new Map(),
   bearer: null,
   oauthClientSecret: null,
 };
@@ -70,7 +80,7 @@ export function hasMeaningfulMcpDraftContent(
   return Boolean(
     draft.name.trim() ||
       draft.command.trim() ||
-      draft.args.some((arg) => arg.trim().length > 0) ||
+      draft.args.length > 0 ||
       draft.envRows.some((row) => row.name.trim().length > 0) ||
       draft.url.trim() ||
       draft.hasStoredBearerToken ||
@@ -92,24 +102,30 @@ function shouldMaskRowSecret(row: EditableKeyValueRow): boolean {
   return row.secretAction === "set" && row.value.trim().length > 0;
 }
 
-// Serializes a stdio ExternalMcpFormDraft into pretty JSON with sensitive env values masked.
+// Serializes a stdio ExternalMcpFormDraft into pretty JSON with sensitive env values masked and metadata preserved.
 function serializeStdioDraftToMaskedJson(
   draft: ExternalMcpFormDraft,
   serverName: string,
 ): { json: string; snapshot: McpSecretSnapshot } {
   const envByUpperName = new Map<string, McpMaskedSecretEntry>();
+  const envMetaByUpperName = new Map<string, McpKeyMetadataEntry>();
   const envObj: Record<string, string> = {};
   for (const row of draft.envRows) {
     const key = row.name.trim();
     if (!key) continue;
+    const canonical = key.toUpperCase();
+    envMetaByUpperName.set(canonical, {
+      sensitive: row.sensitive,
+      hasStoredSecret: row.hasStoredSecret,
+    });
     if (shouldMaskRowSecret(row)) {
-      envByUpperName.set(key.toUpperCase(), {
+      envByUpperName.set(canonical, {
         hasStoredSecret: row.hasStoredSecret,
         secretAction: row.secretAction,
         value: row.value,
       });
       envObj[key] = MCP_MASKED_SECRET_SENTINEL;
-    } else if (!row.sensitive) {
+    } else {
       envObj[key] = row.value;
     }
   }
@@ -123,20 +139,24 @@ function serializeStdioDraftToMaskedJson(
     snapshot: {
       envByUpperName,
       headerByLowerName: new Map(),
+      envMetaByUpperName,
+      headerMetaByLowerName: new Map(),
       bearer: null,
       oauthClientSecret: null,
     },
   };
 }
 
-// Serializes remote Bearer token and custom headers with sensitive values masked.
+// Serializes remote Bearer token and custom headers with sensitive values masked and metadata preserved.
 function serializeRemoteHeadersToMaskedJson(draft: ExternalMcpFormDraft): {
   headersObj: Record<string, string>;
   headerByLowerName: Map<string, McpMaskedSecretEntry>;
+  headerMetaByLowerName: Map<string, McpKeyMetadataEntry>;
   bearer: McpMaskedSecretEntry | null;
 } {
   const headersObj: Record<string, string> = {};
   const headerByLowerName = new Map<string, McpMaskedSecretEntry>();
+  const headerMetaByLowerName = new Map<string, McpKeyMetadataEntry>();
   let bearer: McpMaskedSecretEntry | null = null;
 
   const hasActiveBearer =
@@ -154,25 +174,33 @@ function serializeRemoteHeadersToMaskedJson(draft: ExternalMcpFormDraft): {
     headersObj.Authorization = `Bearer ${MCP_MASKED_SECRET_SENTINEL}`;
   }
 
-  if (draft.authKind !== "none" && draft.authKind !== "oauth") {
-    for (const row of draft.headerRows) {
-      const key = row.name.trim();
-      if (!key) continue;
-      if (hasActiveBearer && key.toLowerCase() === "authorization") continue;
-      if (shouldMaskRowSecret(row)) {
-        headerByLowerName.set(key.toLowerCase(), {
-          hasStoredSecret: row.hasStoredSecret,
-          secretAction: row.secretAction,
-          value: row.value,
-        });
-        headersObj[key] = MCP_MASKED_SECRET_SENTINEL;
-      } else if (!row.sensitive) {
-        headersObj[key] = row.value;
-      }
+  for (const row of draft.headerRows) {
+    const key = row.name.trim();
+    if (!key) continue;
+    const canonical = key.toLowerCase();
+    if (
+      canonical === "authorization" &&
+      (hasActiveBearer || draft.authKind === "oauth")
+    ) {
+      continue;
+    }
+    headerMetaByLowerName.set(canonical, {
+      sensitive: row.sensitive,
+      hasStoredSecret: row.hasStoredSecret,
+    });
+    if (shouldMaskRowSecret(row)) {
+      headerByLowerName.set(canonical, {
+        hasStoredSecret: row.hasStoredSecret,
+        secretAction: row.secretAction,
+        value: row.value,
+      });
+      headersObj[key] = MCP_MASKED_SECRET_SENTINEL;
+    } else {
+      headersObj[key] = row.value;
     }
   }
 
-  return { headersObj, headerByLowerName, bearer };
+  return { headersObj, headerByLowerName, headerMetaByLowerName, bearer };
 }
 
 // Serializes remote OAuth 2.1 auth fields with any stored or entered client secret masked.
@@ -222,13 +250,18 @@ export function serializeMcpDraftToMaskedJson(draft: ExternalMcpFormDraft): {
   if (draft.transportKind === "stdio") {
     return serializeStdioDraftToMaskedJson(draft, serverName);
   }
-  const { headersObj, headerByLowerName, bearer } =
+  const { headersObj, headerByLowerName, headerMetaByLowerName, bearer } =
     serializeRemoteHeadersToMaskedJson(draft);
   const { authObj, oauthClientSecret } = serializeOAuthAuthToMaskedJson(draft);
+  const explicitAuthObj =
+    authObj ??
+    (draft.authKind === "none" && Object.keys(headersObj).length > 0
+      ? { kind: "none" }
+      : undefined);
   const serverBody: Record<string, unknown> = {
     type: draft.transportKind,
     url: draft.url.trim(),
-    ...(authObj ? { auth: authObj } : undefined),
+    ...(explicitAuthObj ? { auth: explicitAuthObj } : undefined),
     ...(Object.keys(headersObj).length > 0
       ? { headers: headersObj }
       : undefined),
@@ -238,6 +271,8 @@ export function serializeMcpDraftToMaskedJson(draft: ExternalMcpFormDraft): {
     snapshot: {
       envByUpperName: new Map(),
       headerByLowerName,
+      envMetaByUpperName: new Map(),
+      headerMetaByLowerName,
       bearer,
       oauthClientSecret,
     },
@@ -254,12 +289,13 @@ function readPatchRawValue(
   return entry.value ?? "";
 }
 
-// Resolves masked env or header patches against a secret snapshot, rejecting unknown masked keys
-// and explicitly clearing stored secrets overwritten with an empty string.
+// Resolves masked env or header patches against a secret & sensitivity snapshot, rejecting unknown
+// masked keys while preserving explicit sensitivity flags and stored-secret clear semantics.
 function resolveMaskedKeyValueRows(params: {
   serverName: string;
   patches: readonly (ProviderEnvVarPatch | ExternalMcpHeaderPatch)[];
   priorByCanonical: ReadonlyMap<string, McpMaskedSecretEntry>;
+  priorMetaByCanonical?: ReadonlyMap<string, McpKeyMetadataEntry>;
   canonicalize: (name: string) => string;
   rowPrefix: "env" | "hdr";
   unknownErrorCode:
@@ -270,18 +306,21 @@ function resolveMaskedKeyValueRows(params: {
       ok: true;
       rows: EditableKeyValueRow[];
       nextMap: Map<string, McpMaskedSecretEntry>;
+      nextMetaMap: Map<string, McpKeyMetadataEntry>;
     }
   | Extract<McpJsonPasteParseResult, { ok: false }> {
   const {
     serverName,
     patches,
     priorByCanonical,
+    priorMetaByCanonical,
     canonicalize,
     rowPrefix,
     unknownErrorCode,
   } = params;
   const rows: EditableKeyValueRow[] = [];
   const nextMap = new Map<string, McpMaskedSecretEntry>();
+  const nextMetaMap = new Map<string, McpKeyMetadataEntry>();
 
   for (let idx = 0; idx < patches.length; idx += 1) {
     const entry = patches[idx];
@@ -289,6 +328,7 @@ function resolveMaskedKeyValueRows(params: {
     const rawVal = readPatchRawValue(entry);
     const canonical = canonicalize(entry.name);
     const prior = priorByCanonical.get(canonical);
+    const priorMeta = priorMetaByCanonical?.get(canonical);
 
     if (rawVal.includes(MCP_MASKED_SECRET_SENTINEL)) {
       if (rawVal.trim() !== MCP_MASKED_SECRET_SENTINEL || !prior) {
@@ -307,6 +347,10 @@ function resolveMaskedKeyValueRows(params: {
             };
       }
       nextMap.set(canonical, prior);
+      nextMetaMap.set(canonical, {
+        sensitive: true,
+        hasStoredSecret: prior.hasStoredSecret,
+      });
       rows.push({
         rowId: `${rowPrefix}-${idx}-${entry.name}`,
         name: entry.name,
@@ -318,17 +362,31 @@ function resolveMaskedKeyValueRows(params: {
       continue;
     }
 
-    const sensitive = Boolean(entry.sensitive) || Boolean(prior);
-    const secretAction: SecretEditAction =
-      sensitive && rawVal.trim().length > 0 ? "set" : "clear";
+    const sensitive =
+      priorMeta !== undefined
+        ? priorMeta.sensitive
+        : Boolean(entry.sensitive) || Boolean(prior);
+    const hasStoredSecret =
+      prior?.hasStoredSecret ?? priorMeta?.hasStoredSecret ?? false;
+    const secretAction: SecretEditAction = sensitive
+      ? rawVal.trim().length > 0
+        ? "set"
+        : hasStoredSecret
+          ? "clear"
+          : "set"
+      : "set";
     const row: EditableKeyValueRow = {
       rowId: `${rowPrefix}-${idx}-${entry.name}`,
       name: entry.name,
       sensitive,
       value: rawVal,
-      hasStoredSecret: prior?.hasStoredSecret ?? false,
+      hasStoredSecret,
       secretAction,
     };
+    nextMetaMap.set(canonical, {
+      sensitive: row.sensitive,
+      hasStoredSecret: row.hasStoredSecret,
+    });
     if (shouldMaskRowSecret(row)) {
       nextMap.set(canonical, {
         hasStoredSecret: row.hasStoredSecret,
@@ -339,7 +397,7 @@ function resolveMaskedKeyValueRows(params: {
     rows.push(row);
   }
 
-  return { ok: true, rows, nextMap };
+  return { ok: true, rows, nextMap, nextMetaMap };
 }
 
 // Resolves stdio env patches against a secret snapshot, rejecting unknown/renamed masked keys.
@@ -352,18 +410,25 @@ function resolveMaskedEnvRows(
       ok: true;
       rows: EditableKeyValueRow[];
       nextEnvMap: Map<string, McpMaskedSecretEntry>;
+      nextEnvMetaMap: Map<string, McpKeyMetadataEntry>;
     }
   | Extract<McpJsonPasteParseResult, { ok: false }> {
   const resolved = resolveMaskedKeyValueRows({
     serverName,
     patches,
     priorByCanonical: snapshot.envByUpperName,
+    priorMetaByCanonical: snapshot.envMetaByUpperName,
     canonicalize: (name) => name.toUpperCase(),
     rowPrefix: "env",
     unknownErrorCode: "validationJsonUnknownMaskedEnv",
   });
   if (!resolved.ok) return resolved;
-  return { ok: true, rows: resolved.rows, nextEnvMap: resolved.nextMap };
+  return {
+    ok: true,
+    rows: resolved.rows,
+    nextEnvMap: resolved.nextMap,
+    nextEnvMetaMap: resolved.nextMetaMap,
+  };
 }
 
 interface ResolvedRemoteAuthFields {
@@ -517,6 +582,7 @@ function resolveMaskedRemoteDraft(
     serverName: input.name,
     patches: input.transport.headers ?? [],
     priorByCanonical: snapshot.headerByLowerName,
+    priorMetaByCanonical: snapshot.headerMetaByLowerName,
     canonicalize: (name) => name.toLowerCase(),
     rowPrefix: "hdr",
     unknownErrorCode: "validationJsonUnknownMaskedHeader",
@@ -545,6 +611,8 @@ function resolveMaskedRemoteDraft(
     snapshot: {
       envByUpperName: new Map(),
       headerByLowerName: resolvedHeaders.nextMap,
+      envMetaByUpperName: new Map(),
+      headerMetaByLowerName: resolvedHeaders.nextMetaMap,
       bearer: fields.nextBearer,
       oauthClientSecret: fields.nextOAuthClientSecret,
     },
@@ -578,6 +646,8 @@ function resolveSingleMaskedServer(
       snapshot: {
         envByUpperName: envResolved.nextEnvMap,
         headerByLowerName: new Map(),
+        envMetaByUpperName: envResolved.nextEnvMetaMap,
+        headerMetaByLowerName: new Map(),
         bearer: null,
       },
     };

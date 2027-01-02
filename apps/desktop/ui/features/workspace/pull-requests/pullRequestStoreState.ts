@@ -79,6 +79,16 @@ export interface SyncExecutionRootParams {
   detachedHead: boolean;
 }
 
+export interface PreservedPullRequestDraft {
+  rootKey: string;
+  branchName: string | null;
+  selectedTargetRemote: string | null;
+  baseBranch: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
 export interface PullRequestStoreState {
   activeRootKey: string | null;
   activeWorkspaceId: string | null;
@@ -100,6 +110,7 @@ export interface PullRequestStoreState {
 
   dialogOpen: boolean;
   statusPopoverOpen: boolean;
+  preservedDraft: PreservedPullRequestDraft | null;
   preparing: boolean;
   prepareResult: PreparePullRequestResult | null;
   prepareError: string | null;
@@ -146,7 +157,7 @@ export interface PullRequestStoreState {
   invalidatePullRequestFeedback: (pr: PullRequestSnapshot) => void;
   openCreatePullRequestDialog: () => Promise<void>;
   recheckPreparePullRequest: () => Promise<void>;
-  closePullRequestDialog: () => void;
+  closePullRequestDialog: (options?: { preserveDraft?: boolean }) => void;
   setStatusPopoverOpen: (open: boolean) => void;
   openStatusPopover: () => void;
   setBaseBranch: (baseBranch: string) => void;
@@ -246,6 +257,7 @@ export const INITIAL_PR_DATA_STATE = {
   checkLogsOrder: [] as string[],
   dispatchingByThreadId: {} as Record<string, "autofix" | "single">,
   statusPopoverOpen: false,
+  preservedDraft: null as PreservedPullRequestDraft | null,
   ...EMPTY_DIALOG_STATE,
 };
 

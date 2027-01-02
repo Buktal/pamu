@@ -12,7 +12,7 @@ use crate::{
     git_delivery::{
         ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry, GitDeliveryKind, LocalPrGitContext,
         ParsedRemoteRepository, PullRequestForgeKind, PushInvalidationTargets,
-        parse_remote_repository,
+        parse_remote_repository, parse_remote_repository_with_cached_alias,
     },
     model::{ExitBlockerSource, RuntimeExitSummary},
     support::now_epoch_millis,
@@ -58,6 +58,7 @@ struct BranchStatusLookupContext {
     branch: String,
     lookup_head: String,
     head_owner: Option<String>,
+    is_cross_repository: bool,
     compare_url: Option<String>,
     thread_id: Option<Uuid>,
     now_ms: i64,
@@ -127,6 +128,7 @@ struct CreateExecutionParams<'a> {
     repo: &'a ParsedRemoteRepository,
     head_branch: &'a str,
     head_owner: Option<&'a str>,
+    is_cross_repository: bool,
     base_branch: &'a str,
     title: String,
     body: String,
@@ -214,18 +216,32 @@ impl PullRequestService {
     }
 
     /// Returns a weak post-push hook invalidating cached PR snapshots for every pushed remote URL and branch pair.
+    /// Parses remote URLs (including any already-cached SSH host aliases) strictly BEFORE locking `inner.cache`.
     pub(crate) fn weak_push_succeeded_hook(&self) -> PushSucceededHook {
         let weak = Arc::downgrade(&self.inner);
         Arc::new(move |targets: &PushInvalidationTargets| {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
-            let mut cache = inner.cache.lock().expect("lock poisoned");
+            let mut repo_targets = Vec::with_capacity(targets.remote_urls.len());
             for raw_url in &targets.remote_urls {
-                if let Some(repo) = parse_remote_repository(raw_url) {
-                    for branch in &targets.branches {
-                        cache.invalidate(&repo.host, &repo.repository_key, branch);
+                if let Some(repo) = parse_remote_repository_with_cached_alias(raw_url) {
+                    let pair = (repo.host, repo.repository_key);
+                    if !repo_targets.contains(&pair) {
+                        repo_targets.push(pair);
                     }
+                }
+                if let Some(raw_repo) = parse_remote_repository(raw_url) {
+                    let pair = (raw_repo.host, raw_repo.repository_key);
+                    if !repo_targets.contains(&pair) {
+                        repo_targets.push(pair);
+                    }
+                }
+            }
+            let mut cache = inner.cache.lock().expect("lock poisoned");
+            for (host, repository_key) in &repo_targets {
+                for branch in &targets.branches {
+                    cache.invalidate(host, repository_key, branch);
                 }
             }
         })
@@ -262,7 +278,7 @@ impl PullRequestService {
             }
         };
 
-        let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx) {
+        let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx).await {
             Ok(parts) => parts,
             Err(status) => return Ok(*status),
         };
@@ -282,11 +298,18 @@ impl PullRequestService {
             .unwrap_or_else(|| branch.clone());
 
         let mut lookup = BranchStatusLookupContext {
-            key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &lookup_head),
+            key: PullRequestCacheKey::for_branch(
+                &repo.host,
+                &repo.repository_key,
+                remotes.head_owner.as_deref(),
+                remotes.is_cross_repo_fork,
+                &lookup_head,
+            ),
             repo,
             branch,
             lookup_head,
             head_owner: remotes.head_owner,
+            is_cross_repository: remotes.is_cross_repo_fork,
             compare_url,
             thread_id: request.thread_id,
             now_ms: (self.inner.clock)(),
@@ -385,6 +408,7 @@ impl PullRequestService {
             repo: &repo,
             head_branch: &head_branch,
             head_owner: remotes.head_owner.as_deref(),
+            is_cross_repository: remotes.is_cross_repo_fork,
             base_branch: &base_branch,
             title,
             body: request.body,
@@ -528,7 +552,8 @@ impl PullRequestService {
                 lookup
                     .repo
                     .branch_ref(&lookup.lookup_head)
-                    .with_head_owner(lookup.head_owner.as_deref()),
+                    .with_head_owner(lookup.head_owner.as_deref())
+                    .with_is_cross_repository(lookup.is_cross_repository),
             )
             .await
         {
@@ -619,6 +644,7 @@ impl PullRequestService {
             return Err(RuntimeError::Git(GitError::NoRemote));
         }
         let mut remotes = resolve_pr_remotes(ctx, target_remote_override)
+            .await
             .map_err(|msg| RuntimeError::PullRequest(PullRequestError::CommandFailed(msg)))?
             .ok_or(RuntimeError::PullRequest(PullRequestError::UnsupportedHost))?;
         if is_known_unsupported_forge(remotes.target_repo.forge_kind) {
@@ -651,7 +677,8 @@ impl PullRequestService {
                 params
                     .repo
                     .branch_ref(params.head_branch)
-                    .with_head_owner(params.head_owner),
+                    .with_head_owner(params.head_owner)
+                    .with_is_cross_repository(params.is_cross_repository),
             )
             .await?
         {
@@ -673,6 +700,7 @@ impl PullRequestService {
                 repository_key: params.repo.repository_key.clone(),
                 head_branch: params.head_branch.to_string(),
                 head_owner: params.head_owner.map(str::to_string),
+                is_cross_repository: params.is_cross_repository,
                 base_branch: params.base_branch.to_string(),
                 title: params.title,
                 body: params.body,
@@ -692,7 +720,8 @@ impl PullRequestService {
                         params
                             .repo
                             .branch_ref(params.head_branch)
-                            .with_head_owner(params.head_owner),
+                            .with_head_owner(params.head_owner)
+                            .with_is_cross_repository(params.is_cross_repository),
                     )
                     .await?
                 {

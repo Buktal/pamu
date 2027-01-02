@@ -658,14 +658,23 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
       });
     },
 
-    // Updates the multiline commit message draft and clears prior submission errors.
-    setCommitMessage: (message: string) =>
+    // Updates the multiline commit message draft, immediately cancelling any in-flight AI generation.
+    setCommitMessage: (message: string) => {
+      if (
+        ctx.get().commitGenerationRequestId ||
+        ctx.get().commitGeneratingMessage
+      ) {
+        cancelActiveCommitGeneration(ctx);
+      }
       ctx.set({
         commitMessageDraft: message,
+        commitGeneratingMessage: false,
+        commitGenerationRequestId: null,
         commitGenerationError: null,
         commitErrorKey: null,
         commitError: null,
-      }),
+      });
+    },
 
     // Toggles amend mode, cancelling any stale AI draft generation and prefilling HEAD when empty.
     setCommitAmend: (amend: boolean) => {

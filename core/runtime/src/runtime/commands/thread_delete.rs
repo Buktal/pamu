@@ -14,6 +14,7 @@ use crate::{
     },
     runtime::{
         AgentRuntime,
+        commands::pre_dispatch::wait_for_pre_dispatch_convergence,
         connection::teardown_provider_connection,
         state::{RuntimeInner, State},
     },
@@ -86,6 +87,21 @@ pub(super) fn clear_transient_thread_state_for_delete(state: &mut State, thread_
     state.clear_thread_compactions(thread_id);
     state.clear_thread_followups(thread_id);
     state.clear_thread_handoff_queues(thread_id);
+}
+
+/// Detached provider connection triple handed off for off-lock shutdown teardown.
+type DetachedDeleteConnection = (
+    Option<crate::runtime::state::ActiveTurn>,
+    tokio::sync::mpsc::Sender<pamu_provider_api::ProviderCommand>,
+    tokio::sync::watch::Receiver<()>,
+);
+
+/// Detached connections, pre-dispatch cancellation waiters, and activity counts collected under lock.
+struct DetachedThreadDeleteWork {
+    stopped_active_turn: bool,
+    closed_pending_interactions: usize,
+    connections: Vec<DetachedDeleteConnection>,
+    pre_dispatch_waiters: Vec<tokio::sync::watch::Receiver<bool>>,
 }
 
 /// Removes residual in-memory thread metadata and subscriptions after SQLite deletion.
@@ -270,13 +286,14 @@ impl AgentRuntime {
             self.inner.revoke_internal_mcp_token(id);
             self.cascade_interrupt_mcp_children(id).await;
         }
-        let detached_connections = self
+        let detached = self
             .detach_connections_for_delete(&mut parent_guard, &cascade_ids, &workspace_by_id)
             .await;
 
         let delete_guard =
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), cascade_ids.clone());
-        for (active_turn, commands, closed) in detached_connections {
+        wait_for_pre_dispatch_convergence(detached.pre_dispatch_waiters).await;
+        for (active_turn, commands, closed) in detached.connections {
             teardown_provider_connection(active_turn, commands, closed).await;
         }
 
@@ -363,24 +380,25 @@ impl AgentRuntime {
         })
     }
 
-    /// Transitions reserved parent/side-chat threads into `deleting_threads` and detaches live connections.
+    /// Transitions reserved parent/side-chat threads into `deleting_threads`, cancels any in-flight
+    /// pre-dispatch tasks, and detaches live connections.
     async fn detach_connections_for_delete(
         &self,
         parent_guard: &mut DeletingThreadsGuard,
         cascade_ids: &[Uuid],
         workspace_by_id: &std::collections::HashMap<Uuid, Option<Uuid>>,
-    ) -> Vec<(
-        Option<crate::runtime::state::ActiveTurn>,
-        tokio::sync::mpsc::Sender<pamu_provider_api::ProviderCommand>,
-        tokio::sync::watch::Receiver<()>,
-    )> {
+    ) -> DetachedThreadDeleteWork {
         let mut state = self.inner.state.lock().await;
         parent_guard.disarm();
         let mut connections = Vec::new();
+        let mut pre_dispatch_waiters = Vec::new();
         for &id in cascade_ids {
             state.deleting_threads.insert(id);
             state.live_turns.remove(&id);
-            state.pre_dispatch_turns.remove(&id);
+            if let Some(pre) = state.pre_dispatch_turns.remove(&id) {
+                pre.cancel.cancel();
+                pre_dispatch_waiters.push(pre.finished);
+            }
             clear_transient_thread_state_for_delete(&mut state, id);
             if let Some(&workspace_id) = workspace_by_id.get(&id) {
                 state.emit_thread_activity(
@@ -403,7 +421,82 @@ impl AgentRuntime {
                 connections.push((connection.turn, connection.commands, connection.closed));
             }
         }
-        connections
+        DetachedThreadDeleteWork {
+            stopped_active_turn: false,
+            closed_pending_interactions: 0,
+            connections,
+            pre_dispatch_waiters,
+        }
+    }
+
+    /// Cancels in-flight pre-dispatch work, closes open interactions, emits idle activity, and
+    /// detaches live provider connections for a single cascade thread deletion under `State` lock.
+    async fn detach_single_delete_scope(
+        &self,
+        parent_guard: &mut DeletingThreadsGuard,
+        workspace_id: Option<Uuid>,
+        cascade_ids: &[Uuid],
+    ) -> DetachedThreadDeleteWork {
+        let mut state = self.inner.state.lock().await;
+        parent_guard.disarm();
+        for &id in cascade_ids {
+            state.deleting_threads.insert(id);
+        }
+
+        let mut stopped_active_turn = false;
+        let mut closed_pending_interactions = 0usize;
+        let mut connections = Vec::new();
+        let mut pre_dispatch_waiters = Vec::new();
+        for &id in cascade_ids {
+            let detached = state.connections.remove(&id);
+            let had_active_live_turn = state
+                .live_turns
+                .remove(&id)
+                .is_some_and(|live| !live.status().is_terminal());
+            let had_pre_dispatch = if let Some(pre) = state.pre_dispatch_turns.remove(&id) {
+                pre.cancel.cancel();
+                pre_dispatch_waiters.push(pre.finished);
+                true
+            } else {
+                false
+            };
+            let had_compaction_pending = state.compactions.queued.contains_key(&id);
+            clear_transient_thread_state_for_delete(&mut state, id);
+            state.emit_thread_activity(
+                id,
+                crate::runtime::activity::WorkspaceHint::Known(workspace_id),
+                None,
+                ThreadActivityStatus::Idle,
+                None,
+            );
+            if let Some(connection) = detached {
+                if connection.turn.is_some()
+                    || had_active_live_turn
+                    || had_pre_dispatch
+                    || had_compaction_pending
+                {
+                    stopped_active_turn = true;
+                }
+                closed_pending_interactions += connection.requests.len();
+                for request in &connection.requests {
+                    state.broadcast_change(
+                        id,
+                        ThreadChange::InteractionClosed {
+                            request_id: request.id,
+                        },
+                    );
+                }
+                connections.push((connection.turn, connection.commands, connection.closed));
+            } else if had_active_live_turn || had_pre_dispatch || had_compaction_pending {
+                stopped_active_turn = true;
+            }
+        }
+        DetachedThreadDeleteWork {
+            stopped_active_turn,
+            closed_pending_interactions,
+            connections,
+            pre_dispatch_waiters,
+        }
     }
 
     /// Runs off-lock attachment removal, runtime state settlement, checkpoint cleanup, and hooks after SQLite deletion.
@@ -471,61 +564,14 @@ impl AgentRuntime {
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), vec![thread_id]);
         let (workspace_id, cascade_ids) = self.prepare_thread_delete_scope(thread_id).await?;
 
-        let (stopped_active_turn, closed_pending_interactions, detached_connections) = {
-            let mut state = self.inner.state.lock().await;
-            parent_guard.disarm();
-            for &id in &cascade_ids {
-                state.deleting_threads.insert(id);
-            }
-
-            let mut stopped_any = false;
-            let mut closed_total = 0usize;
-            let mut connections = Vec::new();
-            for &id in &cascade_ids {
-                let detached = state.connections.remove(&id);
-                let had_active_live_turn = state
-                    .live_turns
-                    .remove(&id)
-                    .is_some_and(|live| !live.status().is_terminal());
-                let had_pre_dispatch = state.pre_dispatch_turns.remove(&id).is_some();
-                let had_compaction_pending = state.compactions.queued.contains_key(&id)
-                    || state.compactions.has_post_compaction_turns(id);
-                clear_transient_thread_state_for_delete(&mut state, id);
-                state.emit_thread_activity(
-                    id,
-                    crate::runtime::activity::WorkspaceHint::Known(workspace_id),
-                    None,
-                    ThreadActivityStatus::Idle,
-                    None,
-                );
-                if let Some(connection) = detached {
-                    if connection.turn.is_some()
-                        || had_active_live_turn
-                        || had_pre_dispatch
-                        || had_compaction_pending
-                    {
-                        stopped_any = true;
-                    }
-                    closed_total += connection.requests.len();
-                    for request in &connection.requests {
-                        state.broadcast_change(
-                            id,
-                            ThreadChange::InteractionClosed {
-                                request_id: request.id,
-                            },
-                        );
-                    }
-                    connections.push((connection.turn, connection.commands, connection.closed));
-                } else if had_active_live_turn || had_pre_dispatch || had_compaction_pending {
-                    stopped_any = true;
-                }
-            }
-            (stopped_any, closed_total, connections)
-        };
+        let detached = self
+            .detach_single_delete_scope(&mut parent_guard, workspace_id, &cascade_ids)
+            .await;
 
         let delete_guard =
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), cascade_ids.clone());
-        for (active_turn, commands, closed) in detached_connections {
+        wait_for_pre_dispatch_convergence(detached.pre_dispatch_waiters).await;
+        for (active_turn, commands, closed) in detached.connections {
             teardown_provider_connection(active_turn, commands, closed).await;
         }
 
@@ -550,8 +596,8 @@ impl AgentRuntime {
 
         Ok(DeleteThreadResult {
             thread_id,
-            stopped_active_turn,
-            closed_pending_interactions,
+            stopped_active_turn: detached.stopped_active_turn,
+            closed_pending_interactions: detached.closed_pending_interactions,
             reclaimed_pages,
             worktree_removal: None,
         })

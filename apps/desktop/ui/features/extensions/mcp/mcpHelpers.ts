@@ -254,9 +254,7 @@ function buildTransportInput(
   draft: ExternalMcpFormDraft,
 ): ExternalMcpTransportInput {
   if (draft.transportKind === "stdio") {
-    const args = draft.args
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
+    const args = [...draft.args];
     const env: ProviderEnvVarPatch[] = draft.envRows
       .filter((row) => row.name.trim().length > 0)
       .map((row) =>
@@ -286,30 +284,27 @@ function buildTransportInput(
     };
   }
 
-  const headers: ExternalMcpHeaderPatch[] =
-    draft.authKind === "none" || draft.authKind === "oauth"
-      ? []
-      : draft.headerRows
-          .filter((row) => row.name.trim().length > 0)
-          .map((row) =>
-            row.sensitive
-              ? {
-                  name: row.name.trim(),
-                  sensitive: true,
-                  value: null,
-                  secret: compileSecretFieldPatch({
-                    hasStoredSecret: row.hasStoredSecret,
-                    mode: row.secretAction,
-                    inputValue: row.value,
-                  }),
-                }
-              : {
-                  name: row.name.trim(),
-                  sensitive: false,
-                  value: row.value,
-                  secret: { action: "clear" },
-                },
-          );
+  const headers: ExternalMcpHeaderPatch[] = draft.headerRows
+    .filter((row) => row.name.trim().length > 0)
+    .map((row) =>
+      row.sensitive
+        ? {
+            name: row.name.trim(),
+            sensitive: true,
+            value: null,
+            secret: compileSecretFieldPatch({
+              hasStoredSecret: row.hasStoredSecret,
+              mode: row.secretAction,
+              inputValue: row.value,
+            }),
+          }
+        : {
+            name: row.name.trim(),
+            sensitive: false,
+            value: row.value,
+            secret: { action: "clear" },
+          },
+    );
 
   const oauthScopes = draft.oauthScopes
     .split(/\s+/)

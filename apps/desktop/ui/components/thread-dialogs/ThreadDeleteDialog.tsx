@@ -93,6 +93,29 @@ export function deriveExclusiveWorktreeDeleteState(
   };
 }
 
+// Returns whether the destructive delete confirmation CTA must stay disabled.
+export function isThreadDeleteConfirmDisabled(params: {
+  deleting: boolean;
+  loadingPreview: boolean;
+}): boolean {
+  return params.deleting || params.loadingPreview;
+}
+
+// Resolves the delete IPC options, forcing record-only deletion whenever preview inspection failed.
+export function resolveThreadDeleteConfirmOptions(params: {
+  previewError: string | null;
+  exclusiveWorktree: ExclusiveWorktreeDeletePreview | null | undefined;
+  removeWorktreeChecked: boolean;
+}): DeleteThreadOptions | undefined {
+  if (params.previewError !== null) {
+    return { removeWorktree: false, forceRemoveWorktree: false };
+  }
+  return buildDeleteThreadOptions(
+    params.exclusiveWorktree,
+    params.removeWorktreeChecked,
+  );
+}
+
 // Builds the IPC `DeleteThreadOptions` payload from the exclusive worktree preview and checkbox selection.
 export function buildDeleteThreadOptions(
   exclusiveWorktree: ExclusiveWorktreeDeletePreview | null | undefined,
@@ -391,20 +414,28 @@ export function ThreadDeleteDialogBody({
             <span>{t("deleteThreadDialog.loading")}</span>
           </div>
         ) : previewError ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
-              {previewError}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
+                {previewError}
+              </p>
+              {onRetryPreview && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={onRetryPreview}
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
+            </div>
+            <p
+              data-testid="delete-thread-preview-fallback-note"
+              className="text-xs text-muted-foreground"
+            >
+              {t("deleteThreadDialog.previewFallbackNotice")}
             </p>
-            {onRetryPreview && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={onRetryPreview}
-              >
-                {t("common.retry")}
-              </Button>
-            )}
           </div>
         ) : turnSummary ? (
           <p className="text-sm text-muted-foreground">
@@ -519,12 +550,14 @@ export function ThreadDeleteDialog({
 
   // Executes confirmed deletion with coupled worktree options and closes the dialog once complete.
   const handleConfirm = async () => {
-    if (!thread || deleting || loadingPreview) return;
+    if (!thread || isThreadDeleteConfirmDisabled({ deleting, loadingPreview }))
+      return;
     setDeleting(true);
-    const options = buildDeleteThreadOptions(
-      preview?.exclusiveWorktree,
+    const options = resolveThreadDeleteConfirmOptions({
+      previewError,
+      exclusiveWorktree: preview?.exclusiveWorktree,
       removeWorktreeChecked,
-    );
+    });
     try {
       const ok = await onConfirmDelete(thread, options);
       if (ok) {
@@ -560,7 +593,10 @@ export function ThreadDeleteDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={deleting || loadingPreview || previewError !== null}
+            disabled={isThreadDeleteConfirmDisabled({
+              deleting,
+              loadingPreview,
+            })}
             onClick={() => void handleConfirm()}
           >
             {deleting ? (
@@ -569,7 +605,11 @@ export function ThreadDeleteDialog({
                 <span>{t("deleteThreadDialog.deleting")}</span>
               </>
             ) : (
-              <span>{t("deleteThreadDialog.confirm")}</span>
+              <span>
+                {previewError !== null
+                  ? t("deleteThreadDialog.confirmRecordOnly")
+                  : t("deleteThreadDialog.confirm")}
+              </span>
             )}
           </Button>
         </>

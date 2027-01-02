@@ -1,4 +1,4 @@
-//! Workspace/agent resolution, Managed Worktree planning, busy checks, and under-lock TOCTOU
+//! Workspace/agent resolution, Managed Worktree planning, busy checks, and lock-free
 //! thread/turn dispatch for `pamu_delegate` and shared workspace resolution for `pamu_ask`.
 
 use std::path::{Path, PathBuf};
@@ -14,8 +14,8 @@ use crate::{
         config::{MCP_MAX_PARENT_DEPTH, clamp_permission_mode, permission_mode_rank},
         payload::{ToolResult, runtime_err, tool_err},
         server::McpServerSession,
-        state::{EphemeralWorktreeState, IdempotencyRecord},
-        tools_delegate::{ValidatedDelegateInput, check_idempotency_cache},
+        state::{EphemeralWorktreeState, IdempotencyInFlightGuard, IdempotencyRecord},
+        tools_delegate::ValidatedDelegateInput,
     },
     model::{CreateThread, Workspace},
     runtime::ThreadProvenance,
@@ -45,10 +45,24 @@ pub(crate) struct DispatchedDelegate {
     pub cursor: u64,
 }
 
-/// Outcome of the under-lock TOCTOU dispatch step (either freshly dispatched or deduplicated).
-pub(crate) enum DelegateDispatchOutcome {
-    Dispatched(Box<DispatchedDelegate>),
-    Deduplicated(IdempotencyRecord),
+/// Resolves non-Git workspace isolation rules consistently across new-thread and continuation plans.
+fn plan_non_git_isolation(
+    use_worktree: Option<bool>,
+) -> ToolResult<(Option<PermissionMode>, String)> {
+    if use_worktree == Some(true) {
+        return Err(tool_err(
+            "invalid_request",
+            "Managed worktree isolation was explicitly requested, but the target workspace is not a Git repository.",
+            None,
+        ));
+    }
+    let non_git_ceiling = use_worktree.is_none().then_some(PermissionMode::Ask);
+    let isolation_note = if non_git_ceiling.is_some() {
+        "Target workspace is not a Git repository; running directly in workspace without managed worktree isolation and permission ceiling narrowed to ask."
+    } else {
+        "Target workspace is not a Git repository; running directly in workspace without managed worktree isolation."
+    };
+    Ok((non_git_ceiling, isolation_note.to_string()))
 }
 
 /// Trims an optional string slice and maps empty/whitespace-only values to `None`.
@@ -254,11 +268,13 @@ async fn prepare_continue_thread_plan(
     let workspace = resolve_registered_workspace(runtime, &ws_id.to_string()).await?;
     ensure_thread_not_busy(runtime, target_thread_id).await?;
 
-    let non_git_ceiling =
-        (!workspace.is_git_repo && thread.worktree_path.is_none()).then_some(PermissionMode::Ask);
-    let isolation_note = non_git_ceiling.map(|_| {
-        "Target workspace is not a Git repository; running directly in workspace without managed worktree isolation and permission ceiling narrowed to ask.".to_string()
-    });
+    let (non_git_ceiling, isolation_note) =
+        if !workspace.is_git_repo && thread.worktree_path.is_none() {
+            let (ceiling, note) = plan_non_git_isolation(input.use_worktree)?;
+            (ceiling, Some(note))
+        } else {
+            (None, None)
+        };
     let base_requested_mode = input.requested_mode.unwrap_or(thread.permission_mode);
     Ok(PreparedDelegatePlan {
         worktree_path: thread.worktree_path.clone(),
@@ -298,23 +314,11 @@ async fn prepare_new_thread_plan(
     let base_requested_mode = input.requested_mode.unwrap_or_else(|| {
         workspace
             .default_permission_mode
-            .unwrap_or(policy.max_permission_mode)
+            .unwrap_or_else(|| session.scope.effective_ceiling(policy, None))
     });
 
     if !workspace.is_git_repo {
-        if input.use_worktree == Some(true) {
-            return Err(tool_err(
-                "invalid_request",
-                "Managed worktree isolation was explicitly requested, but the target workspace is not a Git repository.",
-                None,
-            ));
-        }
-        let non_git_ceiling = input.use_worktree.is_none().then_some(PermissionMode::Ask);
-        let isolation_note = if non_git_ceiling.is_some() {
-            "Target workspace is not a Git repository; running directly in workspace without managed worktree isolation and permission ceiling narrowed to ask."
-        } else {
-            "Target workspace is not a Git repository; running directly in workspace without managed worktree isolation."
-        };
+        let (non_git_ceiling, isolation_note) = plan_non_git_isolation(input.use_worktree)?;
         return Ok(PreparedDelegatePlan {
             workspace,
             existing_thread_id: None,
@@ -324,7 +328,7 @@ async fn prepare_new_thread_plan(
             ephemeral_head_oid: None,
             worktree_isolated: false,
             non_git_ceiling,
-            isolation_note: Some(isolation_note.to_string()),
+            isolation_note: Some(isolation_note),
             base_requested_mode,
         });
     }
@@ -470,10 +474,9 @@ async fn resolve_or_create_delegate_thread(
     Ok(created.id)
 }
 
-/// Internal outcome produced under `policy_dispatch_lock` before post-lock orphan cleanup.
-enum LockedDispatchStep {
+/// Internal outcome produced during thread/turn dispatch before orphan cleanup.
+enum DispatchStep {
     Dispatched(Box<DispatchedDelegate>),
-    Deduplicated(IdempotencyRecord),
     PreThreadError(Box<rmcp::model::CallToolResponse>),
     PostThreadError {
         thread_id: Uuid,
@@ -481,28 +484,33 @@ enum LockedDispatchStep {
     },
 }
 
-/// Executes the under-lock TOCTOU policy recheck, creates/updates the thread, dispatches the turn,
-/// arms ephemeral worktree auto-reclamation, and performs single-owner post-lock orphan cleanup.
-pub(crate) async fn dispatch_delegate_under_lock(
+/// Executes a fresh policy recheck, creates or updates the thread, dispatches the turn,
+/// commits any pre-reserved `idempotency_guard`, arms ephemeral worktree auto-reclamation,
+/// and cleans up any orphaned worktree or thread on failure.
+pub(crate) async fn dispatch_delegate(
     session: &McpServerSession,
     input: &ValidatedDelegateInput,
     plan: &PreparedDelegatePlan,
     caller_label: Option<String>,
-    cache_key: Option<&str>,
+    idempotency_guard: Option<IdempotencyInFlightGuard>,
     fingerprint: &str,
-) -> ToolResult<DelegateDispatchOutcome> {
-    match dispatch_delegate_locked(session, input, plan, caller_label, cache_key, fingerprint).await
+) -> ToolResult<Box<DispatchedDelegate>> {
+    match dispatch_delegate_step(
+        session,
+        input,
+        plan,
+        caller_label,
+        idempotency_guard,
+        fingerprint,
+    )
+    .await
     {
-        LockedDispatchStep::Dispatched(outcome) => Ok(DelegateDispatchOutcome::Dispatched(outcome)),
-        LockedDispatchStep::Deduplicated(record) => {
-            reclaim_orphan_worktree_with_detach(session, plan, None).await;
-            Ok(DelegateDispatchOutcome::Deduplicated(record))
-        }
-        LockedDispatchStep::PreThreadError(resp) => {
+        DispatchStep::Dispatched(outcome) => Ok(outcome),
+        DispatchStep::PreThreadError(resp) => {
             reclaim_orphan_worktree_with_detach(session, plan, None).await;
             Err(resp)
         }
-        LockedDispatchStep::PostThreadError {
+        DispatchStep::PostThreadError {
             thread_id,
             response,
         } => {
@@ -512,29 +520,19 @@ pub(crate) async fn dispatch_delegate_under_lock(
     }
 }
 
-/// Inner critical section serialized by `policy_dispatch_lock` so policy checks, thread creation,
-/// turn start, and idempotency-cache insertion are atomic while cleanup stays outside the lock.
-async fn dispatch_delegate_locked(
+/// Performs live policy validation, thread creation/update, turn dispatch, and idempotency commit
+/// without serializing unrelated threads behind a global dispatch lock.
+async fn dispatch_delegate_step(
     session: &McpServerSession,
     input: &ValidatedDelegateInput,
     plan: &PreparedDelegatePlan,
     caller_label: Option<String>,
-    cache_key: Option<&str>,
+    idempotency_guard: Option<IdempotencyInFlightGuard>,
     fingerprint: &str,
-) -> LockedDispatchStep {
-    let _policy_guard = session.core.policy_dispatch_lock.lock().await;
-    if let Some(key) = cache_key
-        && let Some(cached) = check_idempotency_cache(session, key, fingerprint)
-    {
-        return match cached {
-            Ok(record) => LockedDispatchStep::Deduplicated(record),
-            Err(conflict) => LockedDispatchStep::PreThreadError(conflict),
-        };
-    }
-
+) -> DispatchStep {
     let fresh_policy = session.core.policy_provider.local_mcp_settings();
     if !session.scope.is_enabled_by_policy(&fresh_policy) {
-        return LockedDispatchStep::PreThreadError(tool_err(
+        return DispatchStep::PreThreadError(tool_err(
             "local_mcp_disabled",
             "Local MCP service was disabled before dispatch.",
             None,
@@ -542,7 +540,7 @@ async fn dispatch_delegate_locked(
     }
     if session.scope.is_external() && input.model_id.is_some() && !fresh_policy.allow_model_override
     {
-        return LockedDispatchStep::PreThreadError(tool_err(
+        return DispatchStep::PreThreadError(tool_err(
             "model_override_disabled",
             "Model override was disabled before dispatch.",
             None,
@@ -561,14 +559,14 @@ async fn dispatch_delegate_locked(
             .await
         {
             Ok(id) => id,
-            Err(resp) => return LockedDispatchStep::PreThreadError(resp),
+            Err(resp) => return DispatchStep::PreThreadError(resp),
         };
 
     let runtime = &session.core.services.runtime;
     let sub = match runtime.subscribe(thread_id).await {
         Ok(sub) => sub,
         Err(err) => {
-            return LockedDispatchStep::PostThreadError {
+            return DispatchStep::PostThreadError {
                 thread_id,
                 response: runtime_err(&err),
             };
@@ -595,7 +593,7 @@ async fn dispatch_delegate_locked(
         )
         .await
     {
-        return LockedDispatchStep::PostThreadError {
+        return DispatchStep::PostThreadError {
             thread_id,
             response: runtime_err(&err),
         };
@@ -611,15 +609,10 @@ async fn dispatch_delegate_locked(
         effective_mode,
         permission_clamped,
     );
-    if let Some(key) = cache_key {
-        session
-            .core
-            .idempotency_cache
-            .lock()
-            .expect("lock poisoned")
-            .put(key.to_string(), record.clone());
+    if let Some(guard) = idempotency_guard {
+        guard.commit(record.clone());
     }
-    LockedDispatchStep::Dispatched(Box::new(DispatchedDelegate {
+    DispatchStep::Dispatched(Box::new(DispatchedDelegate {
         record,
         wait_events: sub.events,
         worktree_reclaimed_rx,

@@ -3,20 +3,30 @@
 //! from local refs (`refs/remotes/<primary>/HEAD` falling back to `main`/`master`), and estimates
 //! `ahead_count` without any network I/O when no upstream tracking branch is configured.
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use crate::{
     RuntimeError,
-    git_delivery::{LocalPrGitContext, PullRequestForgeKind, parse_remote_repository},
+    git_delivery::{
+        LocalPrGitContext, ParsedRemoteRepository, PullRequestForgeKind,
+        parse_remote_repository_async,
+    },
 };
 
 use super::{
-    cli::GitCli,
+    cli::{GitCli, run_git_blocking},
     remote::{
         count_commits_on_head, count_commits_range, is_alias_of_upstream_head,
-        read_outgoing_commits, read_porcelain_branch_status, read_remote_url, split_upstream_ref,
+        is_renamed_non_default_upstream, read_outgoing_commits, read_porcelain_branch_status,
+        read_remote_url, split_upstream_ref,
     },
     status::{GitConfigSnapshot, ParsedPorcelainStatus, read_optional_git_config},
+    types::GitUnavailableReason,
 };
 
 /// Maximum commit summaries collected when pre-filling a pull request title and body.
@@ -408,90 +418,123 @@ fn count_commits_since_ref_unchecked(
     output.stdout_lossy().trim().parse::<u32>().ok()
 }
 
-/// Resolved remote URLs and push/target remote pair for local PR Git context collection.
-struct PrRemoteUrls {
-    remote_urls: Vec<(String, String)>,
-    push_remote: Option<String>,
-    push_remote_url: Option<String>,
-    pr_target_remote: Option<String>,
-    pr_target_remote_url: Option<String>,
+/// Pure-local Git remote metadata collected prior to async SSH host alias resolution.
+pub(crate) struct LocalPrGitPreliminary {
+    pub repo_root: PathBuf,
+    pub parsed: ParsedPorcelainStatus,
+    pub available_remotes: Vec<String>,
+    pub remote_urls: Vec<(String, String)>,
+    pub push_remote: Option<String>,
+    pub push_remote_url: Option<String>,
+    pub upstream_remote_url: Option<String>,
+    pub fixed_target_remote: Option<String>,
 }
 
-/// Reads configured remote URLs and resolves the push and PR target remote pair.
-fn read_pr_remote_urls(
+/// Collects local Git branch and remote metadata prior to resolving SSH host aliases asynchronously.
+pub(crate) fn prepare_local_pr_git_context(
     cli: &GitCli,
-    repo_root: &Path,
-    available_remotes: &[String],
-    primary_remote: Option<&str>,
+    repo_root: PathBuf,
     target_remote_override: Option<&str>,
-) -> PrRemoteUrls {
+) -> Result<LocalPrGitPreliminary, RuntimeError> {
+    let parsed = read_porcelain_branch_status(cli, &repo_root)?;
+    let available_remotes = read_local_remotes(cli, &repo_root);
+    let push_remote = resolve_primary_remote(
+        cli,
+        &repo_root,
+        parsed.branch_name.as_deref(),
+        &available_remotes,
+    );
     let remote_urls: Vec<(String, String)> = available_remotes
         .iter()
         .filter_map(|remote| {
-            read_remote_url(cli, repo_root, remote, false).map(|url| (remote.clone(), url))
+            read_remote_url(cli, &repo_root, remote, false).map(|url| (remote.clone(), url))
         })
         .collect();
-    let push_remote = primary_remote.map(str::to_string);
-    let push_remote_url = primary_remote.and_then(|remote| {
+    let push_remote_url = push_remote.as_deref().and_then(|remote| {
         remote_urls
             .iter()
             .find(|(name, _)| name == remote)
             .map(|(_, url)| url.clone())
     });
+    let upstream_remote_url = remote_urls
+        .iter()
+        .find(|(name, _)| name == "upstream")
+        .map(|(_, url)| url.clone());
     let overridden_target = target_remote_override
         .map(str::trim)
         .filter(|name| !name.is_empty() && available_remotes.iter().any(|r| r == *name))
         .map(str::to_string);
-    let pr_target_remote = overridden_target.or_else(|| {
-        resolve_pr_target_remote(
-            cli,
-            repo_root,
-            available_remotes,
-            &remote_urls,
-            push_remote.as_deref(),
-            push_remote_url.as_deref(),
-        )
+    let fixed_target_remote = overridden_target.or_else(|| {
+        available_remotes.iter().find_map(|remote| {
+            let key = format!("remote.{remote}.gh-resolved");
+            read_optional_git_config(cli, &repo_root, &key)
+                .is_some_and(|val| val.trim().eq_ignore_ascii_case("base"))
+                .then(|| remote.clone())
+        })
     });
+    Ok(LocalPrGitPreliminary {
+        repo_root,
+        parsed,
+        available_remotes,
+        remote_urls,
+        push_remote,
+        push_remote_url,
+        upstream_remote_url,
+        fixed_target_remote,
+    })
+}
+
+/// Resolves the default PR target remote using `resolve_url` (for async SSH alias resolution):
+/// prefers an explicit override or `remote.<r>.gh-resolved = base`, then `upstream` on the same
+/// resolved host as `push_remote`, else `push_remote`.
+pub(crate) async fn resolve_pr_target_remote_with<F, Fut>(
+    preliminary: &LocalPrGitPreliminary,
+    resolve_url: F,
+) -> Option<String>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Option<ParsedRemoteRepository>>,
+{
+    if let Some(fixed) = preliminary.fixed_target_remote.as_ref() {
+        return Some(fixed.clone());
+    }
+    if let (Some(push_url), Some(upstream_url)) = (
+        preliminary.push_remote_url.as_deref(),
+        preliminary.upstream_remote_url.as_deref(),
+    ) && let Some(push_repo) = resolve_url(push_url.to_string()).await
+        && let Some(upstream_repo) = resolve_url(upstream_url.to_string()).await
+        && upstream_repo.host.eq_ignore_ascii_case(&push_repo.host)
+        && matches!(
+            push_repo.forge_kind,
+            PullRequestForgeKind::GitHub
+                | PullRequestForgeKind::GitHubEnterprise
+                | PullRequestForgeKind::Unknown
+        )
+    {
+        return Some("upstream".to_string());
+    }
+    preliminary.push_remote.clone()
+}
+
+/// Finishes pure-local PR Git context assembly once `pr_target_remote` has been resolved.
+pub(crate) fn finish_local_pr_git_context(
+    cli: &GitCli,
+    preliminary: LocalPrGitPreliminary,
+    pr_target_remote: Option<String>,
+) -> LocalPrGitContext {
+    let repo_root = preliminary.repo_root.as_path();
+    let parsed = preliminary.parsed;
+    let available_remotes = preliminary.available_remotes;
+    let remote_urls = preliminary.remote_urls;
+    let push_remote = preliminary.push_remote;
+    let push_remote_url = preliminary.push_remote_url;
     let pr_target_remote_url = pr_target_remote.as_deref().and_then(|target| {
         remote_urls
             .iter()
             .find(|(name, _)| name == target)
             .map(|(_, url)| url.clone())
     });
-    PrRemoteUrls {
-        remote_urls,
-        push_remote,
-        push_remote_url,
-        pr_target_remote,
-        pr_target_remote_url,
-    }
-}
-
-/// Collects pure-local Git metadata needed by `PullRequestService` without any network I/O.
-pub(crate) fn collect_local_pr_git_context(
-    cli: &GitCli,
-    repo_root: &Path,
-    target_remote_override: Option<&str>,
-) -> Result<LocalPrGitContext, RuntimeError> {
-    let parsed = read_porcelain_branch_status(cli, repo_root)?;
-    let available_remotes = read_local_remotes(cli, repo_root);
-    let primary_remote = resolve_primary_remote(
-        cli,
-        repo_root,
-        parsed.branch_name.as_deref(),
-        &available_remotes,
-    );
-    let remotes = read_pr_remote_urls(
-        cli,
-        repo_root,
-        &available_remotes,
-        primary_remote.as_deref(),
-        target_remote_override,
-    );
-    let target_or_primary = remotes
-        .pr_target_remote
-        .as_deref()
-        .or(primary_remote.as_deref());
+    let target_or_primary = pr_target_remote.as_deref().or(push_remote.as_deref());
     let default_branch = read_default_branch(cli, repo_root, target_or_primary);
 
     let pamu_merge_base = parsed
@@ -504,7 +547,7 @@ pub(crate) fn collect_local_pr_git_context(
         .filter(|value| !value.is_empty());
 
     let (branch_pushed, ahead_count, behind_count, pushed_remote_branch) =
-        match (parsed.branch_name.as_deref(), primary_remote.as_deref()) {
+        match (parsed.branch_name.as_deref(), push_remote.as_deref()) {
             (Some(branch), Some(remote)) if !parsed.detached_head => compute_pr_branch_push_state(
                 cli,
                 repo_root,
@@ -520,8 +563,7 @@ pub(crate) fn collect_local_pr_git_context(
             _ => (false, 0, 0, None),
         };
 
-    let allow_same_branch_name =
-        remotes.pr_target_remote.as_deref() != remotes.push_remote.as_deref();
+    let allow_same_branch_name = pr_target_remote.as_deref() != push_remote.as_deref();
     let base_ref = resolve_pr_base_ref(
         cli,
         repo_root,
@@ -553,15 +595,15 @@ pub(crate) fn collect_local_pr_git_context(
         Vec::new()
     };
 
-    Ok(LocalPrGitContext {
+    LocalPrGitContext {
         current_branch: parsed.branch_name,
         detached_head: parsed.detached_head,
         available_remotes,
-        remote_urls: remotes.remote_urls,
-        push_remote: remotes.push_remote,
-        push_remote_url: remotes.push_remote_url,
-        pr_target_remote: remotes.pr_target_remote,
-        pr_target_remote_url: remotes.pr_target_remote_url,
+        remote_urls,
+        push_remote,
+        push_remote_url,
+        pr_target_remote,
+        pr_target_remote_url,
         pushed_remote_branch,
         default_branch,
         pamu_merge_base,
@@ -569,44 +611,45 @@ pub(crate) fn collect_local_pr_git_context(
         ahead_count,
         behind_count,
         commits_since_base,
-    })
+    }
 }
 
-/// Resolves the default PR target remote: prefers `remote.<r>.gh-resolved = base`,
-/// then `upstream` on the same host as `push_remote`, else `push_remote`.
-fn resolve_pr_target_remote(
-    cli: &GitCli,
-    repo_root: &Path,
-    available_remotes: &[String],
-    remote_urls: &[(String, String)],
-    push_remote: Option<&str>,
-    push_remote_url: Option<&str>,
-) -> Option<String> {
-    for remote in available_remotes {
-        let key = format!("remote.{remote}.gh-resolved");
-        if read_optional_git_config(cli, repo_root, &key)
-            .is_some_and(|val| val.trim().eq_ignore_ascii_case("base"))
-        {
-            return Some(remote.clone());
-        }
-    }
-    if available_remotes.iter().any(|r| r == "upstream")
-        && let Some(push_repo) = push_remote_url.and_then(parse_remote_repository)
-        && let Some(upstream_repo) = remote_urls
-            .iter()
-            .find(|(name, _)| name == "upstream")
-            .and_then(|(_, url)| parse_remote_repository(url))
-        && upstream_repo.host.eq_ignore_ascii_case(&push_repo.host)
-        && matches!(
-            push_repo.forge_kind,
-            PullRequestForgeKind::GitHub
-                | PullRequestForgeKind::GitHubEnterprise
-                | PullRequestForgeKind::Unknown
-        )
-    {
-        return Some("upstream".to_string());
-    }
-    push_remote.map(str::to_string)
+/// Collects local PR Git metadata while resolving SSH host aliases asynchronously outside blocking I/O.
+pub(crate) async fn collect_local_pr_git_context_async(
+    cli: Arc<GitCli>,
+    execution_path: PathBuf,
+    target_remote_override: Option<String>,
+) -> Result<Result<LocalPrGitContext, GitUnavailableReason>, RuntimeError> {
+    let cli_prepare = Arc::clone(&cli);
+    let preliminary = run_git_blocking("git pr context task failed", move || {
+        let repo = match cli_prepare.resolve_repository(&execution_path) {
+            Ok(repo) => repo,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        Ok(Ok(prepare_local_pr_git_context(
+            &cli_prepare,
+            repo.repo_root,
+            target_remote_override.as_deref(),
+        )?))
+    })
+    .await?;
+    let preliminary = match preliminary {
+        Ok(prep) => prep,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let pr_target_remote = resolve_pr_target_remote_with(&preliminary, |url| async move {
+        parse_remote_repository_async(&url).await
+    })
+    .await;
+    let context = run_git_blocking("git pr context finalize task failed", move || {
+        Ok(finish_local_pr_git_context(
+            &cli,
+            preliminary,
+            pr_target_remote,
+        ))
+    })
+    .await?;
+    Ok(Ok(context))
 }
 
 /// Evaluates whether the current branch has been pushed to its remote, ahead/behind counts,
@@ -627,8 +670,11 @@ fn compute_pr_branch_push_state(
         && up_remote == inputs.remote
     {
         let is_own_alias = is_alias_of_upstream_head(inputs.branch, &up_branch, up_ref);
-        let is_renamed_non_default = inputs.default_branch != Some(up_branch.as_str())
-            && inputs.pamu_merge_base != Some(up_branch.as_str());
+        let is_renamed_non_default = is_renamed_non_default_upstream(
+            &up_branch,
+            inputs.default_branch,
+            inputs.pamu_merge_base,
+        );
         if is_own_alias || is_renamed_non_default {
             return (
                 true,

@@ -3163,32 +3163,38 @@ describe("Streaming delta batching and frame coalescing", () => {
       store.getState().projections["t-rec"]?.snapshot?.queuedFollowups,
     ).toEqual([queueItem]);
 
-    // 4. Stream closed reasons: terminal shutdown/thread_deleted do not reconnect; lagged_resync_failed resubscribes.
-    const beforeTerminal = subscribeCount;
+    // 4. Stream closed reasons: terminal shutdown/thread_deleted do not reconnect; lagged_resync_failed and channel_closed resubscribe.
+    const beforeShutdown = subscribeCount;
     send({ type: "closed", reason: "shutdown" });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(subscribeCount).toBe(beforeTerminal);
+    expect(subscribeCount).toBe(beforeShutdown);
+
+    await store.getState().retryThreadSubscription("t-rec");
+    const beforeDeleted = subscribeCount;
     send({ type: "closed", reason: "thread_deleted" });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(subscribeCount).toBe(beforeTerminal);
+    expect(subscribeCount).toBe(beforeDeleted);
+    expect(store.getState().projections["t-rec"]).toBeUndefined();
 
+    await store.getState().activateThread("t-rec");
+    const beforeLagged = subscribeCount;
     send({ type: "closed", reason: "lagged_resync_failed" });
     expect(store.getState().projections["t-rec"]?.status).toBe("recovering");
-    expect(subscribeCount).toBe(beforeTerminal);
+    expect(subscribeCount).toBe(beforeLagged);
     await new Promise((resolve) => setTimeout(resolve, 320));
-    expect(subscribeCount).toBe(beforeTerminal + 1);
+    expect(subscribeCount).toBe(beforeLagged + 1);
     send({
       type: "snapshot",
       snapshot: makeSnapshot("t-rec", 4, []),
     });
     expect(store.getState().projections["t-rec"]?.status).toBe("live");
 
-    // channel_closed schedules exponential backoff reconnect (first tick = 250ms).
+    // channel_closed after an earlier reconnect without surviving the stable window uses the next backoff tick (500ms).
     const beforeBackoff = subscribeCount;
     send({ type: "closed", reason: "channel_closed" });
     expect(store.getState().projections["t-rec"]?.status).toBe("recovering");
     expect(subscribeCount).toBe(beforeBackoff);
-    await new Promise((resolve) => setTimeout(resolve, 320));
+    await new Promise((resolve) => setTimeout(resolve, 560));
     expect(subscribeCount).toBe(beforeBackoff + 1);
     store.getState().reset();
   });

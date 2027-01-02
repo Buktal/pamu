@@ -3338,3 +3338,336 @@ async fn managed_worktree_service_reclaims_untouched_ephemeral_worktrees_only() 
 
     services.runtime.shutdown().await;
 }
+
+/// Verifies merge-back hardening across monorepo `workspace_path` execution-key blocker checks,
+/// `remove_after_merge == false` bypassing worktree deletion lease & active-turn blocking,
+/// clear gitignored overwrite diagnostics, `GitChangedEvent` emission, rebuild timeout rollback,
+/// and public startup stale-trash sweeping.
+#[tokio::test]
+async fn merge_back_hardening_non_remove_mode_monorepo_gitignored_and_rebuild_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("monorepo");
+    let app_subdir = repo.join("packages").join("app");
+    fs::create_dir_all(&app_subdir).unwrap();
+    init_git_repo(&repo);
+    fs::write(repo.join(".gitignore"), "ignored-build.txt\n").unwrap();
+    fs::write(app_subdir.join("index.ts"), "export const v = 1;\n").unwrap();
+    run_git(&repo, &["add", ".gitignore", "packages/app/index.ts"]);
+    run_git(
+        &repo,
+        &["commit", "-q", "-m", "add monorepo app and gitignore"],
+    );
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, mut started_rx) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
+
+    // Register monorepo subdirectory `packages/app` as the workspace.
+    let ws = services
+        .runtime
+        .register_workspace(app_subdir.clone())
+        .await
+        .unwrap();
+
+    // Create a thread in a new worktree and add one clean commit.
+    let wt_thread = services
+        .worktrees
+        .create_thread(CreateThread {
+            workspace: app_subdir.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/non-remove-ok".into()),
+            }),
+            provider: ProviderLaunchSpec::new("wt-test-provider"),
+            instance_id: None,
+            permission_mode: Some(PermissionMode::AutoEdit),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap()
+        .thread;
+    let wt_path = wt_thread.worktree_path.clone().unwrap();
+    let wt_path_str = wt_path.to_string_lossy().into_owned();
+    fs::write(wt_path.join("packages/app/new.ts"), "export const n = 1;\n").unwrap();
+    run_git(&wt_path, &["add", "packages/app/new.ts"]);
+    run_git(&wt_path, &["commit", "-q", "-m", "add new.ts"]);
+
+    // 1. Active turn on the MAIN monorepo subdirectory workspace MUST block merge_back
+    //    (verifying `main_exec_key` uses `workspace_path`, not `checkout_root`).
+    let main_thread = services
+        .runtime
+        .create_thread(CreateThread {
+            workspace: app_subdir.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("wt-test-provider"),
+            instance_id: None,
+            permission_mode: Some(PermissionMode::AutoEdit),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap();
+    let main_turn_id = Uuid::new_v4();
+    services
+        .runtime
+        .send(main_thread.id, main_turn_id, "hold main busy".into())
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let blocked_by_main = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_path_str.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(blocked_by_main.status, MergeBackWorktreeStatus::Blocked);
+    assert!(
+        blocked_by_main
+            .blockers
+            .iter()
+            .any(|b| b.kind == WorktreeRemovalBlockerKind::ActiveTurn)
+    );
+    adapter.release(main_turn_id).await;
+    // Wait briefly for main turn to reach terminal status.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let snap = services.runtime.snapshot(main_thread.id).await.unwrap();
+        if snap
+            .turns
+            .iter()
+            .all(|t| t.status == pamu_provider_api::TurnStatus::Completed)
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // 2. Active turn on the WORKTREE thread:
+    //    - `remove_after_merge == true` MUST be blocked by ActiveTurn.
+    //    - `remove_after_merge == false` MUST SUCCEED and emit `GitChangedEvent`!
+    let wt_turn_id = Uuid::new_v4();
+    services
+        .runtime
+        .send(wt_thread.id, wt_turn_id, "hold worktree busy".into())
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    let blocked_with_remove = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_path_str.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(blocked_with_remove.status, MergeBackWorktreeStatus::Blocked);
+    assert!(
+        blocked_with_remove
+            .blockers
+            .iter()
+            .any(|b| b.kind == WorktreeRemovalBlockerKind::ActiveTurn)
+    );
+
+    let mut git_events = services.git.subscribe_changed();
+    let merged_without_remove = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_path_str.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        merged_without_remove.status,
+        MergeBackWorktreeStatus::Merged
+    );
+    assert!(!merged_without_remove.removed_worktree);
+    assert!(app_subdir.join("new.ts").is_file());
+    let changed_ev = tokio::time::timeout(Duration::from_secs(2), git_events.recv())
+        .await
+        .expect("merge_back must emit GitChangedEvent")
+        .unwrap();
+    assert_eq!(changed_ev.workspace_id, ws.id);
+    assert_eq!(changed_ev.worktree_path, None);
+    assert_eq!(changed_ev.current_branch.as_deref(), Some("main"));
+
+    adapter.release(wt_turn_id).await;
+
+    // 3. Gitignored file conflict on main checkout returns clear gitignored notice without clobbering file.
+    let wt_ign = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/gitignored-conflict".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(
+        Path::new(&wt_ign.path).join("ignored-build.txt"),
+        "tracked in branch\n",
+    )
+    .unwrap();
+    run_git(Path::new(&wt_ign.path), &["add", "-f", "ignored-build.txt"]);
+    run_git(
+        Path::new(&wt_ign.path),
+        &["commit", "-q", "-m", "force track ignored file"],
+    );
+    fs::write(repo.join("ignored-build.txt"), "local ignored content\n").unwrap();
+
+    let ign_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_ign.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ign_res.status, MergeBackWorktreeStatus::Failed);
+    let err_msg = ign_res.error_message.as_deref().unwrap_or("");
+    assert!(
+        err_msg.contains("gitignored") && err_msg.contains("ignored-build.txt"),
+        "expected clear gitignored file conflict notice, got: {err_msg:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("ignored-build.txt")).unwrap(),
+        "local ignored content\n"
+    );
+    fs::remove_file(repo.join("ignored-build.txt")).unwrap();
+
+    // 4. Public `sweep_stale_trash_dirs()` cleans leftover `.pamu-trash-*` directories.
+    let stale_trash = managed_root.join("deadbeef").join(".pamu-trash-stale01");
+    fs::create_dir_all(&stale_trash).unwrap();
+    fs::write(stale_trash.join("junk.txt"), "x").unwrap();
+    let swept = services.worktrees.sweep_stale_trash_dirs().await;
+    assert_eq!(swept, 1);
+    assert!(!stale_trash.exists());
+
+    services.runtime.shutdown().await;
+
+    // 5. `rebuild_thread_worktree` honors `create_timeout` and preserves the local branch on timeout.
+    let timeout_dir = tempfile::tempdir().unwrap();
+    let timeout_repo = timeout_dir.path().join("repo");
+    init_git_repo(&timeout_repo);
+    let timeout_managed = timeout_dir.path().join("managed");
+    let timeout_db = timeout_dir.path().join("agent.sqlite3");
+
+    let normal_services = pamu_agent_runtime::RuntimeBuilder::new(
+        &timeout_db,
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        timeout_managed.clone()
+    ])))
+    .build_services()
+    .unwrap();
+    let tws = normal_services
+        .runtime
+        .register_workspace(timeout_repo.clone())
+        .await
+        .unwrap();
+    let created_for_timeout = normal_services
+        .worktrees
+        .create_thread(CreateThread {
+            workspace: timeout_repo.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/rebuild-timeout".into()),
+            }),
+            provider: ProviderLaunchSpec::new("wt-test-provider"),
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap()
+        .thread;
+    let rm_res = normal_services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: tws.id,
+            worktree_path: created_for_timeout
+                .worktree_path
+                .as_ref()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            force: false,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rm_res.status, RemoveManagedWorktreeStatus::Removed);
+    normal_services.runtime.shutdown().await;
+
+    let mut zero_opts = pamu_agent_runtime::RuntimeServicesOptions::default();
+    zero_opts.worktree.create_timeout = Duration::ZERO;
+    let zero_services = pamu_agent_runtime::RuntimeBuilder::new(
+        &timeout_db,
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .services_options(zero_opts)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([timeout_managed])))
+    .build_services()
+    .unwrap();
+    let timeout_err = zero_services
+        .worktrees
+        .rebuild_thread_worktree(created_for_timeout.id)
+        .await
+        .expect_err("zero create_timeout must fail rebuild_thread_worktree with CreateTimeout");
+    assert!(matches!(
+        timeout_err,
+        RuntimeError::Worktree(WorktreeError::CreateTimeout)
+    ));
+    assert!(
+        !run_git(&timeout_repo, &["branch", "--list", "feat/rebuild-timeout"]).is_empty(),
+        "timed-out rebuild must preserve the local branch"
+    );
+    zero_services.runtime.shutdown().await;
+}
