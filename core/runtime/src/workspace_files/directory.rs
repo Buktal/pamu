@@ -222,8 +222,7 @@ pub(super) fn is_ignored_by_chain(
 }
 
 /// Resolves `<git_common_dir>/info/exclude` for both regular repositories and linked worktrees.
-fn resolve_git_info_exclude(canonical_root: &Path) -> Option<std::path::PathBuf> {
-    let git_dir = crate::workspace::find_git_dir(canonical_root)?;
+fn resolve_git_info_exclude(git_dir: &Path) -> Option<std::path::PathBuf> {
     let commondir_file = git_dir.join("commondir");
     let common_dir = if commondir_file.is_file() {
         let raw = fs::read_to_string(&commondir_file).ok()?;
@@ -236,23 +235,10 @@ fn resolve_git_info_exclude(canonical_root: &Path) -> Option<std::path::PathBuf>
         };
         canonicalize_normalized(&resolved).unwrap_or(resolved)
     } else {
-        git_dir
+        git_dir.to_path_buf()
     };
     let exclude = common_dir.join("info").join("exclude");
     exclude.is_file().then_some(exclude)
-}
-
-/// Finds the enclosing Git repository working-tree toplevel for `start`, if any.
-fn find_git_worktree_toplevel(start: &Path) -> Option<std::path::PathBuf> {
-    for ancestor in start.ancestors() {
-        let dot_git = ancestor.join(".git");
-        if dot_git.is_dir() || dot_git.is_file() {
-            return Some(
-                canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf()),
-            );
-        }
-    }
-    None
 }
 
 /// Loads per-directory ancestor `.gitignore` files (anchored to their owning directory, extending
@@ -262,9 +248,10 @@ pub(super) fn build_ancestor_gitignores(
     canonical_root: &Path,
     target_dir: &Path,
 ) -> Vec<Gitignore> {
-    let repo_toplevel = find_git_worktree_toplevel(canonical_root);
-    let stop_root = repo_toplevel
-        .as_deref()
+    let git_context = crate::workspace::find_git_toplevel_and_dir(canonical_root);
+    let stop_root = git_context
+        .as_ref()
+        .map(|(toplevel, _)| toplevel.as_path())
         .filter(|top| is_within_canonical_root(top, canonical_root))
         .unwrap_or(canonical_root);
     let mut matchers = Vec::new();
@@ -286,7 +273,9 @@ pub(super) fn build_ancestor_gitignores(
         }
         current = dir.parent();
     }
-    if let Some(info_exclude) = resolve_git_info_exclude(canonical_root) {
+    if let Some((_, git_dir)) = git_context.as_ref()
+        && let Some(info_exclude) = resolve_git_info_exclude(git_dir)
+    {
         let mut builder = GitignoreBuilder::new(stop_root);
         let _ = builder.add(&info_exclude);
         if let Ok(matcher) = builder.build() {

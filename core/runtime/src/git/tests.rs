@@ -3472,4 +3472,51 @@ mod git_v1_1_tests {
         let bounded = parse_tracked_build_dirs(&over_limit);
         assert_eq!(bounded.len(), MAX_TRACKED_BUILD_DIRS);
     }
+
+    /// Verifies Git watcher prefix matching normalizes `\\?\UNC\wsl.localhost\...` roots
+    /// against `\\wsl.localhost\...` watch event paths so `.lock` and `node_modules` noise are filtered.
+    #[test]
+    fn watcher_filters_wsl_unc_extended_roots_against_standard_unc_events() {
+        use std::collections::HashSet;
+        use std::path::PathBuf;
+
+        use notify_debouncer_full::notify::{Event, EventKind, event::ModifyKind};
+
+        use crate::git::watcher::should_trigger_watch_refresh;
+
+        let make_modify = |path: &str| Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![PathBuf::from(path)],
+            attrs: Default::default(),
+        };
+
+        let watch_roots = vec![PathBuf::from(r"\\?\UNC\wsl.localhost\Ubuntu\repo\.git")];
+        let wt_root = PathBuf::from(r"\\?\UNC\wsl.localhost\Ubuntu\repo");
+        let tracked = HashSet::new();
+
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\.git\index.lock"),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\.git\HEAD"),
+        ));
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\node_modules\pkg\index.js"),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\src\main.rs"),
+        ));
+    }
 }

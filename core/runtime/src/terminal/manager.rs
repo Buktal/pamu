@@ -5,7 +5,7 @@
 
 use std::{
     future::Future,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -13,6 +13,7 @@ use std::{
     },
 };
 
+use pamu_platform::paths::canonicalize_normalized;
 use uuid::Uuid;
 
 use crate::{
@@ -356,7 +357,7 @@ impl TerminalManager {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|raw| {
-                dunce::canonicalize(raw)
+                canonicalize_normalized(Path::new(raw))
                     .ok()
                     .map(|p| normalize_identity_key(&p.to_string_lossy()))
                     .unwrap_or_else(|| normalize_identity_key(raw))
@@ -434,17 +435,18 @@ impl TerminalManager {
         }
     }
 
-    /// Removes and closes every session matching `predicate` concurrently outside the registry lock.
+    /// Removes and closes every open session matching `predicate` concurrently outside the
+    /// registry lock, and awaits any already-closing matching sessions until OS reclamation completes.
     async fn close_sessions_matching(&self, predicate: impl Fn(&SessionHandle) -> bool) -> usize {
-        let targets = self
+        let matched = self
             .inner
             .registry
             .lock()
             .expect("lock poisoned")
             .begin_close_matching(predicate);
-        let closed_count = targets.len();
-        let mut handles = Vec::with_capacity(closed_count);
-        for (terminal_id, session) in targets {
+        let closed_count = matched.newly_closed.len();
+        let mut handles = Vec::with_capacity(closed_count + matched.already_closing.len());
+        for (terminal_id, session) in matched.newly_closed {
             let inner = Arc::clone(&self.inner);
             handles.push(tokio::spawn(async move {
                 session.close().await;
@@ -453,6 +455,11 @@ impl TerminalManager {
                     .lock()
                     .expect("lock poisoned")
                     .finish_close(terminal_id);
+            }));
+        }
+        for session in matched.already_closing {
+            handles.push(tokio::spawn(async move {
+                session.wait_reclaimed().await;
             }));
         }
         for handle in handles {

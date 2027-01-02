@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use pamu_platform::paths::canonicalize_normalized;
 use uuid::Uuid;
 
 use crate::{RuntimeError, workspace_files::resolve_workspace_directory_path};
@@ -22,6 +23,13 @@ const MAX_EXITED_TERMINALS_PER_ROOT: usize = 16;
 
 /// Maximum retained exited terminal tabs globally before evicting the oldest exited tab.
 const MAX_GLOBAL_EXITED_TERMINALS: usize = 64;
+
+/// Partitioned sessions matched by `SessionRegistry::begin_close_matching`:
+/// newly transitioned open sessions plus already-closing sessions still awaiting OS reclamation.
+pub(super) struct CloseMatchingTargets {
+    pub(super) newly_closed: Vec<(Uuid, Arc<SessionHandle>)>,
+    pub(super) already_closing: Vec<Arc<SessionHandle>>,
+}
 
 /// Atomic registry separating visible open sessions from sessions undergoing background reclamation.
 #[derive(Default)]
@@ -69,25 +77,35 @@ impl SessionRegistry {
         Ok(session)
     }
 
-    /// Moves every open session matching `predicate` into `closing` atomically.
+    /// Moves every open session matching `predicate` into `closing` atomically and snapshots
+    /// any already-closing sessions matching `predicate` so callers await full reclamation.
     pub(super) fn begin_close_matching(
         &mut self,
         predicate: impl Fn(&SessionHandle) -> bool,
-    ) -> Vec<(Uuid, Arc<SessionHandle>)> {
+    ) -> CloseMatchingTargets {
+        let already_closing: Vec<Arc<SessionHandle>> = self
+            .closing
+            .values()
+            .filter(|session| predicate(session))
+            .cloned()
+            .collect();
         let ids: Vec<Uuid> = self
             .sessions
             .iter()
             .filter(|(_, session)| predicate(session))
             .map(|(&id, _)| id)
             .collect();
-        let mut moved = Vec::with_capacity(ids.len());
+        let mut newly_closed = Vec::with_capacity(ids.len());
         for id in ids {
             if let Some(session) = self.sessions.remove(&id) {
                 self.closing.insert(id, Arc::clone(&session));
-                moved.push((id, session));
+                newly_closed.push((id, session));
             }
         }
-        moved
+        CloseMatchingTargets {
+            newly_closed,
+            already_closing,
+        }
     }
 
     /// Marks background reclamation finished for `terminal_id`, releasing any closing slot.
@@ -160,7 +178,7 @@ pub(super) fn validate_terminal_cwd(
             crate::error::RuntimeCoreError::WorkspaceNotFound,
         ));
     }
-    let canonical_root = dunce::canonicalize(workspace_root).map_err(|_| {
+    let canonical_root = canonicalize_normalized(workspace_root).map_err(|_| {
         RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryNotFound)
     })?;
     if !canonical_root.is_dir() {

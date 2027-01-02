@@ -130,6 +130,7 @@ pub(super) fn evaluate_merge_back_preflight(
     common_dir: &Path,
     source_branch: String,
     requested_target: Option<String>,
+    locked_target: Option<String>,
     strategy: WorktreeMergeStrategy,
 ) -> Result<MergeBackPreflight, RuntimeError> {
     let safety = inspect_linked_worktree_for_removal(cli, ws_path, wt_path)?;
@@ -146,13 +147,15 @@ pub(super) fn evaluate_merge_back_preflight(
         ))));
     }
 
-    let Some(target_branch) = resolve_requested_target_branch(
-        cli,
-        checkout_root,
-        common_dir,
-        &source_branch,
-        requested_target.as_deref(),
-    ) else {
+    let Some(target_branch) = locked_target.and_then(|locked| {
+        resolve_requested_target_branch(
+            cli,
+            checkout_root,
+            common_dir,
+            &source_branch,
+            Some(locked.as_str()),
+        )
+    }) else {
         return Ok(reject_simple(
             MergeBackWorktreeStatus::InvalidTarget,
             wt_str,
@@ -405,6 +408,7 @@ pub(crate) fn classify_merge_tree_preflight_failure(
 /// Detects local gitignored or untracked files in `checkout_root` that would be silently
 /// overwritten when switching to `target_ref` or merging `source_ref` (since `git merge`
 /// overwrites ignored files by default even when `git status` reports a clean working tree).
+/// Excludes paths tracked in `HEAD` so valid tracked file<->directory replacements succeed.
 fn detect_checkout_overwrite_conflicts(
     cli: &GitCli,
     checkout_root: &Path,
@@ -412,12 +416,13 @@ fn detect_checkout_overwrite_conflicts(
     target_ref: &str,
     source_ref: &str,
 ) -> Option<String> {
-    let mut colliding = Vec::new();
+    let mut disk_candidates = Vec::new();
     for compare_ref in [target_ref, source_ref] {
         let Ok(out) = cli.run(
             checkout_root,
             &[
                 "diff",
+                "--no-renames",
                 "--name-only",
                 "--diff-filter=A",
                 "-z",
@@ -436,12 +441,16 @@ fn detect_checkout_overwrite_conflicts(
         for raw in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
             let rel = String::from_utf8_lossy(raw).into_owned();
             if let Some(conflict_path) = find_existing_disk_collision(checkout_root, &rel)
-                && !colliding.contains(&conflict_path)
+                && !disk_candidates.contains(&conflict_path)
             {
-                colliding.push(conflict_path);
+                disk_candidates.push(conflict_path);
             }
         }
     }
+    if disk_candidates.is_empty() {
+        return None;
+    }
+    let colliding = filter_untracked_or_ignored_disk_paths(cli, checkout_root, &disk_candidates);
     if colliding.is_empty() {
         return None;
     }
@@ -451,6 +460,42 @@ fn detect_checkout_overwrite_conflicts(
         target_branch,
         &colliding,
     ))
+}
+
+/// Filters on-disk colliding candidate paths via `git --literal-pathspecs ls-files --others -z`
+/// so files/directories tracked in `HEAD` (e.g. tracked file<->directory swaps) are excluded while
+/// untracked and gitignored files colliding directly or inside a replaced directory are preserved.
+fn filter_untracked_or_ignored_disk_paths(
+    cli: &GitCli,
+    checkout_root: &Path,
+    candidates: &[String],
+) -> Vec<String> {
+    const PATHSPEC_CHUNK_SIZE: usize = 64;
+    let mut untracked = Vec::new();
+    for chunk in candidates.chunks(PATHSPEC_CHUNK_SIZE) {
+        let mut args = Vec::with_capacity(5 + chunk.len());
+        args.extend(["--literal-pathspecs", "ls-files", "--others", "-z", "--"]);
+        args.extend(chunk.iter().map(String::as_str));
+        let Ok(out) = cli.run(
+            checkout_root,
+            &args,
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        ) else {
+            continue;
+        };
+        if !out.succeeded() {
+            continue;
+        }
+        for raw in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let path = String::from_utf8_lossy(raw).into_owned();
+            if !untracked.contains(&path) {
+                untracked.push(path);
+            }
+        }
+    }
+    untracked
 }
 
 /// Returns the colliding repo-relative path when `rel` (or a non-directory ancestor of `rel`)

@@ -63,7 +63,7 @@ impl PullRequestService {
         let (suggested_title, suggested_body) =
             build_suggested_pr_fields(&head_branch, &ctx.commits_since_base);
 
-        let remotes = match resolve_pr_remotes(&ctx, request.target_remote.as_deref()) {
+        let remotes = match resolve_pr_remotes(&ctx, request.target_remote.as_deref()).await {
             Ok(Some(resolved)) => resolved,
             Ok(None) => {
                 return Ok(build_no_remote_prepare_result(

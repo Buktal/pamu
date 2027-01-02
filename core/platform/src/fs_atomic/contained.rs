@@ -419,11 +419,7 @@ fn open_pinned_windows_dir(
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let share_mode = if crate::paths::is_wsl_unc_path(canonical_root) {
-        windows_ancestor_pin_share_mode(path)
-    } else {
-        windows_ancestor_pin_share_mode(canonical_root)
-    };
+    let share_mode = windows_ancestor_pin_share_mode(canonical_root);
     let file = fs::OpenOptions::new()
         .read(true)
         .share_mode(share_mode)

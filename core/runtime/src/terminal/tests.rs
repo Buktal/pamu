@@ -1247,4 +1247,150 @@ mod setup {
             Some(r"C:\Windows\System32\powershell.exe")
         );
     }
+
+    /// Verifies `begin_close_matching` returns already-closing sessions matching the predicate
+    /// so `close_for_execution_root` blocks until in-flight PTY reclamation completes.
+    #[tokio::test]
+    async fn close_for_execution_root_awaits_already_closing_session_reclamation() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        use super::super::{
+            model::CreateTerminalInput,
+            pty_session::{SessionHandle, SessionSpawnSpec},
+            registry::SessionRegistry,
+        };
+
+        // 1. Deterministic registry-level barrier check: already-closing matching sessions are
+        //    returned by `begin_close_matching` and block on `wait_reclaimed()` until `close()` finishes.
+        let ws_id = Uuid::new_v4();
+        let root_key = "test-exec-root".to_string();
+        let tid_closing = Uuid::new_v4();
+        let tid_other = Uuid::new_v4();
+        let handle_closing = SessionHandle::new(SessionSpawnSpec {
+            terminal_id: tid_closing,
+            workspace_id: ws_id,
+            worktree_path: None,
+            execution_root_key: root_key.clone(),
+            cwd: "/tmp".into(),
+            relative_cwd: None,
+            shell: "sh".into(),
+            explicit_shell: None,
+            label: "closing".into(),
+            cols: 80,
+            rows: 24,
+            policy: TerminalPolicy::default(),
+        });
+        let handle_other = SessionHandle::new(SessionSpawnSpec {
+            terminal_id: tid_other,
+            workspace_id: ws_id,
+            worktree_path: None,
+            execution_root_key: "other-root".into(),
+            cwd: "/tmp".into(),
+            relative_cwd: None,
+            shell: "sh".into(),
+            explicit_shell: None,
+            label: "other".into(),
+            cols: 80,
+            rows: 24,
+            policy: TerminalPolicy::default(),
+        });
+        let mut registry = SessionRegistry::default();
+        registry
+            .sessions
+            .insert(tid_closing, Arc::clone(&handle_closing));
+        registry
+            .sessions
+            .insert(tid_other, Arc::clone(&handle_other));
+        let _ = registry.begin_close(tid_closing).expect("begin_close");
+
+        let matched = registry.begin_close_matching(|session| {
+            session.workspace_id() == ws_id && session.execution_root_key() == root_key
+        });
+        assert!(matched.newly_closed.is_empty());
+        assert_eq!(matched.already_closing.len(), 1);
+        assert!(Arc::ptr_eq(&matched.already_closing[0], &handle_closing));
+
+        let reclaimed_finished = Arc::new(AtomicBool::new(false));
+        let waited = tokio::spawn({
+            let session = Arc::clone(&matched.already_closing[0]);
+            let flag = Arc::clone(&reclaimed_finished);
+            async move {
+                session.wait_reclaimed().await;
+                flag.store(true, Ordering::Release);
+            }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !reclaimed_finished.load(Ordering::Acquire),
+            "wait_reclaimed must remain pending while closing session has not finished reclaiming"
+        );
+        handle_closing.close().await;
+        tokio::time::timeout(Duration::from_secs(2), waited)
+            .await
+            .expect("wait_reclaimed must unblock once close completes")
+            .expect("wait task must not panic");
+        assert!(reclaimed_finished.load(Ordering::Acquire));
+
+        // 2. End-to-end public-seam check via `TerminalManager`: concurrent `close()` moves a live
+        //    PTY into `closing`; `close_for_execution_root` must wait until the OS process is gone.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let live_ws_id = Uuid::new_v4();
+        let roots = WorkspaceRoots::in_memory([(live_ws_id, dir.path().to_path_buf())]);
+        let manager = TerminalManager::new(
+            TerminalPolicy {
+                stop_grace_timeout: Duration::from_millis(250),
+                ..TerminalPolicy::default()
+            },
+            roots,
+        );
+        let created = manager
+            .create(
+                CreateTerminalInput {
+                    workspace_id: live_ws_id,
+                    worktree_path: None,
+                    cwd: None,
+                    shell: Some(test_shell()),
+                    label: Some("in-flight-close".into()),
+                    cols: Some(80),
+                    rows: Some(24),
+                },
+                None,
+            )
+            .await
+            .expect("live terminal must spawn");
+
+        let close_task = tokio::spawn({
+            let mgr = manager.clone();
+            let id = created.terminal_id;
+            async move { mgr.close(id).await }
+        });
+        let wait_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !manager.list(Some(live_ws_id)).is_empty()
+            && tokio::time::Instant::now() < wait_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            manager.list(Some(live_ws_id)).is_empty(),
+            "session should be moved into closing before close_for_execution_root runs"
+        );
+
+        let _ = manager
+            .close_for_execution_root(live_ws_id, &created.execution_root_key)
+            .await;
+        if let Some(pid) = created.pid {
+            assert!(
+                !pamu_platform::process::is_process_alive(pid),
+                "PTY process {pid} must be reclaimed before close_for_execution_root returns"
+            );
+        }
+        close_task
+            .await
+            .expect("close task join")
+            .expect("close must succeed");
+        manager.shutdown_all().await;
+    }
 }

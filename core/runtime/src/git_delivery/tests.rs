@@ -1,9 +1,12 @@
 //! Unit tests for `git_delivery`: per-segment `/` Compare URL encoding,
-//! cached 1-second `ssh -G` host alias resolution, timeout enforcement, and LRU eviction.
+//! async managed `ssh -G` host alias resolution, timeout non-poisoning, and LRU eviction.
 
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex as StdMutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -12,9 +15,11 @@ use pamu_platform::process::find_executable_in_path;
 use super::{
     ParsedRemoteRepository, PullRequestForgeKind, SSH_CONFIG_RESOLVE_TIMEOUT_MS,
     SSH_HOST_ALIAS_CACHE_MAX_ENTRIES, build_compare_url, build_compare_url_for_head,
+    parse_remote_repository, parse_remote_repository_async,
     ssh_alias::{
-        SshHostAliasCache, fold_canonical_ssh_hostname, is_safe_ssh_host_alias,
-        parse_ssh_g_hostname, run_ssh_g_probe,
+        SshAliasProbeOutcome, SshHostAliasCache, fold_canonical_ssh_hostname,
+        is_safe_ssh_host_alias, parse_ssh_g_hostname, resolve_ssh_alias_with_probe,
+        run_ssh_g_probe,
     },
 };
 
@@ -82,10 +87,10 @@ fn compare_urls_preserve_slash_separators_per_segment_in_paths_and_encode_specia
     );
 }
 
-/// Verifies `SshHostAliasCache` caches hits & misses, enforces bounded 64-entry LRU eviction,
-/// parses `ssh -G` output cleanly, folds `ssh.github.com`, and rejects option-injection aliases.
-#[test]
-fn ssh_alias_cache_bounds_eviction_parsing_and_safety_guards() {
+/// Verifies `SshHostAliasCache` caches definitive hits & unaliased misses, never caches transient
+/// failures/timeouts, enforces bounded 64-entry LRU eviction, and rejects option-injection aliases.
+#[tokio::test]
+async fn ssh_alias_cache_bounds_eviction_and_does_not_poison_on_transient_failure() {
     assert_eq!(SSH_CONFIG_RESOLVE_TIMEOUT_MS, 1_000);
     assert_eq!(SSH_HOST_ALIAS_CACHE_MAX_ENTRIES, 64);
 
@@ -99,49 +104,86 @@ fn ssh_alias_cache_bounds_eviction_parsing_and_safety_guards() {
     assert_eq!(parsed, "ssh.github.com");
     assert_eq!(fold_canonical_ssh_hostname(&parsed), "github.com");
 
-    // Verify cache hit avoids duplicate probe calls and evicts oldest past capacity.
+    // Transient failure / timeout must NOT poison the cache: a subsequent probe succeeds and caches.
+    let cache = StdMutex::new(SshHostAliasCache::new(SSH_HOST_ALIAS_CACHE_MAX_ENTRIES));
     let probe_calls = AtomicUsize::new(0);
-    let mut cache = SshHostAliasCache::new(SSH_HOST_ALIAS_CACHE_MAX_ENTRIES);
-    let resolve_cached = |cache: &mut SshHostAliasCache, alias: &str, result: Option<&str>| {
-        if let Some(hit) = cache.get(alias) {
-            return hit;
-        }
+    let first = resolve_ssh_alias_with_probe(&cache, "flaky-gh", |_| async {
         probe_calls.fetch_add(1, Ordering::Relaxed);
-        let resolved = result.map(str::to_string);
-        cache.put(alias, resolved.clone());
-        resolved
-    };
+        SshAliasProbeOutcome::TransientFailure
+    })
+    .await;
+    assert_eq!(first, None);
+    assert_eq!(probe_calls.load(Ordering::Relaxed), 1);
 
+    let second = resolve_ssh_alias_with_probe(&cache, "flaky-gh", |_| async {
+        probe_calls.fetch_add(1, Ordering::Relaxed);
+        SshAliasProbeOutcome::Resolved("github.com".to_string())
+    })
+    .await;
+    assert_eq!(second.as_deref(), Some("github.com"));
+    assert_eq!(probe_calls.load(Ordering::Relaxed), 2);
+
+    // Subsequent lookup hits cache without invoking probe again.
+    let third = resolve_ssh_alias_with_probe(&cache, "FLAKY-GH", |_| async {
+        probe_calls.fetch_add(1, Ordering::Relaxed);
+        SshAliasProbeOutcome::TransientFailure
+    })
+    .await;
+    assert_eq!(third.as_deref(), Some("github.com"));
+    assert_eq!(probe_calls.load(Ordering::Relaxed), 2);
+
+    // Definitive unaliased host IS cached so repeated polls do not respawn `ssh -G`.
+    let unaliased_first = resolve_ssh_alias_with_probe(&cache, "ghe.corp.internal", |_| async {
+        probe_calls.fetch_add(1, Ordering::Relaxed);
+        SshAliasProbeOutcome::Unaliased
+    })
+    .await;
+    assert_eq!(unaliased_first, None);
+    assert_eq!(probe_calls.load(Ordering::Relaxed), 3);
+
+    let unaliased_second = resolve_ssh_alias_with_probe(&cache, "ghe.corp.internal", |_| async {
+        probe_calls.fetch_add(1, Ordering::Relaxed);
+        SshAliasProbeOutcome::Resolved("unexpected.example".to_string())
+    })
+    .await;
+    assert_eq!(unaliased_second, None);
+    assert_eq!(probe_calls.load(Ordering::Relaxed), 3);
+
+    // Verify bounded LRU eviction at capacity 64.
+    let bounded = StdMutex::new(SshHostAliasCache::new(SSH_HOST_ALIAS_CACHE_MAX_ENTRIES));
     for idx in 0..SSH_HOST_ALIAS_CACHE_MAX_ENTRIES {
         let alias = format!("alias-{idx}");
-        let resolved = resolve_cached(&mut cache, &alias, Some("github.com"));
+        let resolved = resolve_ssh_alias_with_probe(&bounded, &alias, |_| async {
+            SshAliasProbeOutcome::Resolved("github.com".to_string())
+        })
+        .await;
         assert_eq!(resolved.as_deref(), Some("github.com"));
     }
+    // Refresh `alias-1` recency, then insert a 65th entry to evict `alias-0`.
     assert_eq!(
-        probe_calls.load(Ordering::Relaxed),
-        SSH_HOST_ALIAS_CACHE_MAX_ENTRIES
+        bounded.lock().expect("lock").get("alias-1"),
+        Some(Some("github.com".to_string()))
     );
-
-    // Repeat lookup for `alias-1` hits cache (no extra probe call) and refreshes recency.
-    let cached = resolve_cached(&mut cache, "ALIAS-1", Some("unexpected"));
-    assert_eq!(cached.as_deref(), Some("github.com"));
+    let _ = resolve_ssh_alias_with_probe(&bounded, "alias-overflow", |_| async {
+        SshAliasProbeOutcome::Unaliased
+    })
+    .await;
+    assert!(bounded.lock().expect("lock").get("alias-0").is_none());
     assert_eq!(
-        probe_calls.load(Ordering::Relaxed),
-        SSH_HOST_ALIAS_CACHE_MAX_ENTRIES
+        bounded.lock().expect("lock").get("alias-1"),
+        Some(Some("github.com".to_string()))
     );
-
-    // Inserting the 65th entry evicts the least recently used (`alias-0`).
-    let overflow = resolve_cached(&mut cache, "alias-overflow", None);
-    assert!(overflow.is_none());
-    assert!(cache.get("alias-0").is_none());
-    assert_eq!(cache.get("alias-1"), Some(Some("github.com".to_string())));
-    assert_eq!(cache.get("alias-overflow"), Some(None));
+    assert_eq!(
+        bounded.lock().expect("lock").get("alias-overflow"),
+        Some(None)
+    );
 }
 
-/// Verifies `run_ssh_g_probe` terminates hanging child processes within its short timeout
-/// and resolves real `~/.ssh/config` aliases via `ssh -F <temp> -G` when `ssh` is installed.
-#[test]
-fn ssh_g_probe_enforces_short_timeout_and_resolves_ssh_config_file() {
+/// Verifies async `run_ssh_g_probe` terminates hanging child process trees within its timeout,
+/// returns `TransientFailure` on timeout, resolves `~/.ssh/config` via `ssh -F <temp> -G`,
+/// and keeps `parse_remote_repository` pure while `parse_remote_repository_async` works cleanly.
+#[tokio::test]
+async fn ssh_g_probe_enforces_short_timeout_and_resolves_ssh_config_async() {
     let (shell, sleep_args): (PathBuf, Vec<&str>) = if cfg!(windows) {
         (
             PathBuf::from(r"C:\Windows\System32\cmd.exe"),
@@ -152,12 +194,22 @@ fn ssh_g_probe_enforces_short_timeout_and_resolves_ssh_config_file() {
     };
 
     let started = Instant::now();
-    let timed_out = run_ssh_g_probe(&shell, &sleep_args, Duration::from_millis(150));
-    assert!(timed_out.is_none());
+    let timed_out = run_ssh_g_probe(&shell, &sleep_args, Duration::from_millis(150)).await;
+    assert_eq!(timed_out, SshAliasProbeOutcome::TransientFailure);
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "slow ssh probe must abort promptly after timeout"
     );
+
+    // Pure sync parser never blocks and still handles known hosts & `ssh.github.com` / `github.com-*`.
+    let pure_gh = parse_remote_repository("git@ssh.github.com:Buktal/pamu.git").unwrap();
+    assert_eq!(pure_gh.host, "github.com");
+    assert_eq!(pure_gh.forge_kind, PullRequestForgeKind::GitHub);
+    let async_gh = parse_remote_repository_async("https://github.com/Buktal/pamu.git")
+        .await
+        .unwrap();
+    assert_eq!(async_gh.host, "github.com");
+    assert_eq!(async_gh.forge_kind, PullRequestForgeKind::GitHub);
 
     let binary_name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
     if let Some(ssh_bin) = find_executable_in_path(binary_name) {
@@ -173,7 +225,11 @@ fn ssh_g_probe_enforces_short_timeout_and_resolves_ssh_config_file() {
             &ssh_bin,
             &["-F", &cfg_str, "-G", "--", "work-gh"],
             Duration::from_millis(SSH_CONFIG_RESOLVE_TIMEOUT_MS),
+        )
+        .await;
+        assert_eq!(
+            resolved,
+            SshAliasProbeOutcome::Resolved("github.com".to_string())
         );
-        assert_eq!(resolved.as_deref(), Some("github.com"));
     }
 }

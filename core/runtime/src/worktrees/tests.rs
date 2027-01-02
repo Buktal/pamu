@@ -1867,3 +1867,277 @@ fn branch_merge_proof_supports_non_origin_remotes() {
         "branch merged into refs/remotes/upstream/main must be proven merged even without upstream/HEAD"
     );
 }
+
+/// Regression test for `merge_back` overwrite preflight:
+/// 1. Tracked file <-> directory replacements in `HEAD` must NOT falsely block valid merges.
+/// 2. Pure renames (`--no-renames`) colliding with a local gitignored file in main checkout MUST be blocked.
+#[tokio::test]
+async fn merge_back_allows_tracked_file_dir_swaps_and_catches_renamed_gitignored_overwrite() {
+    use std::process::Command;
+
+    use crate::{
+        RuntimeBuilder,
+        workspace::StaticManagedWorktreeRoots,
+        worktrees::{
+            CreateManagedWorktreeRequest, MergeBackManagedWorktreeRequest, MergeBackWorktreeStatus,
+            WorktreeMergeStrategy,
+        },
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt_root = tmp.path().join("managed");
+    fs::create_dir_all(&repo).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.name", "Pamu Test"]);
+    run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+    fs::write(repo.join(".gitignore"), "local.ignored\n").unwrap();
+    fs::write(repo.join("swap_target"), "tracked file content\n").unwrap();
+    fs::write(
+        repo.join("rename_seed.txt"),
+        "unique rename payload line 1\nunique rename payload line 2\n",
+    )
+    .unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "init"]);
+
+    let services = RuntimeBuilder::new(tmp.path().join("agent.sqlite3"), [])
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+        .build_services()
+        .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // 1. Tracked file (`swap_target`) -> tracked directory (`swap_target/child.txt`) must succeed.
+    let wt1 = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/file-to-dir".into()),
+        })
+        .await
+        .unwrap();
+    let wt1_path = std::path::PathBuf::from(&wt1.worktree.path);
+    fs::remove_file(wt1_path.join("swap_target")).unwrap();
+    fs::create_dir_all(wt1_path.join("swap_target")).unwrap();
+    fs::write(wt1_path.join("swap_target/child.txt"), "now a dir\n").unwrap();
+    run_git(&wt1_path, &["add", "-A"]);
+    run_git(&wt1_path, &["commit", "-m", "replace file with dir"]);
+
+    let res1 = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt1.worktree.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        res1.status,
+        MergeBackWorktreeStatus::Merged,
+        "tracked file->dir replacement must merge cleanly, got: {:?}",
+        res1.error_message
+    );
+    assert!(repo.join("swap_target/child.txt").is_file());
+
+    // 2. Tracked directory (`swap_target/child.txt`) -> tracked file (`swap_target`) must succeed.
+    let wt2 = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/dir-to-file".into()),
+        })
+        .await
+        .unwrap();
+    let wt2_path = std::path::PathBuf::from(&wt2.worktree.path);
+    fs::remove_dir_all(wt2_path.join("swap_target")).unwrap();
+    fs::write(wt2_path.join("swap_target"), "back to file\n").unwrap();
+    run_git(&wt2_path, &["add", "-A"]);
+    run_git(&wt2_path, &["commit", "-m", "replace dir with file"]);
+
+    let res2 = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt2.worktree.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        res2.status,
+        MergeBackWorktreeStatus::Merged,
+        "tracked dir->file replacement must merge cleanly, got: {:?}",
+        res2.error_message
+    );
+    assert!(repo.join("swap_target").is_file());
+
+    // 3. Exact 100%-similarity rename colliding with local gitignored file MUST be blocked.
+    let wt3 = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/rename-onto-ignored".into()),
+        })
+        .await
+        .unwrap();
+    let wt3_path = std::path::PathBuf::from(&wt3.worktree.path);
+    run_git(&wt3_path, &["mv", "-f", "rename_seed.txt", "local.ignored"]);
+    run_git(&wt3_path, &["commit", "-m", "rename onto gitignored path"]);
+
+    fs::write(repo.join("local.ignored"), "user secret\n").unwrap();
+    let res3 = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt3.worktree.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(res3.status, MergeBackWorktreeStatus::Failed);
+    let msg = res3.error_message.as_deref().unwrap_or_default();
+    assert!(
+        msg.contains("gitignored") && msg.contains("local.ignored"),
+        "expected gitignored overwrite notice for renamed file, got: {msg}"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("local.ignored")).unwrap(),
+        "user secret\n"
+    );
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `merge_back` acquires the `target_branch` lock in addition to `source_branch`
+/// so concurrent branch mutations on `refs/heads/<target_branch>` cannot race with local merges.
+#[tokio::test]
+async fn merge_back_locks_target_branch_before_mutating_main_checkout() {
+    use std::process::Command;
+
+    use crate::{
+        RuntimeBuilder,
+        workspace::{StaticManagedWorktreeRoots, normalize_identity_key},
+        worktrees::{
+            CreateManagedWorktreeRequest, MergeBackManagedWorktreeRequest, MergeBackWorktreeStatus,
+            WorktreeMergeStrategy,
+        },
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt_root = tmp.path().join("managed");
+    fs::create_dir_all(&repo).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.name", "Pamu Test"]);
+    run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "init"]);
+    let initial_head = run_git(&repo, &["rev-parse", "HEAD"]);
+
+    let services = RuntimeBuilder::new(tmp.path().join("agent.sqlite3"), [])
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+        .build_services()
+        .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let created = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/target-branch-lock".into()),
+        })
+        .await
+        .unwrap();
+    let wt_path = std::path::PathBuf::from(&created.worktree.path);
+    fs::write(wt_path.join("change.txt"), "hello\n").unwrap();
+    run_git(&wt_path, &["add", "."]);
+    run_git(&wt_path, &["commit", "-m", "feat commit"]);
+
+    let canonical_git = pamu_platform::paths::canonicalize_normalized(&repo.join(".git")).unwrap();
+    let common_key = normalize_identity_key(&canonical_git.to_string_lossy().replace('\\', "/"));
+
+    // Hold ONLY `target_branch` (`main`) lock; `merge_back` must block until released.
+    let target_branch_guard = services
+        .git
+        .inner
+        .locks
+        .lock_branch(&common_key, "main")
+        .await;
+
+    let worktrees_for_task = services.worktrees.clone();
+    let wt_str = created.worktree.path.clone();
+    let merge_task = tokio::spawn(async move {
+        worktrees_for_task
+            .merge_back(MergeBackManagedWorktreeRequest {
+                workspace_id: ws.id,
+                worktree_path: wt_str,
+                target_branch: Some("main".into()),
+                strategy: WorktreeMergeStrategy::FastForward,
+                remove_after_merge: false,
+            })
+            .await
+    });
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        run_git(&repo, &["rev-parse", "HEAD"]),
+        initial_head,
+        "merge_back must wait for target_branch lock before mutating main checkout"
+    );
+    assert!(!merge_task.is_finished());
+
+    drop(target_branch_guard);
+    let outcome = tokio::time::timeout(Duration::from_secs(10), merge_task)
+        .await
+        .expect("merge_back must complete after target_branch lock release")
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.status, MergeBackWorktreeStatus::Merged);
+    assert_ne!(run_git(&repo, &["rev-parse", "HEAD"]), initial_head);
+
+    services.runtime.shutdown().await;
+}

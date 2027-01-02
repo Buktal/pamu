@@ -24,7 +24,7 @@ use pamu_platform::{
         ContainedFileReadError, has_symlink_or_reparse_ancestor,
         inspect_regular_file_metadata_contained, read_bounded_regular_file_contained,
     },
-    paths::is_within_canonical_root,
+    paths::{canonicalize_normalized, is_within_canonical_root},
 };
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use tokio::{
@@ -224,7 +224,7 @@ fn resolve_narrowed_serve_root(
         return Err("Preview directory must remain strictly contained inside the workspace");
     }
     let candidate_dir = canonical_root.join(&parent_rel);
-    let canonical_dir = dunce::canonicalize(&candidate_dir)
+    let canonical_dir = canonicalize_normalized(&candidate_dir)
         .map_err(|_| "Preview directory could not be resolved")?;
     if !is_within_canonical_root(canonical_root, &canonical_dir) || !canonical_dir.is_dir() {
         return Err("Preview directory must remain strictly contained inside the workspace");
@@ -564,7 +564,7 @@ async fn is_contained_directory(
         if !meta.is_dir() {
             return Ok(false);
         }
-        let canonical = dunce::canonicalize(&candidate).map_err(ContainedFileReadError::Io)?;
+        let canonical = canonicalize_normalized(&candidate).map_err(ContainedFileReadError::Io)?;
         if !is_within_canonical_root(&root, &canonical) {
             return Err(ContainedFileReadError::InvalidPath);
         }

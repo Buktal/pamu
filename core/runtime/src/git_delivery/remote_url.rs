@@ -2,7 +2,9 @@
 //! shared across local Git push planning and pull-request providers.
 
 use super::{
-    ssh_alias::{fold_canonical_ssh_hostname, resolve_ssh_host_alias_cached},
+    ssh_alias::{
+        fold_canonical_ssh_hostname, lookup_cached_ssh_alias_hostname, resolve_ssh_alias_hostname,
+    },
     types::PullRequestForgeKind,
 };
 
@@ -65,25 +67,58 @@ impl<'a> PullRequestBranchRef<'a> {
     }
 }
 
-/// Parses an HTTPS, HTTP, SSH, `git://`, or SCP-style Git remote URL into `(host, repository_key, forge_kind)`.
+/// Purely parses an HTTPS, HTTP, SSH, `git://`, or SCP-style Git remote URL into
+/// `(host, repository_key, forge_kind)` without performing any subprocess or filesystem I/O.
 /// Returns `None` for local filesystem paths, Windows drive paths, or malformed URLs without `owner/repo`.
 pub fn parse_remote_repository(raw_url: &str) -> Option<ParsedRemoteRepository> {
-    let trimmed = raw_url.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let (raw_host, raw_path, is_ssh) =
-        parse_scheme_remote_url(trimmed).or_else(|| parse_scp_remote_url(trimmed))?;
-
-    let host = normalize_remote_host(&raw_host, is_ssh)?;
-    let repository_key = normalize_repository_path(&raw_path)?;
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_pure(&raw_host, is_ssh)?;
     let forge_kind = infer_forge_kind(&host);
     Some(ParsedRemoteRepository {
         host,
         repository_key,
         forge_kind,
     })
+}
+
+/// Parses a Git remote URL and asynchronously resolves unknown SSH host aliases via cached
+/// managed `ssh -G` with a 1-second timeout.
+pub async fn parse_remote_repository_async(raw_url: &str) -> Option<ParsedRemoteRepository> {
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_async(&raw_host, is_ssh).await?;
+    let forge_kind = infer_forge_kind(&host);
+    Some(ParsedRemoteRepository {
+        host,
+        repository_key,
+        forge_kind,
+    })
+}
+
+/// Purely parses a Git remote URL applying any already-cached SSH host alias resolution from memory
+/// (zero subprocess I/O), used for synchronous cache invalidation outside `PullRequestCache` locks.
+pub(crate) fn parse_remote_repository_with_cached_alias(
+    raw_url: &str,
+) -> Option<ParsedRemoteRepository> {
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_cached_only(&raw_host, is_ssh)?;
+    let forge_kind = infer_forge_kind(&host);
+    Some(ParsedRemoteRepository {
+        host,
+        repository_key,
+        forge_kind,
+    })
+}
+
+/// Extracts `(raw_host, normalized_repository_key, is_ssh)` purely from `raw_url`.
+fn parse_remote_parts(raw_url: &str) -> Option<(String, String, bool)> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (raw_host, raw_path, is_ssh) =
+        parse_scheme_remote_url(trimmed).or_else(|| parse_scp_remote_url(trimmed))?;
+    let repository_key = normalize_repository_path(&raw_path)?;
+    Some((raw_host, repository_key, is_ssh))
 }
 
 /// Builds a browser compare / new-PR URL for `repo` so users on non-GitHub hosts (or without `gh`)
@@ -241,22 +276,55 @@ fn strip_optional_port(host_and_port: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-/// Normalizes a remote host, resolving unknown SSH config host aliases via cached 1s `ssh -G`
-/// and folding `ssh.github.com` / `github.com-<alias>` back to `github.com`.
-fn normalize_remote_host(raw_host: &str, is_ssh: bool) -> Option<String> {
+/// Normalizes a remote host purely in memory (zero subprocess I/O), folding
+/// `ssh.github.com` and `github.com-<alias>` back to `github.com`.
+fn normalize_remote_host_pure(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    Some(finalize_ssh_host(folded_direct, None))
+}
+
+/// Normalizes a remote host purely from memory while honoring any previously cached SSH alias.
+fn normalize_remote_host_cached_only(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    let resolved = lookup_cached_ssh_alias_hostname(&folded_direct);
+    Some(finalize_ssh_host(folded_direct, resolved))
+}
+
+/// Normalizes a remote host, resolving unknown SSH host aliases asynchronously via cached
+/// managed `ssh -G` before applying the `github.com-<alias>` heuristic fallback.
+async fn normalize_remote_host_async(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    let resolved = resolve_ssh_alias_hostname(&folded_direct).await;
+    Some(finalize_ssh_host(folded_direct, resolved))
+}
+
+/// Validates and lowercases `raw_host`, returning `(folded_host, needs_ssh_alias_lookup)`.
+fn prepare_remote_host(raw_host: &str, is_ssh: bool) -> Option<(String, bool)> {
     let lower = raw_host.trim().to_ascii_lowercase();
     if lower.is_empty() || lower.contains(char::is_whitespace) {
         return None;
     }
     if !is_ssh {
-        return Some(lower);
+        return Some((lower, false));
     }
     let folded_direct = fold_canonical_ssh_hostname(&lower);
-    if infer_forge_kind(&folded_direct) != PullRequestForgeKind::Unknown {
-        return Some(folded_direct);
-    }
-    if let Some(resolved) = resolve_ssh_host_alias_cached(&folded_direct) {
-        return Some(resolved);
+    let needs_lookup = infer_forge_kind(&folded_direct) == PullRequestForgeKind::Unknown;
+    Some((folded_direct, needs_lookup))
+}
+
+/// Applies a resolved SSH alias hostname or falls back to folding `github.com-<alias>` to `github.com`.
+fn finalize_ssh_host(folded_direct: String, resolved_alias: Option<String>) -> String {
+    if let Some(resolved) = resolved_alias {
+        return resolved;
     }
     if let Some(suffix) = folded_direct.strip_prefix("github.com-")
         && !suffix.is_empty()
@@ -264,9 +332,9 @@ fn normalize_remote_host(raw_host: &str, is_ssh: bool) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     {
-        return Some("github.com".to_string());
+        return "github.com".to_string();
     }
-    Some(folded_direct)
+    folded_direct
 }
 
 /// Normalizes a repository path by removing leading/trailing slashes and optional `.git` suffix.

@@ -1,18 +1,18 @@
-//! Bounded, cached `ssh -G` host alias resolution for SSH Git remote URLs.
+//! Bounded, cached async `ssh -G` host alias resolution for SSH Git remote URLs.
 //! Evaluates local OpenSSH client configuration without opening network sockets,
-//! enforcing a 1-second hard timeout (`SSH_CONFIG_RESOLVE_TIMEOUT_MS`) and a 64-entry LRU cache.
+//! enforcing a 1-second hard timeout (`SSH_CONFIG_RESOLVE_TIMEOUT_MS`) under `ManagedChild`
+//! process-tree supervision and a 64-entry LRU cache that never caches transient failures.
 
 use std::{
-    io::Read,
+    future::Future,
     num::NonZeroUsize,
     path::Path,
-    process::Stdio,
     sync::{Mutex as StdMutex, OnceLock},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use lru::LruCache;
-use pamu_platform::process::{find_executable_in_path, std_command};
+use pamu_platform::process::{find_executable_in_path, probe_command, read_bounded_output_within};
 
 /// Hard timeout (1 second) for local `ssh -G` host alias configuration resolution.
 pub const SSH_CONFIG_RESOLVE_TIMEOUT_MS: u64 = 1_000;
@@ -23,10 +23,19 @@ pub const SSH_HOST_ALIAS_CACHE_MAX_ENTRIES: usize = 64;
 /// Maximum stdout bytes read from `ssh -G` (64 KiB is well above typical OpenSSH config output).
 const SSH_G_MAX_STDOUT_BYTES: u64 = 64 * 1024;
 
-/// Poll interval while waiting for local `ssh -G` completion within the 1-second deadline.
-const SSH_WAIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// Distinguishes definitive `ssh -G` outcomes from transient spawn, exit, or timeout failures
+/// so transient errors never poison the process-wide alias cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SshAliasProbeOutcome {
+    /// `ssh -G` exited cleanly and resolved the alias to a canonical hostname.
+    Resolved(String),
+    /// `ssh -G` exited cleanly without aliasing the host.
+    Unaliased,
+    /// Spawn failure, non-zero exit, or wall-clock timeout: transient and must not be cached.
+    TransientFailure,
+}
 
-/// Bounded in-memory LRU cache mapping lowercase SSH host aliases to resolved hostnames.
+/// Bounded in-memory LRU cache mapping lowercase SSH host aliases to definitive resolutions.
 #[derive(Debug)]
 pub(crate) struct SshHostAliasCache {
     entries: LruCache<String, Option<String>>,
@@ -100,88 +109,109 @@ pub(crate) fn fold_canonical_ssh_hostname(host: &str) -> String {
     }
 }
 
-/// Runs a local command with bounded stdout capture and a strict wall-clock timeout,
-/// returning the parsed `hostname` on zero exit or `None` on error/timeout.
-pub(crate) fn run_ssh_g_probe(binary: &Path, args: &[&str], timeout: Duration) -> Option<String> {
-    let mut cmd = std_command(binary);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd.spawn().ok()?;
-    let mut stdout_pipe = child.stdout.take()?;
-
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe
-            .by_ref()
-            .take(SSH_G_MAX_STDOUT_BYTES)
-            .read_to_end(&mut buf);
-        buf
-    });
-
-    let deadline = Instant::now() + timeout;
-    let exited_ok = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break false;
-                }
-                let remaining = deadline.saturating_duration_since(now);
-                std::thread::sleep(remaining.min(SSH_WAIT_POLL_INTERVAL));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
+/// Runs a local command asynchronously under `ManagedChild` process-tree ownership with bounded
+/// stdout capture and a strict wall-clock timeout, distinguishing definitive output from failures.
+pub(crate) async fn run_ssh_g_probe(
+    binary: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> SshAliasProbeOutcome {
+    let mut cmd = probe_command(binary);
+    cmd.args(args);
+    let Ok((stdout_bytes, _stderr_bytes, status)) =
+        read_bounded_output_within(cmd, "ssh", timeout, SSH_G_MAX_STDOUT_BYTES, false).await
+    else {
+        return SshAliasProbeOutcome::TransientFailure;
     };
-
-    if !exited_ok {
-        return None;
+    if !status.success() {
+        return SshAliasProbeOutcome::TransientFailure;
     }
-    let bytes = reader.join().ok()?;
-    let stdout = String::from_utf8_lossy(&bytes);
-    parse_ssh_g_hostname(&stdout)
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    match parse_ssh_g_hostname(&stdout) {
+        Some(hostname) => SshAliasProbeOutcome::Resolved(hostname),
+        None => SshAliasProbeOutcome::Unaliased,
+    }
 }
 
-/// Resolves an SSH host alias via cached `ssh -G -- <alias>` with a 1-second timeout.
-/// Releases the cache mutex while spawning `ssh` so concurrent lookups never serialize on I/O.
-pub(super) fn resolve_ssh_host_alias_cached(alias: &str) -> Option<String> {
+/// Returns an already-cached resolved hostname for `alias` purely from memory (zero subprocess I/O).
+pub(crate) fn lookup_cached_ssh_alias_hostname(alias: &str) -> Option<String> {
     let lower = alias.trim().to_ascii_lowercase();
     if !is_safe_ssh_host_alias(&lower) {
         return None;
     }
-    if let Some(cached) = global_ssh_alias_cache()
-        .lock()
-        .expect("lock poisoned")
-        .get(&lower)
-    {
-        return cached;
-    }
-
-    let resolved = probe_system_ssh_alias(&lower);
     global_ssh_alias_cache()
         .lock()
         .expect("lock poisoned")
-        .put(&lower, resolved.clone());
-    resolved
+        .get(&lower)
+        .flatten()
+}
+
+/// Resolves an SSH host alias against `cache`, invoking `probe` outside the cache mutex on miss
+/// and caching only definitive `Resolved` / `Unaliased` results (never `TransientFailure`).
+pub(crate) async fn resolve_ssh_alias_with_probe<F, Fut>(
+    cache: &StdMutex<SshHostAliasCache>,
+    alias: &str,
+    probe: F,
+) -> Option<String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = SshAliasProbeOutcome>,
+{
+    let lower = alias.trim().to_ascii_lowercase();
+    if !is_safe_ssh_host_alias(&lower) {
+        return None;
+    }
+    if let Some(cached) = cache.lock().expect("lock poisoned").get(&lower) {
+        return cached;
+    }
+
+    match probe(lower.clone()).await {
+        SshAliasProbeOutcome::Resolved(resolved) => {
+            cache
+                .lock()
+                .expect("lock poisoned")
+                .put(&lower, Some(resolved.clone()));
+            Some(resolved)
+        }
+        SshAliasProbeOutcome::Unaliased => {
+            cache.lock().expect("lock poisoned").put(&lower, None);
+            None
+        }
+        SshAliasProbeOutcome::TransientFailure => None,
+    }
+}
+
+/// Resolves an SSH host alias asynchronously via cached `ssh -G -- <alias>` with a 1-second timeout.
+/// Releases the cache mutex while probing so concurrent lookups never serialize on I/O, and leaves
+/// transient timeouts/errors uncached so future lookups recover automatically.
+pub async fn resolve_ssh_alias_hostname(alias: &str) -> Option<String> {
+    resolve_ssh_alias_with_probe(global_ssh_alias_cache(), alias, |host| async move {
+        probe_system_ssh_alias(&host).await
+    })
+    .await
 }
 
 /// Invokes the host `ssh` binary (`ssh -G -- <alias>`) within `SSH_CONFIG_RESOLVE_TIMEOUT_MS`.
-fn probe_system_ssh_alias(alias: &str) -> Option<String> {
+async fn probe_system_ssh_alias(alias: &str) -> SshAliasProbeOutcome {
     let binary_name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
-    let ssh_binary = find_executable_in_path(binary_name)?;
-    let raw_hostname = run_ssh_g_probe(
+    let Some(ssh_binary) = find_executable_in_path(binary_name) else {
+        return SshAliasProbeOutcome::TransientFailure;
+    };
+    match run_ssh_g_probe(
         &ssh_binary,
         &["-G", "--", alias],
         Duration::from_millis(SSH_CONFIG_RESOLVE_TIMEOUT_MS),
-    )?;
-    let folded = fold_canonical_ssh_hostname(&raw_hostname);
-    (folded != alias).then_some(folded)
+    )
+    .await
+    {
+        SshAliasProbeOutcome::Resolved(raw_hostname) => {
+            let folded = fold_canonical_ssh_hostname(&raw_hostname);
+            if folded != alias {
+                SshAliasProbeOutcome::Resolved(folded)
+            } else {
+                SshAliasProbeOutcome::Unaliased
+            }
+        }
+        other => other,
+    }
 }

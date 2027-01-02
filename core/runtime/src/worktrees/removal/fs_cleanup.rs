@@ -17,13 +17,12 @@ use pamu_platform::{
 };
 use uuid::Uuid;
 
+pub(crate) use crate::support::remove_entry_no_follow;
 use crate::{
     RuntimeError,
     error::WorktreeError,
     git::cli::GitCli,
-    support::{
-        clear_readonly_if_needed, remove_file_clearing_readonly, unlink_symlink_or_junction,
-    },
+    support::remove_file_clearing_readonly,
     workspace::normalize_identity_key,
     worktrees::{
         git_ops::{detect_initialized_submodules_strict, probe_dirty_status},
@@ -284,31 +283,6 @@ pub(crate) fn remove_worktree_directory_git_last_with(
         )));
     }
     Ok(())
-}
-
-/// Recursively deletes any file, symlink, Windows NTFS junction, or directory tree without ever
-/// traversing across symlinks or NTFS reparse points.
-pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err),
-    };
-
-    if is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
-        return unlink_symlink_or_junction(path, &meta);
-    }
-
-    if meta.is_dir() {
-        for child_result in fs::read_dir(path)? {
-            let child = child_result?;
-            remove_entry_no_follow(&child.path())?;
-        }
-        clear_readonly_if_needed(path, &meta);
-        fs::remove_dir(path)
-    } else {
-        remove_file_clearing_readonly(path, Some(&meta))
-    }
 }
 
 /// Checks whether an ephemeral managed worktree remains clean and still sits on `initial_head`.
