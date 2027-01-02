@@ -401,7 +401,6 @@ async fn probe_remote_rmcp(
     ctx: ErrCtx<'_>,
     budget: Duration,
 ) -> Result<ProbeOutcome, McpFailureDiagnostic> {
-    let deadline = Instant::now() + budget;
     let is_loopback = reqwest::Url::parse(&remote.url)
         .ok()
         .is_some_and(|parsed| pamu_platform::http::is_loopback_url(&parsed));
@@ -410,6 +409,7 @@ async fn probe_remote_rmcp(
     } else {
         pamu_platform::http::shared_same_origin_redirect_http_client()
     };
+    let deadline = Instant::now() + budget;
     if is_sse {
         let connect_rem = deadline
             .checked_duration_since(Instant::now())
