@@ -26,15 +26,13 @@ import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import { SidebarBatchActionBar } from "./SidebarBatchActionBar";
-import { requestRemoveWorkspace, SidebarDialogs } from "./SidebarDialogs";
+import { SidebarDialogs } from "./SidebarDialogs";
 import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
 } from "./SidebarQueryStates";
 import { SidebarWorkspaceList } from "./SidebarWorkspaceList";
 import { useSidebarController } from "./useSidebarController";
-
-export { requestRemoveWorkspace };
 
 // Renders the primary New Thread and Scheduled tasks action rows at the top of the sidebar.
 function SidebarPrimaryActions({
