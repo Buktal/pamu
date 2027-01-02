@@ -3,6 +3,7 @@
  * (Service & access, Execution policy) with zero collapsibles and zero healthy-state diagnostics.
  */
 import { AlertCircle } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
@@ -16,8 +17,12 @@ import { useLocalMcpSettings } from "./useLocalMcpSettings";
 export function LocalMcpSettingsSection() {
   const { t } = useTranslation();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
-  const providerInstances = useSettingsStore((state) =>
-    Object.values(state.settings.providerInstances),
+  const providerInstancesMap = useSettingsStore(
+    (state) => state.settings.providerInstances,
+  );
+  const providerInstances = useMemo(
+    () => Object.values(providerInstancesMap),
+    [providerInstancesMap],
   );
   const controller = useLocalMcpSettings();
 

@@ -11,7 +11,7 @@ import type {
 import { AlertCircle, Check, Copy, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppSelect } from "@/components/FormField";
+import { AppSelect, FormField, FormFieldError } from "@/components/FormField";
 import {
   AppTooltipContent,
   Tooltip,
@@ -118,6 +118,13 @@ function LocalMcpHttpEndpointAndTokenRows({
           </span>
         }
         controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(settingsSearch, [
+          t("localMcp.httpUrlLabel"),
+          "url",
+          "endpoint",
+          "127.0.0.1",
+          "地址",
+        ])}
         control={
           <Tooltip>
             <TooltipTrigger
@@ -269,7 +276,7 @@ export function LocalMcpHttpRows(props: LocalMcpHttpRowsProps) {
       <SettingsRow
         testId="local-mcp-port-row"
         label={t("localMcp.httpPortLabel")}
-        description={portError ?? t("localMcp.httpPortDescription")}
+        description={t("localMcp.httpPortDescription")}
         controlWidth="auto"
         highlighted={matchesSettingsRowSearch(settingsSearch, [
           t("localMcp.httpPortLabel"),
@@ -277,37 +284,49 @@ export function LocalMcpHttpRows(props: LocalMcpHttpRowsProps) {
           "端口",
         ])}
         control={
-          <>
-            <Input
-              type="text"
-              inputMode="numeric"
-              value={portDraft}
-              disabled={busy}
-              aria-label={t("localMcp.httpPortLabel")}
-              aria-invalid={portError !== null || undefined}
-              data-testid="local-mcp-port-input"
-              onChange={(event) => onPortDraftChange(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (shouldSuppressImeKeyEvent(event)) return;
-                if (event.key === "Enter" && portDirty) {
-                  void onCommitPort();
-                }
-              }}
-              className="h-8 w-28 text-right font-mono tabular-nums"
-            />
-            {portDirty && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                data-testid="local-mcp-port-apply-button"
+          <FormField className="items-end gap-1">
+            <div className="flex items-center justify-end gap-2">
+              <Input
+                type="text"
+                inputMode="numeric"
+                value={portDraft}
                 disabled={busy}
-                onClick={() => void onCommitPort()}
+                aria-label={t("localMcp.httpPortLabel")}
+                aria-invalid={portError !== null || undefined}
+                data-testid="local-mcp-port-input"
+                onChange={(event) =>
+                  onPortDraftChange(event.currentTarget.value)
+                }
+                onKeyDown={(event) => {
+                  if (shouldSuppressImeKeyEvent(event)) return;
+                  if (event.key === "Enter" && portDirty) {
+                    void onCommitPort();
+                  }
+                }}
+                className="h-8 w-28 text-right font-mono tabular-nums"
+              />
+              {portDirty && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  data-testid="local-mcp-port-apply-button"
+                  disabled={busy}
+                  onClick={() => void onCommitPort()}
+                >
+                  {t("localMcp.httpPortApplyAction")}
+                </Button>
+              )}
+            </div>
+            {portError && (
+              <FormFieldError
+                data-testid="local-mcp-port-error"
+                className="text-right text-xs"
               >
-                {t("localMcp.httpPortApplyAction")}
-              </Button>
+                {portError}
+              </FormFieldError>
             )}
-          </>
+          </FormField>
         }
       />
 

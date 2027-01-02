@@ -27,7 +27,14 @@ import { TaskConfirmationDialog } from "@/components/task-confirmation";
 import { extractErrorMessage } from "@/i18n";
 import { formatByteSize } from "@/lib/format";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { usageQueryKey, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  LOCAL_MCP_STATE_QUERY_KEY,
+  usageQueryKey,
+  useNavigationStore,
+  useSettingsStore,
+  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+} from "@/state";
 import {
   CleanupImpactSummary,
   DataStorageShutdownConfirmContent,
@@ -330,7 +337,20 @@ export function DataStorageSection({
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const [store] = useState(() =>
     createDataStorageStore({
-      onCredentialsReset: () => useSettingsStore.getState().reloadSettings(),
+      onCredentialsReset: async () => {
+        await useSettingsStore.getState().reloadSettings();
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: LOCAL_MCP_STATE_QUERY_KEY,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+          }),
+          queryClient.invalidateQueries({
+            queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+          }),
+        ]);
+      },
       onUsageReset: () =>
         queryClient.invalidateQueries({ queryKey: usageQueryKey() }),
     }),

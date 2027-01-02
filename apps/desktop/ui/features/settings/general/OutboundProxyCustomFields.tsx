@@ -79,13 +79,13 @@ export function OutboundProxyCustomFields(
           )}
         </FormField>
 
-        <div className="flex flex-col gap-1">
-          <label
+        <FormField className="gap-1">
+          <FormFieldLabel
             htmlFor={noProxyInputId}
-            className="text-sm text-subtle-foreground"
+            className="text-sm font-normal text-subtle-foreground"
           >
             {t("settings.general.outboundProxy.noProxyLabel")}
-          </label>
+          </FormFieldLabel>
           <Input
             id={noProxyInputId}
             data-testid="outbound-proxy-noproxy-input"
@@ -95,15 +95,15 @@ export function OutboundProxyCustomFields(
             placeholder={t("settings.general.outboundProxy.noProxyPlaceholder")}
             className="h-8 bg-input font-mono text-sm"
           />
-        </div>
+        </FormField>
 
-        <div className="flex flex-col gap-1">
-          <label
+        <FormField className="gap-1">
+          <FormFieldLabel
             htmlFor={usernameInputId}
-            className="text-sm text-subtle-foreground"
+            className="text-sm font-normal text-subtle-foreground"
           >
             {t("settings.general.outboundProxy.usernameLabel")}
-          </label>
+          </FormFieldLabel>
           <Input
             id={usernameInputId}
             data-testid="outbound-proxy-username-input"
@@ -116,15 +116,15 @@ export function OutboundProxyCustomFields(
             )}
             className="h-8 bg-input text-sm"
           />
-        </div>
+        </FormField>
 
-        <div className="flex flex-col gap-1">
-          <label
+        <FormField className="gap-1">
+          <FormFieldLabel
             htmlFor={passwordInputId}
-            className="text-sm text-subtle-foreground"
+            className="text-sm font-normal text-subtle-foreground"
           >
             {t("settings.general.outboundProxy.passwordLabel")}
-          </label>
+          </FormFieldLabel>
           <div className="flex items-center gap-1.5">
             <Input
               id={passwordInputId}
@@ -156,7 +156,7 @@ export function OutboundProxyCustomFields(
               </Button>
             )}
           </div>
-        </div>
+        </FormField>
       </div>
 
       <div className="flex justify-end">

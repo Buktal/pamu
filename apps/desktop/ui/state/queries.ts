@@ -47,6 +47,11 @@ export const EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY = [
 export const WORKSPACE_EXTENSIONS_QUERY_PREFIX = [
   "workspace-extensions",
 ] as const;
+export const LOCAL_MCP_STATE_QUERY_KEY = ["local-mcp", "state"] as const;
+export const LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX = [
+  "local-mcp",
+  "client-preview",
+] as const;
 const USAGE_QUERY_KEY = ["usage"] as const;
 const USAGE_RUNTIME_STATUS_QUERY_KEY = ["usage", "runtime-status"] as const;
 
@@ -298,7 +303,16 @@ export function useArchivedThreadsQuery(params?: {
   const archivedThreads = useMemo(() => {
     if (!pages || pages.length === 0) return EMPTY_THREADS;
     if (pages.length === 1) return pages[0]?.items ?? EMPTY_THREADS;
-    return pages.flatMap((page) => page.items);
+    const seen = new Set<string>();
+    const deduped: Thread[] = [];
+    for (const page of pages) {
+      for (const item of page.items) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        deduped.push(item);
+      }
+    }
+    return deduped;
   }, [pages]);
   const latestPage = pages?.[pages.length - 1];
   const firstPage = pages?.[0];
