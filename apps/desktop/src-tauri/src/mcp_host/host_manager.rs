@@ -410,6 +410,7 @@ impl LocalMcpHost {
 
     /// Persists an auto-allocated external MCP HTTP port into `settings.json` off the async worker.
     async fn persist_allocated_external_http_port(&self, bound_port: u16) {
+        let _async_guard = self.settings.async_mutation_lock().lock_owned().await;
         let settings = Arc::clone(&self.settings);
         match tokio::task::spawn_blocking(move || {
             settings.update(|desktop| {
@@ -437,6 +438,7 @@ impl LocalMcpHost {
         &self,
     ) -> Result<ExternalHttpStatus, ExternalHttpError> {
         self.stop_external_http().await;
+        let _async_guard = self.settings.async_mutation_lock().lock_owned().await;
         let settings = Arc::clone(&self.settings);
         match tokio::task::spawn_blocking(move || {
             settings.update(|desktop| {

@@ -86,8 +86,8 @@ impl ExternalMcpResolver for TestExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec!["sec-token".into()]
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(vec!["sec-token".into()])
     }
 }
 
@@ -896,8 +896,8 @@ for await (const line of rl) {
                 secret_values: vec![self.token.clone()],
             })
         }
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            vec![self.token.clone()]
+        fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+            Ok(vec![self.token.clone()])
         }
     }
 

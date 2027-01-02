@@ -34,16 +34,22 @@ pub async fn shell_reveal_workspace_path(
         )
         .await
         .map_err(HostCommandError::from)?;
-    main.app_handle()
-        .opener()
-        .reveal_item_in_dir(&canonical)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法在系统文件管理器中定位该路径",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::HOST,
+        "无法在系统文件管理器中定位该路径",
+        move || {
+            app.opener().reveal_item_in_dir(&canonical).map_err(|_| {
+                HostCommandError::host(
+                    CommandFailureCode::HostOpenFailed,
+                    stage::HOST,
+                    "无法在系统文件管理器中定位该路径",
+                )
+            })
+        },
+    )
+    .await
 }
 
 /// Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
@@ -109,16 +115,24 @@ pub async fn shell_open_in_external_editor(
     if opened_in_editor {
         return Ok(());
     }
-    main.app_handle()
-        .opener()
-        .open_path(canonical.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法使用外部编辑器或系统默认应用打开该路径",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::HOST,
+        "无法使用外部编辑器或系统默认应用打开该路径",
+        move || {
+            app.opener()
+                .open_path(canonical.to_string_lossy(), None::<&str>)
+                .map_err(|_| {
+                    HostCommandError::host(
+                        CommandFailureCode::HostOpenFailed,
+                        stage::HOST,
+                        "无法使用外部编辑器或系统默认应用打开该路径",
+                    )
+                })
+        },
+    )
+    .await
 }
 
 /// Attempts to launch the configured or discovered external editor for a resolved target path.
@@ -174,7 +188,7 @@ async fn try_launch_external_editor(
 
 /// Opens an allowlisted official provider documentation URL in the default system browser.
 #[tauri::command]
-pub fn shell_open_provider_docs(main: MainWindow, provider_id: String) -> HostResult<()> {
+pub async fn shell_open_provider_docs(main: MainWindow, provider_id: String) -> HostResult<()> {
     let Some(url) = allowlisted_provider_docs_url(&provider_id) else {
         return Err(HostCommandError::host(
             CommandFailureCode::InvalidExternalUrl,
@@ -182,34 +196,46 @@ pub fn shell_open_provider_docs(main: MainWindow, provider_id: String) -> HostRe
             "不支持的 Provider 文档入口",
         ));
     };
-    main.app_handle()
-        .opener()
-        .open_url(url, None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法打开官方文档链接",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::HOST,
+        "无法打开官方文档链接",
+        move || {
+            app.opener().open_url(url, None::<&str>).map_err(|_| {
+                HostCommandError::host(
+                    CommandFailureCode::HostOpenFailed,
+                    stage::HOST,
+                    "无法打开官方文档链接",
+                )
+            })
+        },
+    )
+    .await
 }
 
 /// Validates and opens an external `http:`, `https:`, or `mailto:` URL in the OS default handler.
 #[tauri::command]
-pub fn shell_open_external_url(main: MainWindow, url: String) -> HostResult<()> {
+pub async fn shell_open_external_url(main: MainWindow, url: String) -> HostResult<()> {
     let validated = validate_external_url(&url).map_err(|summary| {
         HostCommandError::host(CommandFailureCode::InvalidExternalUrl, stage::HOST, summary)
     })?;
-    main.app_handle()
-        .opener()
-        .open_url(validated, None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法在系统浏览器中打开外部链接",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::HOST,
+        "无法在系统浏览器中打开外部链接",
+        move || {
+            app.opener().open_url(validated, None::<&str>).map_err(|_| {
+                HostCommandError::host(
+                    CommandFailureCode::HostOpenFailed,
+                    stage::HOST,
+                    "无法在系统浏览器中打开外部链接",
+                )
+            })
+        },
+    )
+    .await
 }
 
 /// Validates that an untrusted URL string uses only `http`, `https`, or `mailto` with a well-formed target.

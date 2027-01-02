@@ -220,6 +220,18 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             if let Some(host) = handle.app_handle().try_state::<DesktopHost>() {
                 if *focused {
                     host.startup.set_pending_fullscreen_hide(false);
+                    let uses_system_proxy = host.services().is_none_or(|services| {
+                        services.settings.current().outbound_proxy.mode
+                            == pamu_agent_runtime::host_contracts::OutboundProxyMode::System
+                    });
+                    if uses_system_proxy {
+                        host.exit.track_background_task(async {
+                            let _ = tokio::task::spawn_blocking(
+                                pamu_platform::http::refresh_system_proxy_cache,
+                            )
+                            .await;
+                        });
+                    }
                 }
                 sync_browser_preview_window_visibility(&handle, &host);
             }
@@ -272,6 +284,7 @@ fn spawn_window_geometry_saver(window: &WebviewWindow, worker_notify: Arc<Notify
                 capture_window_state_snapshot(&worker_win.as_ref().window()),
                 store,
             ) {
+                let _async_guard = store.async_mutation_lock().lock_owned().await;
                 let _ = tokio::task::spawn_blocking(move || {
                     persist_window_state_snapshot(&store, snapshot);
                 })
@@ -348,6 +361,7 @@ fn enqueue_window_state_save(window: &WebviewWindow) {
         host.services().map(|services| services.settings.clone()),
     ) {
         host.exit.track_background_task(async move {
+            let _async_guard = store.async_mutation_lock().lock_owned().await;
             let _ = tokio::task::spawn_blocking(move || {
                 persist_window_state_snapshot(&store, snapshot);
             })

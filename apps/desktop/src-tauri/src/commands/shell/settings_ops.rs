@@ -20,6 +20,7 @@ use crate::{
     host_store::{
         settings::{DesktopSettings, resolve_is_english},
         settings_patch::commit_desktop_settings_patch,
+        transaction::run_serialized_host_mutation,
     },
     lifecycle::{local_logs::LocalLogs, window::to_tauri_theme},
 };
@@ -50,7 +51,8 @@ pub async fn shell_update_settings(
         patch.auto_archive_enabled.is_some() || patch.auto_archive_after_days.is_some();
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let commit = run_blocking_command(
+    let commit = run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::SettingsIoError,
         stage::HOST,
         "保存桌面设置失败",
@@ -68,7 +70,7 @@ pub async fn shell_update_settings(
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
     if let Some(enabled) = close_to_tray_update {
         if enabled {
-            crate::lifecycle::tray::ensure_system_tray(main.app_handle());
+            crate::lifecycle::tray::ensure_system_tray_async(main.app_handle().clone()).await;
         } else {
             crate::lifecycle::tray::remove_system_tray(main.app_handle());
         }
@@ -107,12 +109,18 @@ pub fn shell_get_worktrees_directory_info(
 
 /// Returns resolved default terminal shell precedence info (env override, setting, and auto-detect).
 #[tauri::command]
-pub fn shell_get_terminal_shell_info(
+pub async fn shell_get_terminal_shell_info(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
 ) -> HostResult<TerminalShellInfo> {
     let configured = host.require_services()?.settings.current().terminal_shell;
-    Ok(resolve_terminal_shell(configured.as_deref()))
+    run_blocking_command(
+        CommandFailureCode::HostCommandFailed,
+        stage::HOST,
+        "检测默认终端 Shell 失败",
+        move || Ok(resolve_terminal_shell(configured.as_deref())),
+    )
+    .await
 }
 
 /// Pauses or resumes native macOS menu accelerators while the user records a shortcut override.
@@ -163,16 +171,24 @@ pub(in crate::commands) fn resolve_openable_log_dir(
 
 /// Opens the host-owned diagnostic log directory in the system file manager.
 #[tauri::command]
-pub fn shell_open_log_dir(main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
+pub async fn shell_open_log_dir(main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
     let path = resolve_openable_log_dir(host.require_local_logs()?)?;
-    main.app_handle()
-        .opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::LOGGING,
-                "无法打开本地日志目录",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::LOGGING,
+        "无法打开本地日志目录",
+        move || {
+            app.opener()
+                .open_path(path.to_string_lossy(), None::<&str>)
+                .map_err(|_| {
+                    HostCommandError::host(
+                        CommandFailureCode::HostOpenFailed,
+                        stage::LOGGING,
+                        "无法打开本地日志目录",
+                    )
+                })
+        },
+    )
+    .await
 }

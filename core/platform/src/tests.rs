@@ -790,6 +790,125 @@ mod http {
         assert!(overrides.contains(&("no_proxy", Some("localhost,127.0.0.1,::1".into()))));
     }
 
+    /// Verifies `socks5://` upgrades transparently to `socks5h://` in `reqwest::Proxy`, dynamic
+    /// system proxy resolution, and `ALL_PROXY`/`all_proxy` env overrides while keeping
+    /// `HTTP_PROXY`/`HTTPS_PROXY` compatible with Node/CLI tools that reject `socks5h://`.
+    #[test]
+    fn socks5_upgrades_to_socks5h_and_no_proxy_supports_semicolons_and_validation() {
+        use crate::http::{
+            OutboundProxyCredentials, merge_loopback_no_proxy, refresh_system_proxy_cache,
+            upgrade_socks5_to_remote_dns, validate_no_proxy_list,
+        };
+        use crate::http_proxy::resolve_proxy_with_matcher;
+        use hyper_util::client::proxy::matcher::Matcher as SystemProxyMatcher;
+
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("socks5://127.0.0.1:1080"),
+            "socks5h://127.0.0.1:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("SOCKS5://proxy.local:1080"),
+            "socks5h://proxy.local:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("socks5h://127.0.0.1:1080"),
+            "socks5h://127.0.0.1:1080"
+        );
+        assert_eq!(
+            upgrade_socks5_to_remote_dns("http://127.0.0.1:7890"),
+            "http://127.0.0.1:7890"
+        );
+
+        // Child env overrides: only ALL_PROXY/all_proxy upgrade socks5:// -> socks5h://.
+        let socks_cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("socks5://127.0.0.1:1080".into()),
+            no_proxy: Some("*.corp.local; 10.0.0.0/8, [::1]:8080".into()),
+        };
+        socks_cfg
+            .validate()
+            .expect("semicolon and comma NO_PROXY must pass");
+        let creds = OutboundProxyCredentials {
+            username: "alice".into(),
+            password: "p@ss".into(),
+        };
+        let env = socks_cfg.child_env_overrides_with_credentials(Some(&creds));
+        assert!(env.contains(&(
+            "ALL_PROXY",
+            Some("socks5h://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "all_proxy",
+            Some("socks5h://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "HTTP_PROXY",
+            Some("socks5://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "HTTPS_PROXY",
+            Some("socks5://alice:p%40ss@127.0.0.1:1080".into())
+        )));
+        assert!(env.contains(&(
+            "NO_PROXY",
+            Some("localhost,127.0.0.1,::1,*.corp.local,10.0.0.0/8,[::1]:8080".into())
+        )));
+
+        // `build_reqwest_proxy_with_credentials` must accept `socks5://` and upgrade to `socks5h://`.
+        let reqwest_proxy = socks_cfg
+            .build_reqwest_proxy_with_credentials(Some(&creds))
+            .unwrap()
+            .expect("custom proxy must build");
+        assert!(
+            format!("{reqwest_proxy:?}").contains("scheme: \"socks5h\""),
+            "reqwest proxy must upgrade socks5:// to socks5h://, got: {reqwest_proxy:?}"
+        );
+
+        // Dynamic system proxy matcher upgrades socks5:// and preserves auth, and respects NO_PROXY.
+        let matcher = SystemProxyMatcher::builder()
+            .all("socks5://bob:secret@127.0.0.1:1080")
+            .no("internal.corp,10.0.0.0/8")
+            .build();
+        let target = reqwest::Url::parse("https://api.example.com/v1").unwrap();
+        let resolved = resolve_proxy_with_matcher(&matcher, &target)
+            .expect("external target must resolve through system socks5 proxy");
+        assert_eq!(resolved.scheme(), "socks5h");
+        assert_eq!(resolved.username(), "bob");
+        assert_eq!(resolved.password(), Some("secret"));
+        let bypassed = reqwest::Url::parse("https://internal.corp/health").unwrap();
+        assert!(resolve_proxy_with_matcher(&matcher, &bypassed).is_none());
+        refresh_system_proxy_cache();
+
+        // Semicolon and comma merging + strict NO_PROXY validation error reporting.
+        assert_eq!(
+            merge_loopback_no_proxy(Some("corp.local; *.example.org, CORP.LOCAL; ")),
+            "localhost,127.0.0.1,::1,corp.local,*.example.org"
+        );
+        for valid in [
+            "*",
+            "localhost;127.0.0.1,::1",
+            ".corp.local;*.internal.example:8443",
+            "10.0.0.0/8;fe80::/10;[::1]:9000",
+        ] {
+            validate_no_proxy_list(valid)
+                .unwrap_or_else(|e| panic!("expected valid '{valid}': {e}"));
+        }
+        for invalid in [
+            "http://corp.local",
+            "bad host.local",
+            "10.0.0.0/33",
+            "fe80::/129",
+            "corp.local:0",
+            "corp.local:notaport",
+            "not_an_ip/24",
+        ] {
+            assert!(
+                validate_no_proxy_list(invalid).is_err(),
+                "expected invalid NO_PROXY entry '{invalid}' to be rejected"
+            );
+        }
+    }
+
     /// Verifies `get_bounded_bytes` enforces exact and over-limit caps for both declared
     /// `Content-Length` responses and chunked streaming responses without `Content-Length`.
     #[tokio::test]

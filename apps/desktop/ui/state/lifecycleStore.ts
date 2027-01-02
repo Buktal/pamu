@@ -6,6 +6,7 @@ import type {
   ExitPromptPayload,
   ReconciledTurn,
   RuntimeExitSummary,
+  StartupVaultError,
   UncleanExitInfo,
 } from "@pamu/contracts";
 import { create } from "zustand";
@@ -56,11 +57,18 @@ interface LifecycleStoreState {
   uncleanExit: UncleanExitInfo | null;
   uncleanExitDismissed: boolean;
   dismissedUncleanRunId: string | null;
+  vaultError: StartupVaultError | null;
+  vaultErrorDismissedId: string | null;
+  retryingVaultRecovery: boolean;
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
   dismissedProviderNoticeKeys: Record<string, true>;
   loadStartupRecovery: () => Promise<void>;
+  retryVaultRecovery: () => Promise<void>;
+  refreshVaultRecoveryIfNeeded: () => Promise<void>;
+  clearVaultError: () => void;
+  dismissVaultError: () => void;
   subscribe: () => Promise<() => void>;
   openExitPrompt: (payload: ExitPromptPayload) => void;
   dismissExitPrompt: (promptId: number) => void;
@@ -219,6 +227,34 @@ async function confirmExitAction(
   }
 }
 
+// Fetches startup recovery metadata (reconciled turns, unclean exit, settings recovery, vault error).
+async function loadStartupRecoveryAction(
+  set: LifecycleStoreSetter,
+  get: () => LifecycleStoreState,
+) {
+  try {
+    const recovery = await getStartupRecovery();
+    const dismissedRunId = get().dismissedUncleanRunId;
+    const dismissedVaultId = get().vaultErrorDismissedId;
+    const nextVaultError = recovery.vaultError ?? null;
+    set({
+      reconciledTurns: recovery.reconciledTurns,
+      uncleanExit: recovery.uncleanExit,
+      uncleanExitDismissed:
+        recovery.uncleanExit !== null &&
+        recovery.uncleanExit.previousRunId === dismissedRunId,
+      vaultError: nextVaultError,
+      vaultErrorDismissedId:
+        nextVaultError !== null && nextVaultError.errorId === dismissedVaultId
+          ? dismissedVaultId
+          : null,
+    });
+    notifySettingsRecoveryOnce(recovery.settingsRecovery);
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
+  }
+}
+
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitPromptId: null,
@@ -228,25 +264,33 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   uncleanExit: null,
   uncleanExitDismissed: false,
   dismissedUncleanRunId: null,
+  vaultError: null,
+  vaultErrorDismissedId: null,
+  retryingVaultRecovery: false,
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
   dismissedProviderNoticeKeys: {},
-  loadStartupRecovery: async () => {
+  loadStartupRecovery: () => loadStartupRecoveryAction(set, get),
+  retryVaultRecovery: async () => {
+    if (get().retryingVaultRecovery) return;
+    set({ retryingVaultRecovery: true, vaultErrorDismissedId: null });
     try {
-      const recovery = await getStartupRecovery();
-      const dismissedRunId = get().dismissedUncleanRunId;
-      set({
-        reconciledTurns: recovery.reconciledTurns,
-        uncleanExit: recovery.uncleanExit,
-        uncleanExitDismissed:
-          recovery.uncleanExit !== null &&
-          recovery.uncleanExit.previousRunId === dismissedRunId,
-      });
-      notifySettingsRecoveryOnce(recovery.settingsRecovery);
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
+      await get().loadStartupRecovery();
+    } finally {
+      set({ retryingVaultRecovery: false });
     }
+  },
+  refreshVaultRecoveryIfNeeded: async () => {
+    if (get().vaultError === null) return;
+    await get().loadStartupRecovery();
+  },
+  clearVaultError: () => {
+    set({ vaultError: null, vaultErrorDismissedId: null });
+  },
+  dismissVaultError: () => {
+    const errorId = get().vaultError?.errorId ?? null;
+    set({ vaultErrorDismissedId: errorId });
   },
   subscribe: () => subscribeLifecycleEvents(get),
   openExitPrompt: (payload) => openExitPromptState(set, get, payload),

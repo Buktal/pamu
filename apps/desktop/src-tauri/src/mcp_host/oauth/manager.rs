@@ -162,7 +162,7 @@ impl OutboundOAuthManager {
         open_browser: F,
     ) -> Result<McpOAuthStatus, OAuthManagerError>
     where
-        F: FnOnce(&str) -> Result<(), String>,
+        F: FnOnce(&str) -> Result<(), String> + Send + 'static,
     {
         let snapshot = self.load_oauth_snapshot(server_id)?;
         let (login_id, login_cancel) = self.begin_login_slot(server_id);
@@ -440,7 +440,7 @@ impl OutboundOAuthManager {
         cancel: CancellationToken,
     ) -> Result<McpOAuthStatus, OAuthManagerError>
     where
-        F: FnOnce(&str) -> Result<(), String>,
+        F: FnOnce(&str) -> Result<(), String> + Send + 'static,
     {
         if cancel.is_cancelled() {
             return Err(OAuthManagerError::Cancelled);
@@ -506,7 +506,11 @@ impl OutboundOAuthManager {
         if cancel.is_cancelled() {
             return Err(OAuthManagerError::Cancelled);
         }
-        open_browser(&auth_url).map_err(OAuthManagerError::BrowserOpenFailed)?;
+        let browser_url = auth_url.clone();
+        tokio::task::spawn_blocking(move || open_browser(&browser_url))
+            .await
+            .map_err(|err| OAuthManagerError::BrowserOpenFailed(err.to_string()))?
+            .map_err(OAuthManagerError::BrowserOpenFailed)?;
 
         let callback = await_loopback_oauth_callback(callback_listener, cancel.clone()).await?;
         await_cancellable(&cancel, async {

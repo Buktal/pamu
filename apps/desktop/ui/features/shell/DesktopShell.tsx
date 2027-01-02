@@ -47,6 +47,7 @@ import {
 } from "@/state";
 import { DesktopStageContent } from "./DesktopStageContent";
 import { UncleanExitRecoveryBanner } from "./lifecycle/UncleanExitRecoveryBanner";
+import { VaultRecoveryBanner } from "./lifecycle/VaultRecoveryBanner";
 import { ShellHorizontalCanvas, ShellWorkspaceBody } from "./ShellCanvasLayout";
 import { ShellDialogsHost } from "./ShellDialogsHost";
 import { ResizableSidebarFrame } from "./ShellSidebarFrame";
@@ -467,6 +468,7 @@ export function DesktopShell() {
             : reservedRightSlot
         }
       />
+      <VaultRecoveryBanner />
       <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
         activeView={stage.activeView}

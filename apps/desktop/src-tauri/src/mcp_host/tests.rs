@@ -678,7 +678,7 @@ async fn degraded_local_ipc_surfaces_controlled_startup_error() {
     assert_eq!(resp["error"]["data"]["errorId"], json!(err_id.to_string()));
     assert_eq!(
         resp["error"]["data"]["code"],
-        json!(CommandFailureCode::IoError.as_str())
+        json!(CommandFailureCode::KeyringUnavailable.as_str())
     );
 
     server.shutdown(Duration::from_secs(2)).await;

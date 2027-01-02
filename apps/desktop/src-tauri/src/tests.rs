@@ -137,8 +137,9 @@ mod diagnostics_bundle_tests {
         assert_eq!(snap.external_mcp_server_count, 0);
     }
 
-    /// Verifies `collect_known_secrets_for_diagnostics` fails closed when `secrets.enc` exists on
-    /// disk but cannot be decrypted, preventing silent unredacted diagnostic bundle export.
+    /// Verifies `collect_known_secrets_for_diagnostics` fails closed whenever `secrets.enc` exists
+    /// on disk (both with initialized services and when `host.services()` is `None`) and cannot be
+    /// decrypted, preventing silent unredacted diagnostic bundle export.
     #[test]
     fn diagnostics_bundle_fails_closed_when_secrets_vault_is_unreadable() {
         use pamu_agent_runtime::CommandFailureCode;
@@ -149,21 +150,62 @@ mod diagnostics_bundle_tests {
         };
 
         let dir = tempfile::tempdir().unwrap();
+        let empty_dir = tempfile::tempdir().unwrap();
         let keyring = InMemoryMasterKeyProvider::new_arc();
         let writer = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
         let _ = writer.put_new("top-secret-must-never-leak").unwrap();
 
         // Readable vault yields stored secrets for redaction.
-        let ok_secrets = collect_known_secrets_for_diagnostics(Some(&writer)).unwrap();
+        let ok_secrets = collect_known_secrets_for_diagnostics(Some(&writer), None, |_| {
+            unreachable!("fallback store must not be constructed when services store exists")
+        })
+        .unwrap();
         assert_eq!(ok_secrets, vec!["top-secret-must-never-leak".to_string()]);
 
-        // Missing master key on an existing vault must fail closed rather than returning `Vec::new()`.
+        // When host services are uninitialized and no `secrets.enc` exists, export is permitted.
+        let no_vault = collect_known_secrets_for_diagnostics(None, Some(empty_dir.path()), |_| {
+            unreachable!("fallback store must not be constructed when secrets.enc is absent")
+        })
+        .unwrap();
+        assert!(no_vault.is_empty());
+
+        // When host services are uninitialized and data dir cannot be resolved, fail closed.
+        let missing_dir_err = collect_known_secrets_for_diagnostics(None, None, |_| {
+            unreachable!("fallback store must not be constructed without data dir")
+        })
+        .expect_err("missing data dir must fail closed");
+        assert_eq!(
+            missing_dir_err.envelope().code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+
+        // When host services are uninitialized and readable `secrets.enc` exists, decrypt via fallback.
+        let fallback_keyring = keyring.clone();
+        let fallback_ok = collect_known_secrets_for_diagnostics(None, Some(dir.path()), |path| {
+            InstanceSecretStore::with_key_provider(path, fallback_keyring)
+        })
+        .unwrap();
+        assert_eq!(fallback_ok, vec!["top-secret-must-never-leak".to_string()]);
+
+        // Missing master key on an existing vault must fail closed both with and without host services.
         keyring.clear_key();
-        let unreadable = InstanceSecretStore::with_key_provider(dir.path(), keyring);
-        let err = collect_known_secrets_for_diagnostics(Some(&unreadable))
-            .expect_err("unreadable vault must reject diagnostic export");
+        let unreadable = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
+        let err = collect_known_secrets_for_diagnostics(Some(&unreadable), None, |_| {
+            unreachable!("fallback store unused")
+        })
+        .expect_err("unreadable vault must reject diagnostic export");
         assert_eq!(
             err.envelope().code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+
+        let fallback_unreadable_err =
+            collect_known_secrets_for_diagnostics(None, Some(dir.path()), |path| {
+                InstanceSecretStore::with_key_provider(path, keyring)
+            })
+            .expect_err("unreadable fallback secrets.enc must fail closed when services is None");
+        assert_eq!(
+            fallback_unreadable_err.envelope().code,
             CommandFailureCode::CredentialVaultUnreadable
         );
     }
@@ -788,8 +830,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            222,
-            "expected exact 222 production #[tauri::command] handlers under src/commands/"
+            223,
+            "expected exact 223 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [

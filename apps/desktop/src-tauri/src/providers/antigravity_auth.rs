@@ -180,7 +180,11 @@ impl AntigravityAuthManager {
                     }
                 };
                 if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
-                    let _ = app.opener().open_url(url, None::<&str>);
+                    let open_app = app.clone();
+                    let open_url = url.clone();
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = open_app.opener().open_url(open_url, None::<&str>);
+                    }));
                 }
                 let completed_authed = matches!(
                     event,

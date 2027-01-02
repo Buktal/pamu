@@ -170,6 +170,7 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     let initial = settings.current();
     let host = app.state::<DesktopHost>();
     host.startup.set_vault_error(vault_error);
+    attach_vault_healthy_hook(app, &secrets);
 
     spawn_runtime_event_forwarders(app, &host.exit, &services);
     let codex_auth_watcher =
@@ -211,6 +212,7 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         scheduled_tasks: services.scheduled_tasks,
         thread_subscriptions: ThreadSubscriptions::for_threads(),
         terminal_subscriptions: TerminalSubscriptions::for_terminals(),
+        worktree_probes: crate::commands::worktrees::WorktreeProbeCoordinator::default(),
         codex_auth_watcher,
         auto_archive,
         mcp_host: mcp_host.clone(),
@@ -246,9 +248,38 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     #[cfg(target_os = "macos")]
     crate::lifecycle::window::install_macos_menu(app);
     if initial.close_to_tray {
-        tray::install_system_tray(app);
+        install_startup_tray(app, &host);
     }
     install_notification_action_listener(app);
+}
+
+/// Registers the secret-vault healthy callback clearing any startup `vault_error` banner automatically.
+fn attach_vault_healthy_hook(
+    app: &AppHandle,
+    secrets: &crate::host_store::secrets::InstanceSecretStore,
+) {
+    let app_for_vault_healthy = app.clone();
+    secrets.attach_on_healthy_hook(std::sync::Arc::new(move || {
+        if let Some(desktop) = app_for_vault_healthy.try_state::<DesktopHost>() {
+            desktop.startup.clear_vault_error();
+        }
+    }));
+}
+
+/// Installs the native system tray during startup, offloading Linux D-Bus probing off the main thread.
+fn install_startup_tray(app: &AppHandle, host: &DesktopHost) {
+    #[cfg(target_os = "linux")]
+    {
+        let tray_app = app.clone();
+        host.exit.track_background_task(async move {
+            let _ = tray::ensure_system_tray_async(tray_app).await;
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = host;
+        tray::install_system_tray(app);
+    }
 }
 
 /// Constructs `LocalMcpHost` and binds its same-user local IPC listener inside the Tauri Tokio runtime.

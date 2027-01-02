@@ -58,6 +58,29 @@ struct ThreadExitLabel {
 }
 
 impl AgentRuntime {
+    /// Computes the sanitized suggested filename for exporting `thread_id` in `format` using a
+    /// lightweight single-row metadata query so callers can open a Save dialog before loading full turns.
+    pub async fn suggested_thread_export_file_name(
+        &self,
+        thread_id: Uuid,
+        format: crate::export::ThreadExportFormat,
+    ) -> Result<String, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        let thread = self
+            .inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await?;
+        Ok(crate::export::sanitize_export_file_name(
+            thread.title.as_deref(),
+            thread_id,
+            format,
+        ))
+    }
+
     /// Returns the number of currently active turns/compactions and queued items without touching SQLite.
     pub async fn active_turn_count(&self) -> usize {
         let state = self.inner.state.lock().await;

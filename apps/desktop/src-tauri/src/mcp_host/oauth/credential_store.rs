@@ -298,6 +298,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.save_sync(credentials))
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
@@ -314,6 +315,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.clear_sync())
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
@@ -333,6 +335,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.clear_if_not_revoked_sync())
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?

@@ -2942,9 +2942,30 @@ mod external_mcp_store_tests {
             .unwrap();
 
         let resolver = DesktopExternalMcpResolver::new(Arc::clone(&settings), Arc::clone(&secrets));
-        let active = resolver.collect_active_secret_values();
+        let active = resolver.collect_active_secret_values().unwrap();
         assert!(active.iter().any(|v| v == "tok_live_access_999"));
         assert!(active.iter().any(|v| v == "tok_live_refresh_888"));
+
+        // Unreadable vault must propagate error instead of swallowing to an empty list, and
+        // scrubbing must fail closed rather than returning unredacted text.
+        let missing_keyring = InMemoryMasterKeyProvider::new_arc();
+        let unreadable_secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            missing_keyring,
+        ));
+        let unreadable_resolver =
+            DesktopExternalMcpResolver::new(Arc::clone(&settings), unreadable_secrets);
+        assert!(
+            unreadable_resolver.collect_active_secret_values().is_err(),
+            "vault read failure must propagate from collect_active_secret_values"
+        );
+        let fail_closed_scrubbed =
+            pamu_agent_runtime::extensions::scrub_text_with_external_mcp_resolver(
+                "leaked tok_live_access_999",
+                &unreadable_resolver,
+            );
+        assert_eq!(fail_closed_scrubbed, "[REDACTED]");
+        assert!(!fail_closed_scrubbed.contains("tok_live_access_999"));
 
         // Changing `scopes` on the same URL must clear and obsolete `credentials_secret_ref`.
         let (updated, _) = update_user_external_mcp_server(
@@ -2979,5 +3000,176 @@ mod external_mcp_store_tests {
                 ..
             }
         ));
+    }
+
+    /// Verifies `SecretStoreError::KeyringUnavailable` maps to dedicated `CommandFailureCode::KeyringUnavailable`,
+    /// cold-start keyring blocking never freezes `reset_vault()`, stale keyring responses never
+    /// resurrect evicted keys, and `on_healthy` fires automatically once a subsequent vault op succeeds.
+    #[test]
+    fn cold_start_keyring_isolation_and_vault_healthy_auto_clear() {
+        use std::sync::{
+            Arc, Condvar, Mutex,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+
+        use pamu_agent_runtime::CommandFailureCode;
+
+        use super::super::secrets::{
+            InstanceSecretStore, MasterKeyProvider, SecretBatchPatch, SecretStoreError,
+        };
+
+        assert_eq!(
+            SecretStoreError::KeyringUnavailable.code(),
+            CommandFailureCode::KeyringUnavailable
+        );
+
+        struct BlockingColdStartKeyring {
+            inner: Arc<InMemoryMasterKeyProvider>,
+            entered_load: Arc<(Mutex<bool>, Condvar)>,
+            release_load: Arc<(Mutex<bool>, Condvar)>,
+            block_next_load: AtomicBool,
+        }
+
+        impl MasterKeyProvider for BlockingColdStartKeyring {
+            fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+                if self.block_next_load.swap(false, Ordering::AcqRel) {
+                    {
+                        let (lock, cv) = &*self.entered_load;
+                        *lock.lock().unwrap() = true;
+                        cv.notify_all();
+                    }
+                    let (lock, cv) = &*self.release_load;
+                    let mut released = lock.lock().unwrap();
+                    while !*released {
+                        released = cv.wait(released).unwrap();
+                    }
+                }
+                self.inner.load_key()
+            }
+
+            fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+                self.inner.store_key(key)
+            }
+
+            fn delete_key(&self) -> Result<(), SecretStoreError> {
+                self.inner.delete_key()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let inner = InMemoryMasterKeyProvider::new_arc();
+        let seeder = InstanceSecretStore::with_key_provider(dir.path(), inner.clone());
+        let secret_ref = seeder.put_new("seeded-secret-value").unwrap();
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let provider = Arc::new(BlockingColdStartKeyring {
+            inner: inner.clone(),
+            entered_load: Arc::clone(&entered),
+            release_load: Arc::clone(&release),
+            block_next_load: AtomicBool::new(true),
+        });
+        let store = Arc::new(InstanceSecretStore::with_key_provider(dir.path(), provider));
+        let healthy_calls = Arc::new(AtomicUsize::new(0));
+        let healthy_counter = Arc::clone(&healthy_calls);
+        store.attach_on_healthy_hook(Arc::new(move || {
+            healthy_counter.fetch_add(1, Ordering::AcqRel);
+        }));
+
+        // Start a cold-start read that parks inside `key_provider.load_key()`.
+        let reader_store = Arc::clone(&store);
+        let reader_ref = secret_ref.clone();
+        let reader = std::thread::spawn(move || reader_store.get_many(&[reader_ref]));
+
+        {
+            let (lock, cv) = &*entered;
+            let mut guard = lock.lock().unwrap();
+            while !*guard {
+                let (next, timeout) = cv.wait_timeout(guard, Duration::from_secs(5)).unwrap();
+                assert!(!timeout.timed_out(), "reader never entered load_key");
+                guard = next;
+            }
+        }
+
+        // `reset_vault()` must complete immediately without waiting on the blocked `load_key()` thread.
+        assert!(store.reset_vault().unwrap());
+        assert_eq!(healthy_calls.load(Ordering::Acquire), 1);
+
+        // Unblock the stalled cold-start read; because `reset_vault` bumped the cache generation
+        // and cleared the key, it must not resurrect the stale key into `key_cache`.
+        {
+            let (lock, cv) = &*release;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        assert_eq!(
+            reader.join().unwrap(),
+            Err(SecretStoreError::MissingMasterKey)
+        );
+
+        // Subsequent successful write fires `on_healthy` again, proving auto-clear semantics.
+        let mut batch = SecretBatchPatch::default();
+        let next_ref = batch.stage_put("recovered-secret").unwrap();
+        store.apply_batch(batch).unwrap();
+        assert!(healthy_calls.load(Ordering::Acquire) >= 2);
+        let fetched = store.get_many(&[next_ref.clone()]).unwrap();
+        assert_eq!(
+            fetched.get(&next_ref).map(|v| v.as_str()),
+            Some("recovered-secret")
+        );
+    }
+
+    /// Verifies `run_serialized_host_mutation` serializes concurrent async mutations via
+    /// `async_mutation_lock` so two overlapping writes never run concurrently inside the blocking pool.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn serialized_host_mutation_prevents_overlapping_blocking_writes() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+
+        use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
+
+        use super::super::settings::SettingsStore;
+        use super::super::transaction::run_serialized_host_mutation;
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for _ in 0..6 {
+            let store = Arc::clone(&settings);
+            let active = Arc::clone(&in_flight);
+            let peak = Arc::clone(&max_in_flight);
+            handles.push(tokio::spawn(async move {
+                run_serialized_host_mutation(
+                    &store,
+                    CommandFailureCode::SettingsIoError,
+                    stage::STORAGE,
+                    "test serialized mutation",
+                    move || {
+                        let current = active.fetch_add(1, Ordering::AcqRel) + 1;
+                        peak.fetch_max(current, Ordering::AcqRel);
+                        std::thread::sleep(Duration::from_millis(15));
+                        active.fetch_sub(1, Ordering::AcqRel);
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap();
+        }
+        assert_eq!(
+            max_in_flight.load(Ordering::Acquire),
+            1,
+            "async_mutation_lock must strictly serialize blocking host mutations"
+        );
     }
 }

@@ -1390,6 +1390,75 @@ mod exit_tests {
         assert!(threads.cancel(sub_id).unwrap().is_none());
     }
 
+    /// Verifies `StreamSubscriptionRegistry::try_register` drops its internal mutex BEFORE
+    /// invoking `on_reserved` (so concurrent `try_register`/`cancel` never deadlock on slow
+    /// `Channel::send` IPC) and rolls back only its own reserved slot token on failure.
+    #[test]
+    fn subscription_try_register_runs_snapshot_callback_lock_free_and_rolls_back_on_error() {
+        use pamu_agent_runtime::CommandFailureCode;
+        use uuid::Uuid;
+
+        use crate::lifecycle::subscriptions::ThreadSubscriptions;
+
+        let exit = ExitCoordinator::default();
+        let threads = ThreadSubscriptions::for_threads();
+        let primary_id = Uuid::new_v4();
+        let sibling_id = Uuid::new_v4();
+
+        // 1. Inside `on_reserved`, the registry mutex must NOT be held: registering a sibling ID
+        //    and rejecting a duplicate of the reserved `primary_id` must succeed without deadlock.
+        let threads_inside = threads.clone();
+        let exit_inside = ExitCoordinator::default();
+        let err = threads
+            .try_register(&exit, primary_id, (), move || {
+                // Sibling registration must acquire the lock immediately without blocking.
+                let _sibling_rx = threads_inside
+                    .try_register(&exit_inside, sibling_id, (), || Ok(()))
+                    .expect("sibling try_register must not deadlock while snapshot sends");
+                // Reserved primary_id is already visible so duplicate registration fails fast.
+                let dup_err = threads_inside
+                    .try_register(&exit_inside, primary_id, (), || Ok(()))
+                    .expect_err("duplicate registration of reserved slot must fail");
+                assert_eq!(
+                    dup_err.envelope().code,
+                    CommandFailureCode::SubscriptionConflict
+                );
+                // Return error to trigger slot rollback.
+                Err(crate::commands::HostCommandError::host(
+                    CommandFailureCode::HostCommandFailed,
+                    pamu_agent_runtime::diagnostics::stage::HOST,
+                    "simulated channel send failure",
+                ))
+            })
+            .expect_err("failed snapshot send must return error");
+        assert_eq!(err.envelope().code, CommandFailureCode::HostCommandFailed);
+
+        // After rollback, `primary_id` is freed while `sibling_id` remains active.
+        assert!(threads.cancel(primary_id).unwrap().is_none());
+        assert!(threads.cancel(sibling_id).unwrap().is_some());
+
+        // 2. If `primary_id` was cancelled and re-registered while a failing `on_reserved` ran,
+        //    rolling back the old failed slot must NOT remove the newer re-registered slot.
+        let re_id = Uuid::new_v4();
+        let threads_re = threads.clone();
+        let exit_re = ExitCoordinator::default();
+        let _ = threads.try_register(&exit, re_id, (), move || {
+            assert!(threads_re.cancel(re_id).unwrap().is_some());
+            let _replacement = threads_re
+                .try_register(&exit_re, re_id, (), || Ok(()))
+                .expect("re-registering cancelled slot must succeed");
+            Err(crate::commands::HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                pamu_agent_runtime::diagnostics::stage::HOST,
+                "stale send failed after replacement",
+            ))
+        });
+        assert!(
+            threads.cancel(re_id).unwrap().is_some(),
+            "rollback of stale token must preserve the newer re-registered slot"
+        );
+    }
+
     // Verifies `forward_broadcast_stream` invokes the resync callback on `RecvError::Lagged(skipped)`
     // instead of silently dropping, continues forwarding subsequent events, and exits cleanly on shutdown.
     #[tokio::test]
@@ -2176,7 +2245,7 @@ mod background_and_cli_lifecycle_tests {
         let vault_error =
             vault_error.expect("locked keyring with existing vault must report error");
         assert_eq!(vault_error.kind, HostStartupErrorKind::KeyringUnavailable);
-        assert_eq!(vault_error.code, CommandFailureCode::IoError);
+        assert_eq!(vault_error.code, CommandFailureCode::KeyringUnavailable);
         assert!(!vault_error.summary_zh.is_empty());
         assert!(
             !vault_error

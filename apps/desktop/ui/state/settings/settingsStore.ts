@@ -46,6 +46,7 @@ import {
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
+import { useLifecycleStore } from "@/state/lifecycleStore";
 import { useNavigationStore } from "@/state/navigationStore";
 import { appToast } from "@/state/toast";
 import {
@@ -186,6 +187,9 @@ async function runSettingsPatch(
     applyThemePreference(saved.theme);
     applyTypographyPreferences(saved);
     set({ settings: saved });
+    if (patch.outboundProxy !== undefined) {
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
+    }
     return true;
   } catch (error) {
     applyThemePreference(previous.theme);
@@ -363,6 +367,7 @@ function commitCreateProviderInstance(
         },
       }));
       useNavigationStore.getState().setSelectedSettingsInstanceId(created.id);
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return created;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -388,6 +393,7 @@ function commitUpdateProviderInstance(
           },
         },
       }));
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return updated;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -427,6 +433,7 @@ function commitDeleteProviderInstance(
       useNavigationStore
         .getState()
         .reconcileDeletedInstance(instanceId, remainingIds);
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return true;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -464,6 +471,7 @@ function commitLocalMcpMutation(
       set((state) => ({
         settings: { ...state.settings, localMcp: snapshot.settings },
       }));
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return snapshot;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
