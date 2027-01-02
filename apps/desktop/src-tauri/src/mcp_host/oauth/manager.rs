@@ -23,6 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
 
+pub(super) use super::http_client::validate_oauth_authorization_url;
 use super::{
     callback::await_loopback_oauth_callback,
     credential_store::{
@@ -496,6 +497,8 @@ impl OutboundOAuthManager {
                 .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
         }
 
+        let base_url = reqwest::Url::parse(&snapshot.url)
+            .map_err(|err| OAuthManagerError::AuthFailed(format!("Invalid MCP URL: {err}")))?;
         let auth_url = await_cancellable(&cancel, async {
             manager
                 .get_authorization_url(&scope_refs)
@@ -503,6 +506,7 @@ impl OutboundOAuthManager {
                 .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))
         })
         .await?;
+        let auth_url = validate_oauth_authorization_url(&auth_url, &base_url)?;
         if cancel.is_cancelled() {
             return Err(OAuthManagerError::Cancelled);
         }

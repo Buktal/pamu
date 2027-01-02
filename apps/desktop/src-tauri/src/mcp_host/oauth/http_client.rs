@@ -368,3 +368,34 @@ impl OAuthHttpClient for SharedPoolOAuthHttpClient {
         })
     }
 }
+
+/// Validates an OAuth authorization URL before invoking the OS browser opener.
+pub(super) fn validate_oauth_authorization_url(
+    raw: &str,
+    base_url: &reqwest::Url,
+) -> Result<String, super::manager::OAuthManagerError> {
+    let fail = |msg: &str| super::manager::OAuthManagerError::AuthFailed(msg.to_string());
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || raw.chars().any(char::is_control) {
+        return Err(fail(
+            "OAuth authorization URL is empty or has control chars",
+        ));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| fail(&format!("Invalid OAuth authorization URL: {err}")))?;
+    if !parsed.has_host() {
+        return Err(fail("OAuth authorization URL must include a valid host"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(fail("OAuth authorization URL must not contain userinfo"));
+    }
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_url(&parsed) => {}
+        scheme => return Err(fail(&format!("OAuth URL scheme '{scheme}' is not allowed"))),
+    }
+    if !OAuthAddressPolicy::new(base_url).allows_url(&parsed) {
+        return Err(fail("OAuth authorization URL host is blocked by policy"));
+    }
+    Ok(parsed.into())
+}

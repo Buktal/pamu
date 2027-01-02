@@ -124,6 +124,7 @@ struct MockOAuthServerState {
     sse_delay_ms: AtomicUsize,
     discovery_calls: AtomicUsize,
     stall_path: Mutex<Option<String>>,
+    authorization_endpoint_override: Mutex<Option<String>>,
 }
 
 impl MockOAuthServerState {
@@ -144,6 +145,7 @@ impl MockOAuthServerState {
             sse_delay_ms: AtomicUsize::new(0),
             discovery_calls: AtomicUsize::new(0),
             stall_path: Mutex::new(None),
+            authorization_endpoint_override: Mutex::new(None),
         })
     }
 }
@@ -247,8 +249,14 @@ async fn handle_mock_oauth_http(
         || path.starts_with("/.well-known/openid-configuration")
     {
         state.discovery_calls.fetch_add(1, Ordering::SeqCst);
+        let auth_endpoint = state
+            .authorization_endpoint_override
+            .lock()
+            .expect("lock poisoned")
+            .clone()
+            .unwrap_or_else(|| format!("{}/authorize", state.base_url));
         let mut doc = json!({
-            "authorization_endpoint": format!("{}/authorize", state.base_url),
+            "authorization_endpoint": auth_endpoint,
             "token_endpoint": format!("{}/token", state.base_url),
             "registration_endpoint": format!("{}/register", state.base_url),
             "response_types_supported": ["code"],
@@ -2757,6 +2765,137 @@ async fn oauth_gateway_fails_closed_when_custom_header_env_var_is_missing() {
             .expect("lock poisoned")
             .is_empty()
     );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
+}
+
+#[test]
+fn validate_oauth_authorization_url_enforces_scheme_host_userinfo_and_policy() {
+    use super::manager::{OAuthManagerError, validate_oauth_authorization_url};
+
+    let public_base = reqwest::Url::parse("https://mcp.example.com/mcp").unwrap();
+    let loopback_v4_base = reqwest::Url::parse("http://127.0.0.1:8080/mcp").unwrap();
+    let loopback_v6_base = reqwest::Url::parse("http://[::1]:8080/mcp").unwrap();
+
+    // Valid HTTPS URL preserves PKCE/state/resource/redirect_uri/scope query parameters intact.
+    let valid_https = "https://auth.example.com/authorize?response_type=code&code_challenge=abc123&code_challenge_method=S256&state=xyz&resource=https%3A%2F%2Fmcp.example.com%2Fmcp&redirect_uri=http%3A%2F%2F127.0.0.1%3A4321%2Fcallback&scope=mcp%3Aread";
+    assert_eq!(
+        validate_oauth_authorization_url(valid_https, &public_base).unwrap(),
+        valid_https
+    );
+
+    // Loopback HTTP URLs (IPv4, localhost, IPv6) are allowed for loopback OAuth servers.
+    for (base, url) in [
+        (&loopback_v4_base, "http://127.0.0.1:8080/authorize?state=1"),
+        (&loopback_v4_base, "http://localhost:8080/authorize?state=1"),
+        (&loopback_v4_base, "http://[::1]:8080/authorize?state=1"),
+        (&loopback_v6_base, "http://[::1]:8080/authorize?state=1"),
+    ] {
+        assert_eq!(
+            validate_oauth_authorization_url(url, base).unwrap(),
+            url,
+            "expected loopback HTTP authorization URL {url:?} to be allowed"
+        );
+    }
+
+    // Reject non-HTTP(S) schemes, control chars, userinfo, non-loopback HTTP, and blocked IPs.
+    for rejected in [
+        "",
+        "   ",
+        "not-a-url",
+        "https://",
+        "http://",
+        "file:///etc/hosts",
+        "smb://attacker.example/share",
+        "custom-app://launch",
+        "javascript:alert(1)",
+        "mailto:user@example.com",
+        "data:text/html,<script>alert(1)</script>",
+        "https://auth.example.com/authorize\nX-Injected: 1",
+        "https://auth.example.com/authorize\r\n",
+        "https://auth.example.com/\tauthorize",
+        "https://auth.example.com/\0authorize",
+        "https://user@auth.example.com/authorize",
+        "https://user:pass@auth.example.com/authorize",
+        "https://:pass@auth.example.com/authorize",
+        "http://auth.example.com/authorize",
+        "http://127.example.com/authorize",
+        "http://127.0.0.1:8080/authorize",
+        "http://[::1]:8080/authorize",
+        "https://169.254.169.254/authorize",
+        "https://10.0.0.1/authorize",
+    ] {
+        let Err(err) = validate_oauth_authorization_url(rejected, &public_base) else {
+            panic!("expected {rejected:?} to be rejected");
+        };
+        assert!(
+            matches!(err, OAuthManagerError::AuthFailed(_)),
+            "expected AuthFailed for {rejected:?}, got {err:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interactive_login_rejects_unsafe_authorization_endpoint_without_opening_browser() {
+    use super::manager::OAuthManagerError;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, _ext_resolver, _services) = build_oauth_test_host();
+
+    let (created, _) = create_user_external_mcp_server(
+        &settings,
+        &secrets,
+        CreateExternalMcpServerInput {
+            id: Some("unsafe-auth-url".into()),
+            name: "Unsafe Auth URL".into(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url: format!("{}/mcp", idp.base_url),
+                headers: Vec::new(),
+                auth: ExternalMcpAuthPatch::OAuth {
+                    client_id: None,
+                    client_secret: SecretFieldPatch::Keep,
+                    scopes: vec!["mcp:read".into()],
+                },
+            }),
+        },
+    )
+    .expect("create oauth server");
+
+    for malicious_endpoint in [
+        "file:///etc/hosts",
+        "smb://attacker.example/share",
+        "custom-app://launch",
+        "https://evil\x00.example/authorize",
+        "https://user:pass@auth.example.com/authorize",
+        "http://auth.example.com/authorize",
+    ] {
+        *idp.authorization_endpoint_override
+            .lock()
+            .expect("lock poisoned") = Some(malicious_endpoint.to_string());
+        let opened = Arc::new(AtomicBool::new(false));
+        let opened_cb = Arc::clone(&opened);
+
+        let Err(err) = host
+            .oauth_manager()
+            .start_interactive_login(&created.id, move |_| {
+                opened_cb.store(true, Ordering::Release);
+                Ok(())
+            })
+            .await
+        else {
+            panic!("expected interactive login to reject {malicious_endpoint:?}");
+        };
+        assert!(
+            matches!(err, OAuthManagerError::AuthFailed(_)),
+            "expected AuthFailed for {malicious_endpoint:?}, got {err:?}"
+        );
+        assert!(
+            !opened.load(Ordering::Acquire),
+            "open_browser callback must never be invoked for {malicious_endpoint:?}"
+        );
+    }
 
     idp_ct.cancel();
     host.shutdown(Duration::from_secs(2)).await;
