@@ -1,7 +1,11 @@
 //! Pure-local Git remote push target resolution, alias-safe upstream vs first-publish planning,
 //! bounded outgoing commit previews (50-commit cap), and local Git context collection for PRs.
 
-use std::path::Path;
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 
@@ -9,19 +13,22 @@ use crate::{
     RuntimeError,
     git_delivery::{
         GIT_PUSH_PREVIEW_MAX_COMMITS, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-        PullRequestForgeKind, parse_remote_repository,
+        ParsedRemoteRepository, PullRequestForgeKind, parse_remote_repository_async,
+        parse_remote_repository_with_cached_alias,
     },
 };
 
 use super::{
-    cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, map_git_command_error},
+    cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, map_git_command_error, run_git_blocking},
+    diff,
     remote_status::{
-        git_ref_exists, read_default_branch, read_local_remotes, resolve_primary_remote,
+        git_ref_exists, normalize_base_branch_name, read_default_branch, read_local_remotes,
+        resolve_primary_remote,
     },
     status::{ParsedPorcelainStatus, parse_status_porcelain_v2, read_optional_git_config},
 };
 
-pub(crate) use super::remote_status::collect_local_pr_git_context;
+pub(crate) use super::remote_status::collect_local_pr_git_context_async;
 
 /// Resolved push destination derived purely from local Git refs and config.
 #[derive(Clone, Debug)]
@@ -65,6 +72,22 @@ pub(crate) fn is_alias_of_upstream_head(
     local_branch == upstream_branch
         || (local_branch.ends_with(&format!("/{upstream_branch}"))
             && upstream_ref.ends_with(&format!("/{local_branch}")))
+}
+
+/// Returns whether a differently-named remote tracking branch is a legitimate renamed branch
+/// upstream (distinct from the remote's default branch and the local branch's `pamu-merge-base`).
+pub(crate) fn is_renamed_non_default_upstream(
+    upstream_branch: &str,
+    default_branch: Option<&str>,
+    pamu_merge_base: Option<&str>,
+) -> bool {
+    if default_branch == Some(upstream_branch) || pamu_merge_base == Some(upstream_branch) {
+        return false;
+    }
+    if default_branch.is_none() && matches!(upstream_branch, "main" | "master") {
+        return false;
+    }
+    true
 }
 
 /// Splits an upstream ref (for example `origin/feat/x`) into `(remote_name, remote_branch)`
@@ -247,8 +270,12 @@ pub(crate) fn resolve_push_plan(
         .filter_map(|remote| read_remote_url(cli, repo_root, remote, false))
         .collect();
     let redacted_remote_url = redact_url(&raw_remote_url, UrlRedactionPolicy::GitRemote);
-    let forge_kind = parse_remote_repository(&raw_remote_url)
-        .or_else(|| raw_fetch_url.as_deref().and_then(parse_remote_repository))
+    let forge_kind = parse_remote_repository_with_cached_alias(&raw_remote_url)
+        .or_else(|| {
+            raw_fetch_url
+                .as_deref()
+                .and_then(parse_remote_repository_with_cached_alias)
+        })
         .map(|repo| repo.forge_kind)
         .unwrap_or(PullRequestForgeKind::Unknown);
     let default_branch = read_default_branch(cli, repo_root, Some(&remote_name));
@@ -290,15 +317,28 @@ pub(crate) fn resolve_push_plan(
     }))
 }
 
-/// Builds a complete pre-flight `GitPushPreview` with redacted URL and up to 50 pending commits.
+/// Pure-local push preview bundled with unredacted push/fetch URLs for async SSH alias lookup.
+pub(crate) struct PushPreviewDraft {
+    pub preview: GitPushPreview,
+    pub raw_remote_url: Option<String>,
+    pub raw_fetch_url: Option<String>,
+}
+
+/// Builds a pre-flight `PushPreviewDraft` with redacted URL and up to 50 pending commits.
 pub(crate) fn preview_workspace_push(
     cli: &GitCli,
     repo_root: &Path,
     remote_override: Option<&str>,
-) -> Result<GitPushPreview, RuntimeError> {
+) -> Result<PushPreviewDraft, RuntimeError> {
     let plan = match resolve_push_plan(cli, repo_root, remote_override)? {
         Ok(plan) => plan,
-        Err(unavailable) => return Ok(unavailable),
+        Err(unavailable) => {
+            return Ok(PushPreviewDraft {
+                preview: unavailable,
+                raw_remote_url: None,
+                raw_fetch_url: None,
+            });
+        }
     };
 
     let (commits, commits_truncated) = read_outgoing_commits(
@@ -309,30 +349,90 @@ pub(crate) fn preview_workspace_push(
         GIT_PUSH_PREVIEW_MAX_COMMITS,
     );
 
-    Ok(GitPushPreview {
-        available: true,
-        failure_kind: None,
-        message: None,
-        local_branch: Some(plan.local_branch),
-        remote_name: Some(plan.remote_name),
-        remote_url: (!plan.redacted_remote_url.is_empty()).then_some(plan.redacted_remote_url),
-        target_branch: Some(plan.target_branch),
-        upstream_branch: plan.upstream_branch,
-        set_upstream: plan.set_upstream,
-        is_default_branch: plan.is_default_branch,
-        default_branch: plan.default_branch,
-        available_remotes: plan.available_remotes,
-        ahead_count: plan.ahead_count,
-        behind_count: plan.behind_count,
-        commits,
-        commits_truncated,
-        dirty: plan.dirty,
-        forge_kind: plan.forge_kind,
+    let raw_remote_url = (!plan.raw_remote_url.is_empty()).then_some(plan.raw_remote_url);
+    Ok(PushPreviewDraft {
+        preview: GitPushPreview {
+            available: true,
+            failure_kind: None,
+            message: None,
+            local_branch: Some(plan.local_branch),
+            remote_name: Some(plan.remote_name),
+            remote_url: (!plan.redacted_remote_url.is_empty()).then_some(plan.redacted_remote_url),
+            target_branch: Some(plan.target_branch),
+            upstream_branch: plan.upstream_branch,
+            set_upstream: plan.set_upstream,
+            is_default_branch: plan.is_default_branch,
+            default_branch: plan.default_branch,
+            available_remotes: plan.available_remotes,
+            ahead_count: plan.ahead_count,
+            behind_count: plan.behind_count,
+            commits,
+            commits_truncated,
+            dirty: plan.dirty,
+            forge_kind: plan.forge_kind,
+        },
+        raw_remote_url,
+        raw_fetch_url: plan.raw_fetch_url,
     })
 }
 
+/// Resolves `forge_kind` for an available push preview asynchronously using `resolve_url`
+/// when pure/cached parsing left it `Unknown` (for example `~/.ssh/config` host aliases).
+pub(crate) async fn resolve_push_preview_forge_kind_with<F, Fut>(
+    raw_remote_url: Option<&str>,
+    raw_fetch_url: Option<&str>,
+    fallback: PullRequestForgeKind,
+    resolve_url: F,
+) -> PullRequestForgeKind
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Option<ParsedRemoteRepository>>,
+{
+    if fallback != PullRequestForgeKind::Unknown {
+        return fallback;
+    }
+    if let Some(url) = raw_remote_url.filter(|value| !value.is_empty())
+        && let Some(repo) = resolve_url(url.to_string()).await
+        && repo.forge_kind != PullRequestForgeKind::Unknown
+    {
+        return repo.forge_kind;
+    }
+    if let Some(url) = raw_fetch_url.filter(|value| !value.is_empty())
+        && let Some(repo) = resolve_url(url.to_string()).await
+    {
+        return repo.forge_kind;
+    }
+    fallback
+}
+
+/// Builds a `GitPushPreview` and resolves SSH host aliases asynchronously outside blocking I/O.
+pub(crate) async fn preview_workspace_push_async(
+    cli: Arc<GitCli>,
+    execution_path: PathBuf,
+    remote_override: Option<String>,
+) -> Result<GitPushPreview, RuntimeError> {
+    let mut draft = run_git_blocking("git preview push task failed", move || {
+        let repo = cli
+            .resolve_repository(&execution_path)
+            .map_err(diff::unavailable_reason_to_error)?;
+        preview_workspace_push(&cli, &repo.repo_root, remote_override.as_deref())
+    })
+    .await?;
+    if draft.preview.available && draft.preview.forge_kind == PullRequestForgeKind::Unknown {
+        draft.preview.forge_kind = resolve_push_preview_forge_kind_with(
+            draft.raw_remote_url.as_deref(),
+            draft.raw_fetch_url.as_deref(),
+            draft.preview.forge_kind,
+            |url| async move { parse_remote_repository_async(&url).await },
+        )
+        .await;
+    }
+    Ok(draft.preview)
+}
+
 /// Resolves `(remote_name, target_branch, set_upstream, uses_existing_own_upstream)` honoring
-/// Git push precedence and guarding feature branches against overwriting base upstreams.
+/// Git push precedence, preserving renamed non-default upstreams, and guarding feature branches
+/// against overwriting shared base upstreams (`origin/main` or `pamu-merge-base`).
 fn determine_push_mapping(
     cli: &GitCli,
     repo_root: &Path,
@@ -345,9 +445,28 @@ fn determine_push_mapping(
         read_optional_git_config(cli, repo_root, &format!("branch.{local_branch}.remote"));
     let parsed_upstream = upstream_ref.and_then(|u| split_upstream_ref(u, available_remotes));
     let has_own_remote_upstream = configured_branch_remote.as_deref() != Some(".")
-        && parsed_upstream.as_ref().is_some_and(|(_, up_branch)| {
-            upstream_ref.is_some_and(|u| is_alias_of_upstream_head(local_branch, up_branch, u))
-        });
+        && parsed_upstream
+            .as_ref()
+            .is_some_and(|(up_remote, up_branch)| {
+                let is_own_alias = upstream_ref
+                    .is_some_and(|u| is_alias_of_upstream_head(local_branch, up_branch, u));
+                if is_own_alias {
+                    return true;
+                }
+                let upstream_default = read_default_branch(cli, repo_root, Some(up_remote));
+                let pamu_merge_base = read_optional_git_config(
+                    cli,
+                    repo_root,
+                    &format!("branch.{local_branch}.pamu-merge-base"),
+                )
+                .map(|raw| normalize_base_branch_name(&raw, available_remotes))
+                .filter(|value| !value.is_empty());
+                is_renamed_non_default_upstream(
+                    up_branch,
+                    upstream_default.as_deref(),
+                    pamu_merge_base.as_deref(),
+                )
+            });
 
     if let Some(requested_remote) = remote_override {
         if has_own_remote_upstream

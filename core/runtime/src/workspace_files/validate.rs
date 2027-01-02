@@ -11,6 +11,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[cfg(windows)]
+use pamu_platform::paths::strip_windows_extended_prefix_for_compare;
 use pamu_platform::paths::{
     LocalPathError, is_within_canonical_root, resolve_local_canonical_path,
     resolve_local_canonical_path_from_base,
@@ -315,13 +317,13 @@ pub(crate) fn contains_git_metadata_relative(canonical_root: &Path, resolved: &P
     let Ok(relative) = resolved.strip_prefix(canonical_root) else {
         #[cfg(windows)]
         {
-            let root_str = dunce::simplified(canonical_root)
-                .to_string_lossy()
+            let root_raw = canonical_root.to_string_lossy();
+            let root_str = strip_windows_extended_prefix_for_compare(&root_raw)
                 .replace('/', "\\")
                 .trim_end_matches('\\')
                 .to_lowercase();
-            let res_str = dunce::simplified(resolved)
-                .to_string_lossy()
+            let res_raw = resolved.to_string_lossy();
+            let res_str = strip_windows_extended_prefix_for_compare(&res_raw)
                 .replace('/', "\\")
                 .to_lowercase();
             if let Some(tail) = res_str.strip_prefix(&root_str)

@@ -2,10 +2,7 @@
 //! Skips individual malformed provider, model, or cost entries cleanly so one dirty upstream
 //! record never aborts the entire remote pricing catalog sync.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fmt,
-};
+use std::{collections::HashMap, fmt};
 
 use serde::{
     Deserialize, Deserializer,
@@ -252,15 +249,78 @@ impl<'de> Deserialize<'de> for ModelsDevModelRecord {
     }
 }
 
-/// Returns whether `provider_id` is a first-party model vendor whose bare model ID takes precedence.
-fn is_primary_vendor(provider_id: &str) -> bool {
-    matches!(provider_id, "anthropic" | "openai" | "google")
+/// Precedence tier for resolving bare `<model>` pricing keys across overlapping catalog providers.
+/// Canonical first-party model vendors beat regional/plan first-party variants, which in turn beat
+/// multi-vendor aggregators, resellers, and cloud proxies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum BareVendorPriority {
+    Aggregator = 1,
+    RegionalFirstParty = 2,
+    PrimaryFirstParty = 3,
+}
+
+/// Canonical first-party model vendor IDs shared between `models.dev` bare-key priority
+/// classification and provider-agnostic pricing catalog prefix lookups.
+pub(super) const PRIMARY_VENDOR_IDS: &[&str] = &[
+    "anthropic",
+    "openai",
+    "google",
+    "deepseek",
+    "xai",
+    "mistral",
+    "cohere",
+    "perplexity",
+    "zhipuai",
+    "zai",
+    "moonshotai",
+    "minimax",
+    "alibaba",
+    "qwen",
+    "meta",
+    "llama",
+    "stepfun",
+    "xiaomi",
+    "ai21",
+    "01-ai",
+    "baichuan",
+    "inception",
+    "reka",
+    "upstage",
+    "voyage",
+    "voyageai",
+    "nvidia",
+    "amazon",
+    "bytedance",
+    "baidu",
+    "tencent",
+];
+
+/// Classifies the bare-key precedence of `(provider_lower, model_lower)` so resold foreign-prefixed
+/// models never shadow the canonical first-party vendor rate.
+fn classify_bare_vendor_priority(provider_lower: &str, model_lower: &str) -> BareVendorPriority {
+    if let Some((prefix, _)) = model_lower.split_once('/')
+        && prefix != provider_lower
+    {
+        return BareVendorPriority::Aggregator;
+    }
+    if PRIMARY_VENDOR_IDS.contains(&provider_lower) {
+        return BareVendorPriority::PrimaryFirstParty;
+    }
+    match provider_lower {
+        "alibaba-cn"
+        | "moonshotai-cn"
+        | "minimax-cn"
+        | "zhipuai-coding-plan"
+        | "zai-coding-plan"
+        | "kimi-for-coding" => BareVendorPriority::RegionalFirstParty,
+        _ => BareVendorPriority::Aggregator,
+    }
 }
 
 /// Accumulator populated in a single streaming `serde` pass over `models.dev/api.json`.
 struct CatalogBuilder {
     models: HashMap<String, ModelPricingEntry>,
-    primary_bare_keys: HashSet<String>,
+    bare_priorities: HashMap<String, BareVendorPriority>,
 }
 
 impl CatalogBuilder {
@@ -284,11 +344,13 @@ impl CatalogBuilder {
             .next()
             .unwrap_or(&model_lower)
             .to_string();
-        if is_primary_vendor(&provider_lower) {
-            self.models.insert(bare.clone(), entry);
-            self.primary_bare_keys.insert(bare);
-        } else if !self.primary_bare_keys.contains(&bare) {
-            self.models.entry(bare).or_insert(entry);
+        let priority = classify_bare_vendor_priority(&provider_lower, &model_lower);
+        match self.bare_priorities.get(&bare).copied() {
+            Some(existing) if priority <= existing => {}
+            _ => {
+                self.models.insert(bare.clone(), entry);
+                self.bare_priorities.insert(bare, priority);
+            }
         }
     }
 }
@@ -390,7 +452,7 @@ impl<'de> Visitor<'de> for ModelsDevCatalogVisitor {
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
         let mut builder = CatalogBuilder {
             models: HashMap::new(),
-            primary_bare_keys: HashSet::new(),
+            bare_priorities: HashMap::new(),
         };
         while let Some(provider_id) = map.next_key::<String>()? {
             map.next_value_seed(ModelsDevProviderSeed {

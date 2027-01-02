@@ -37,6 +37,8 @@ const zhErrorCodes = {
   settings_io_error: "读写本地设置文件失败，请检查用户数据目录权限。",
   credential_vault_unreadable:
     "无法解密已保存凭据（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 数据与备份 → 清除凭据」安全清除后重新填写。",
+  keyring_unavailable:
+    "系统凭据库当前不可用或已锁定，请先解锁系统钥匙串后重试。",
   host_open_failed: "无法打开目标应用、文件夹或外部编辑器。",
   dialog_failed: "无法打开系统文件或目录选择框。",
   subscription_conflict: "当前对话的实时更新连接出现冲突，请刷新后重试。",
@@ -109,6 +111,7 @@ const zhErrorCodes = {
   workspace_write_too_large:
     "文件超过 8 MB 内置编辑上限，请使用外部编辑器修改。",
   workspace_entry_unwritable: "无法保存工作区文件，请检查文件权限或磁盘状态。",
+  trash_unavailable: "当前位置不支持系统回收站，无法将项目移入回收站。",
   invalid_workspace_path: "工作区路径越界或包含不允许访问的路径。",
   attachment_count_limit_exceeded: "单次发送最多可附带 32 个附件。",
   attachment_size_limit_exceeded: "单次发送附件合计体积不能超过 50 MB。",
@@ -280,6 +283,8 @@ const enErrorCodes = {
     "Could not read or write the local settings file. Check permissions on your data directory.",
   credential_vault_unreadable:
     "Could not decrypt saved credentials (missing master key or corrupted secrets.enc). Open Settings → Data & backup → Clear credentials to reset safely and re-enter them.",
+  keyring_unavailable:
+    "The operating system keyring is locked or unavailable. Unlock your system keyring and try again.",
   host_open_failed:
     "Could not open the target application, folder, or external editor.",
   dialog_failed: "Could not open the system file or folder dialog.",
@@ -390,6 +395,7 @@ const enErrorCodes = {
     "File exceeds the 8 MB inline editing limit. Open it in an external editor to edit.",
   workspace_entry_unwritable:
     "Unable to save the workspace file. Check file permissions or disk space.",
+  trash_unavailable: "System trash is unavailable for this location.",
   invalid_workspace_path:
     "The workspace path is outside the allowed workspace boundary.",
   attachment_count_limit_exceeded:

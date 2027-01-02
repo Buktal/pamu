@@ -40,6 +40,8 @@ struct TrayMenuItems {
 pub struct TrayState {
     available: AtomicBool,
     #[cfg(not(target_os = "macos"))]
+    mount_failed: AtomicBool,
+    #[cfg(not(target_os = "macos"))]
     menu_items: Mutex<Option<TrayMenuItems>>,
 }
 
@@ -49,9 +51,78 @@ impl TrayState {
         self.available.load(Ordering::Acquire)
     }
 
+    /// Reports whether the last attempt to mount the system tray icon failed.
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn is_mount_failed(&self) -> bool {
+        self.mount_failed.load(Ordering::Acquire)
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn set_available(&self, value: bool) {
         self.available.store(value, Ordering::Release);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn set_mount_failed(&self, value: bool) {
+        self.mount_failed.store(value, Ordering::Release);
+    }
+}
+
+/// Classifies whether system tray residency is available on the running platform.
+pub(crate) const fn resolve_tray_availability(
+    is_macos: bool,
+    is_linux: bool,
+    mounted: bool,
+    mount_failed: bool,
+    linux_watcher_available: bool,
+) -> bool {
+    if is_macos {
+        return false;
+    }
+    if is_linux {
+        return mounted || linux_watcher_available;
+    }
+    mounted || !mount_failed
+}
+
+/// Probes whether the current desktop environment provides a usable system tray host
+/// without blocking the Tokio async runtime or main UI thread.
+pub(crate) async fn probe_tray_availability(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        resolve_tray_availability(true, false, false, false, false)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Some(host) = app.try_state::<DesktopHost>() else {
+            return false;
+        };
+        if host.tray.is_available() {
+            return resolve_tray_availability(false, true, true, false, true);
+        }
+        let watcher = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            tokio::task::spawn_blocking(linux_status_notifier_watcher_available),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
+        resolve_tray_availability(false, true, false, host.tray.is_mount_failed(), watcher)
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+    {
+        let Some(host) = app.try_state::<DesktopHost>() else {
+            return false;
+        };
+        resolve_tray_availability(
+            false,
+            false,
+            host.tray.is_available(),
+            host.tray.is_mount_failed(),
+            false,
+        )
     }
 }
 
@@ -73,8 +144,60 @@ fn linux_status_notifier_watcher_available() -> bool {
     reply.body().deserialize::<bool>().unwrap_or(false)
 }
 
-/// Idempotently mounts the native system tray icon on Windows/Linux when not already mounted.
-#[cfg(not(target_os = "macos"))]
+/// Idempotently mounts the native system tray icon on Windows/Linux asynchronously without
+/// blocking the main GUI thread or Tokio workers on Linux D-Bus `StatusNotifierWatcher` probes.
+pub(crate) async fn ensure_system_tray_async(app: AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        false
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Some(host) = app.try_state::<DesktopHost>() else {
+            return false;
+        };
+        if host.tray.is_available() && app.tray_by_id(TRAY_ID).is_some() {
+            return true;
+        }
+        let watcher = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            tokio::task::spawn_blocking(linux_status_notifier_watcher_available),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
+        if !watcher {
+            host.tray.set_mount_failed(true);
+            host.tray.set_available(false);
+            diagnostics::info(
+                stage::WINDOW,
+                "未检测到 StatusNotifierWatcher 托盘宿主，关闭窗口将按常规退出处理",
+            );
+            return false;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mount_app = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                let mounted = mount_system_tray(&mount_app);
+                let _ = tx.send(mounted);
+            })
+            .is_err()
+        {
+            return false;
+        }
+        rx.await.unwrap_or(false)
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+    {
+        ensure_system_tray(&app)
+    }
+}
+
+/// Idempotently mounts the native system tray icon on Windows when not already mounted.
+#[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
 pub(crate) fn ensure_system_tray(app: &AppHandle) -> bool {
     let Some(host) = app.try_state::<DesktopHost>() else {
         return false;
@@ -82,13 +205,18 @@ pub(crate) fn ensure_system_tray(app: &AppHandle) -> bool {
     if host.tray.is_available() && app.tray_by_id(TRAY_ID).is_some() {
         return true;
     }
-    install_system_tray(app);
-    host.tray.is_available()
+    mount_system_tray(app)
 }
 
-/// Installs the native system tray icon on Windows/Linux and records availability in `TrayState`.
-#[cfg(not(target_os = "macos"))]
+/// Installs the native system tray icon on Windows synchronously on startup (no D-Bus probe).
+#[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
 pub(super) fn install_system_tray(app: &AppHandle) {
+    let _ = mount_system_tray(app);
+}
+
+/// Builds and mounts the Tauri system tray icon on Windows/Linux after platform readiness checks.
+#[cfg(not(target_os = "macos"))]
+fn mount_system_tray(app: &AppHandle) -> bool {
     use tauri::{
         menu::{Menu, MenuItem},
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -99,18 +227,11 @@ pub(super) fn install_system_tray(app: &AppHandle) {
     const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/32x32.png");
 
     let Some(host) = app.try_state::<DesktopHost>() else {
-        return;
+        return false;
     };
     let state = &host.tray;
-
-    #[cfg(target_os = "linux")]
-    if !linux_status_notifier_watcher_available() {
-        state.set_available(false);
-        diagnostics::info(
-            stage::WINDOW,
-            "未检测到 StatusNotifierWatcher 托盘宿主，关闭窗口将按常规退出处理",
-        );
-        return;
+    if state.is_available() && app.tray_by_id(TRAY_ID).is_some() {
+        return true;
     }
 
     let language = host
@@ -151,12 +272,16 @@ pub(super) fn install_system_tray(app: &AppHandle) {
     match build() {
         Ok(items) => {
             *state.menu_items.lock().expect("tray menu lock poisoned") = Some(items);
+            state.set_mount_failed(false);
             state.set_available(true);
             diagnostics::info(stage::WINDOW, "已挂载系统托盘图标");
+            true
         }
         Err(_) => {
+            state.set_mount_failed(true);
             state.set_available(false);
             diagnostics::info(stage::WINDOW, "系统托盘不可用，关闭窗口将按常规退出处理");
+            false
         }
     }
 }
@@ -194,10 +319,18 @@ pub(crate) fn remove_system_tray(app: &AppHandle) {
     }
 }
 
-/// macOS uses Dock residency rather than a separate tray icon.
-#[cfg(target_os = "macos")]
+/// macOS and Linux avoid synchronous tray installation on the main thread; Linux uses `ensure_system_tray_async`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn ensure_system_tray(_app: &AppHandle) -> bool {
-    false
+    #[cfg(target_os = "linux")]
+    {
+        _app.try_state::<DesktopHost>()
+            .is_some_and(|host| host.tray.is_available())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        false
+    }
 }
 
 /// macOS uses Dock residency rather than a separate tray icon.

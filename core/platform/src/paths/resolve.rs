@@ -1,11 +1,11 @@
-//! Cross-platform user directory resolution (`dirs` with explicit environment variable precedence),
-//! symlink/NTFS reparse-point detection, canonical root containment checks, and symlink-safe
-//! future-path canonicalization.
+//! User directory resolution, Windows extended-prefix normalization, exact WSL2 distribution
+//! namespace allowlist, symlink/NTFS reparse-point checks, and iterative local canonicalization.
 
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -100,9 +100,36 @@ pub fn local_app_data_dir() -> Option<PathBuf> {
     explicit.or_else(|| dirs::data_local_dir().filter(|path| path.is_absolute()))
 }
 
+/// Resolves the stable path to the currently running Pamu executable, preferring a valid
+/// absolute `APPIMAGE` file path on Linux so persisted client configs and child spawns never
+/// pin an ephemeral `/tmp/.mount_*` FUSE mount path.
+pub fn current_executable_path() -> io::Result<PathBuf> {
+    let appimage_env = env::var_os("APPIMAGE");
+    resolve_current_executable_path(env::consts::OS, appimage_env.as_deref(), env::current_exe)
+}
+
+/// Pure executable-path resolver parameterized by target OS, optional `APPIMAGE` env value,
+/// and fallback `current_exe` lookup.
+pub fn resolve_current_executable_path(
+    target_os: &str,
+    appimage_env: Option<&OsStr>,
+    fallback_current_exe: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
+    if target_os == "linux"
+        && let Some(raw) = appimage_env
+        && !raw.is_empty()
+    {
+        let candidate = PathBuf::from(raw);
+        if candidate.is_absolute() && fs::metadata(&candidate).is_ok_and(|meta| meta.is_file()) {
+            return Ok(candidate);
+        }
+    }
+    fallback_current_exe().map(|exe| dunce::simplified(&exe).to_path_buf())
+}
+
 /// Verifies that a canonical target path stays strictly inside `canonical_root` without matching
 /// sibling prefixes. Applies case-insensitive, separator-normalized matching on Windows after
-/// stripping `\\?\` verbatim prefixes.
+/// stripping `\\?\` and `\\?\UNC\` verbatim prefixes.
 pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool {
     #[cfg(not(windows))]
     {
@@ -111,8 +138,9 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
     #[cfg(windows)]
     {
         let normalize = |path: &Path| {
-            dunce::simplified(path)
-                .to_string_lossy()
+            let text = path.to_string_lossy();
+            let stripped = strip_windows_extended_prefix_for_compare(&text);
+            stripped
                 .replace('/', "\\")
                 .trim_end_matches('\\')
                 .to_lowercase()
@@ -124,6 +152,94 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
                 .strip_prefix(&root_str)
                 .is_some_and(|rest| rest.starts_with('\\'))
     }
+}
+
+/// Strips Windows extended-length path prefixes (`\\?\UNC\...` -> `\\...`, `\\?\<drive>:\...` ->
+/// `<drive>:\...`) while preserving `\\?\GLOBALROOT\...`, `\\.\...`, and POSIX paths untouched.
+pub fn normalize_extended_path(path: &Path) -> PathBuf {
+    if let Some(raw) = path.to_str()
+        && let Some(simplified) = strip_extended_unc_prefix(raw)
+    {
+        return PathBuf::from(simplified);
+    }
+    #[cfg(windows)]
+    {
+        dunce::simplified(path).to_path_buf()
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(raw) = path.to_str()
+            && let Some(drive) = strip_extended_drive_prefix(raw)
+        {
+            return PathBuf::from(drive);
+        }
+        path.to_path_buf()
+    }
+}
+
+/// Strips Windows extended-length prefixes (`\\?\UNC\...` / `//?/UNC/...` and
+/// `\\?\<drive>:\...` / `//?/<drive>:/...`) from a string path for identity/comparison keys.
+pub fn strip_windows_extended_prefix_for_compare(raw: &str) -> Cow<'_, str> {
+    if let Some(unc) = strip_extended_unc_prefix(raw) {
+        return Cow::Owned(unc);
+    }
+    if let Some(drive) = strip_extended_drive_prefix(raw) {
+        return Cow::Borrowed(drive);
+    }
+    Cow::Borrowed(raw)
+}
+
+/// Canonicalizes `path` and simplifies Windows extended prefixes (`\\?\C:\...` and `\\?\UNC\...`).
+pub fn canonicalize_normalized(path: &Path) -> io::Result<PathBuf> {
+    dunce::canonicalize(path).map(|canonical| normalize_extended_path(&canonical))
+}
+
+/// Simplifies `\\?\UNC\<tail>` or `//?/UNC/<tail>` (case-insensitive `UNC`) to `\\<tail>` / `//<tail>`.
+fn strip_extended_unc_prefix(raw: &str) -> Option<String> {
+    let (prefix, rest) = if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        (r"\\", rest)
+    } else {
+        ("//", raw.strip_prefix("//?/")?)
+    };
+    let tail = rest
+        .get(..4)
+        .filter(|head| head.eq_ignore_ascii_case(r"unc\") || head.eq_ignore_ascii_case("unc/"))
+        .and_then(|_| rest.get(4..))?;
+    if tail.is_empty() || tail.starts_with(['\\', '/']) {
+        return None;
+    }
+    Some(format!("{prefix}{tail}"))
+}
+
+/// Simplifies `\\?\<drive>:\...` or `//?/<drive>:/...` to `<drive>:\...` / `<drive>:/...`.
+fn strip_extended_drive_prefix(raw: &str) -> Option<&str> {
+    let rest = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+/// Returns whether a Windows handle-attribute query error should use the WSL2 9P fallback.
+/// Activates strictly for validated WSL2 paths returning `ERROR_INVALID_FUNCTION` (1) or
+/// `ERROR_NOT_SUPPORTED` (50); native NTFS and all other errors stay strictly fail-closed.
+#[cfg(windows)]
+pub(crate) fn should_fallback_wsl_reparse_attr_query(path: &Path, err: &io::Error) -> bool {
+    const WIN_ERROR_INVALID_FUNCTION: i32 = 1;
+    const WIN_ERROR_NOT_SUPPORTED: i32 = 50;
+    is_wsl_unc_path(path)
+        && matches!(
+            err.raw_os_error(),
+            Some(WIN_ERROR_INVALID_FUNCTION | WIN_ERROR_NOT_SUPPORTED)
+        )
 }
 
 /// Returns whether `path` (with `meta` obtained via `symlink_metadata`) represents a POSIX symlink
@@ -219,11 +335,70 @@ fn query_windows_reparse_is_name_surrogate(path: &Path) -> io::Result<bool> {
     }
     // SAFETY: `handle` is a valid freshly opened Win32 handle owned exclusively by this scope.
     let file = unsafe { fs::File::from_raw_handle(handle) };
-    query_windows_handle_is_name_surrogate(&file)
+    match query_windows_handle_is_name_surrogate(&file) {
+        Ok(is_surrogate) => Ok(is_surrogate),
+        Err(err) if should_fallback_wsl_reparse_attr_query(path, &err) => {
+            Ok(fs::read_link(path).is_ok())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Returns whether `path` targets the local Windows WSL2 distribution namespace (`\\wsl.localhost\<distro>`
+/// or `\\wsl$\<distro>`, including `\\?\UNC\` verbatim form) with an exact host match and a non-empty,
+/// non-traversal distribution segment.
+pub fn is_wsl_unc_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        match path.components().next() {
+            Some(Component::Prefix(prefix)) => match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) => {}
+                // Rust's std Windows prefix parser matches `\\?\UNC\` case-sensitively, so
+                // lowercase `\\?\unc\...` surfaces as `Prefix::Verbatim("unc")`.
+                Prefix::Verbatim(name)
+                    if name.to_str().is_some_and(|s| s.eq_ignore_ascii_case("unc")) => {}
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    let raw = path.to_string_lossy();
+    let normalized = raw.replace('/', "\\");
+    let Some(rest) = normalized.strip_prefix(r"\\") else {
+        return false;
+    };
+    let unc_body = if let Some(verbatim) = rest.strip_prefix(r"?\") {
+        let Some(after_unc) = verbatim
+            .get(..4)
+            .filter(|head| head.eq_ignore_ascii_case(r"unc\"))
+            .and_then(|_| verbatim.get(4..))
+        else {
+            return false;
+        };
+        after_unc
+    } else if rest.starts_with(r".\") || rest.starts_with('\\') {
+        return false;
+    } else {
+        rest
+    };
+
+    let Some((host, after_host)) = unc_body.split_once('\\') else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case("wsl.localhost") && !host.eq_ignore_ascii_case("wsl$") {
+        return false;
+    }
+    let distro = after_host.split('\\').next().unwrap_or("");
+    !distro.is_empty() && !distro.trim().is_empty() && distro != "." && distro != ".."
 }
 
 /// Returns whether `path` targets a network/UNC/SMB share or non-disk device namespace.
+/// Local Windows WSL2 distro paths (`\\wsl.localhost\<distro>` and `\\wsl$\<distro>`) are allowed.
 pub fn is_network_path(path: &Path) -> bool {
+    if is_wsl_unc_path(path) {
+        return false;
+    }
     #[cfg(windows)]
     {
         use std::path::Prefix;
@@ -266,7 +441,8 @@ pub fn resolve_local_canonical_path(path: &Path) -> Result<(PathBuf, bool), Loca
     } else {
         std::path::absolute(path).map_err(LocalPathError::Io)?
     };
-    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    let normalized = normalize_extended_path(&absolute);
+    let queue: VecDeque<PathStep> = path_to_steps(&normalized).into();
     resolve_steps_iterative(PathBuf::new(), queue, false, true)
 }
 
@@ -281,7 +457,8 @@ pub fn resolve_local_future_path(path: &Path) -> Result<(PathBuf, bool), LocalPa
     } else {
         std::path::absolute(path).map_err(LocalPathError::Io)?
     };
-    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    let normalized = normalize_extended_path(&absolute);
+    let queue: VecDeque<PathStep> = path_to_steps(&normalized).into();
     resolve_steps_iterative(PathBuf::new(), queue, true, true)
 }
 
@@ -296,7 +473,7 @@ pub fn resolve_local_canonical_path_from_base(
         return Err(LocalPathError::NetworkPath);
     }
     let queue: VecDeque<PathStep> = path_to_steps(relative_path).into();
-    resolve_steps_iterative(canonical_base.to_path_buf(), queue, false, true)
+    resolve_steps_iterative(normalize_extended_path(canonical_base), queue, false, true)
 }
 
 /// Resolves an existing path or future (not-yet-created) path component-by-component, re-canonicalizing
@@ -308,7 +485,8 @@ pub fn canonicalize_future_path(path: &Path) -> io::Result<PathBuf> {
     } else {
         std::path::absolute(path)?
     };
-    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    let normalized = normalize_extended_path(&absolute);
+    let queue: VecDeque<PathStep> = path_to_steps(&normalized).into();
     let (resolved, _) =
         resolve_steps_iterative(PathBuf::new(), queue, true, false).map_err(io::Error::from)?;
     Ok(resolved)
@@ -348,7 +526,7 @@ fn resolve_steps_iterative(
             PathStep::Prefix(prefix) => state.resolved.push(prefix),
             PathStep::RootDir => {
                 state.resolved.push(Component::RootDir.as_os_str());
-                if let Ok(canonical) = dunce::canonicalize(&state.resolved) {
+                if let Ok(canonical) = canonicalize_normalized(&state.resolved) {
                     state.resolved = canonical;
                 }
             }
@@ -365,10 +543,10 @@ fn resolve_steps_iterative(
         }
     }
 
-    let final_path = match dunce::canonicalize(&state.resolved) {
+    let final_path = match canonicalize_normalized(&state.resolved) {
         Ok(canonical) => canonical,
         Err(err) if state.allow_missing && err.kind() == io::ErrorKind::NotFound => {
-            dunce::simplified(&state.resolved).to_path_buf()
+            normalize_extended_path(&state.resolved)
         }
         Err(err) => return Err(LocalPathError::Io(err)),
     };
@@ -385,7 +563,7 @@ fn apply_parent_step(state: &mut StepResolveState) -> Result<(), LocalPathError>
     }
     state.missing_depth = state.missing_depth.saturating_sub(1);
     if state.missing_depth == 0 {
-        match dunce::canonicalize(&state.resolved) {
+        match canonicalize_normalized(&state.resolved) {
             Ok(canonical) => state.resolved = canonical,
             Err(err) if state.allow_missing && err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(LocalPathError::Io(err)),
@@ -408,10 +586,17 @@ fn resolve_existing_segment(state: &mut StepResolveState) -> Result<(), LocalPat
                 }
                 state.symlink_hops += 1;
                 state.saw_link = true;
-                let simplified_target = dunce::simplified(&target);
-                let next_steps = path_to_steps(simplified_target);
+                let simplified_target = normalize_extended_path(&target);
+                let next_steps = path_to_steps(&simplified_target);
                 if simplified_target.is_absolute() {
                     state.resolved.clear();
+                } else if simplified_target.has_root() {
+                    // Preserve the active volume or WSL2 UNC prefix for root-relative targets.
+                    if let Some(Component::Prefix(prefix)) = state.resolved.components().next() {
+                        state.resolved = PathBuf::from(prefix.as_os_str());
+                    } else {
+                        state.resolved.clear();
+                    }
                 } else {
                     state.resolved.pop();
                 }
@@ -425,7 +610,7 @@ fn resolve_existing_segment(state: &mut StepResolveState) -> Result<(), LocalPat
                 )));
             } else {
                 state.resolved =
-                    dunce::canonicalize(&state.resolved).map_err(LocalPathError::Io)?;
+                    canonicalize_normalized(&state.resolved).map_err(LocalPathError::Io)?;
             }
             Ok(())
         }
@@ -478,221 +663,4 @@ fn is_key_path_ancestor(parent: &str, child: &str) -> bool {
         return child.starts_with(parent) && child.len() > parent.len();
     }
     child.starts_with(parent) && child.as_bytes().get(parent.len()) == Some(&b'/')
-}
-
-/// Returns whether two paths resolve to the same physical location via `dunce::canonicalize`.
-pub fn same_physical_path(a: &Path, b: &Path) -> bool {
-    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => a == b,
-    }
-}
-
-/// Ensures `link` is a directory symlink (Unix) or NTFS junction (Windows) pointing to `target`.
-/// Preserves any existing real non-link directory untouched and replaces stale links safely.
-pub fn ensure_dir_link(link: &Path, target: &Path) -> Result<(), String> {
-    if let Ok(existing_target) = fs::read_link(link) {
-        let resolved_existing = if existing_target.is_relative() {
-            link.parent()
-                .map(|parent| parent.join(&existing_target))
-                .unwrap_or(existing_target)
-        } else {
-            existing_target
-        };
-        if same_physical_path(&resolved_existing, target) {
-            return Ok(());
-        }
-        remove_existing_dir_link(link)?;
-    } else if fs::symlink_metadata(link).is_ok() {
-        // Real directory or file already exists at `link`; preserve user data untouched.
-        return Ok(());
-    }
-
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).map_err(|err| {
-            format!(
-                "Failed to create directory symlink {} -> {}: {err}",
-                link.display(),
-                target.display()
-            )
-        })
-    }
-    #[cfg(windows)]
-    {
-        crate::process::create_windows_junction(link, target)
-    }
-}
-
-/// Removes an existing directory symlink or Windows NTFS junction without touching its target.
-fn remove_existing_dir_link(link: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        fs::remove_dir(link)
-            .or_else(|_| fs::remove_file(link))
-            .map_err(|err| format!("Failed to replace existing link {}: {err}", link.display()))
-    }
-    #[cfg(unix)]
-    {
-        fs::remove_file(link)
-            .map_err(|err| format!("Failed to replace existing link {}: {err}", link.display()))
-    }
-}
-
-/// Ensures `link` mirrors the regular file `target` via symlink (Unix, or Windows with privilege)
-/// with same-volume hard-link fallback on Windows when symlink creation returns
-/// `ERROR_PRIVILEGE_NOT_HELD` (1314) or `PermissionDenied`.
-pub fn ensure_file_link(link: &Path, target: &Path) -> Result<(), String> {
-    let target_meta = fs::metadata(target)
-        .map_err(|err| format!("Failed to inspect link target {}: {err}", target.display()))?;
-    if !target_meta.is_file() {
-        return Err(format!(
-            "File link target is not a regular file: {}",
-            target.display()
-        ));
-    }
-
-    if let Ok(existing_target) = fs::read_link(link) {
-        let resolved_existing = if existing_target.is_relative() {
-            link.parent()
-                .map(|parent| parent.join(&existing_target))
-                .unwrap_or(existing_target)
-        } else {
-            existing_target
-        };
-        if same_physical_path(&resolved_existing, target) {
-            return Ok(());
-        }
-        fs::remove_file(link)
-            .map_err(|err| format!("Failed to replace file link {}: {err}", link.display()))?;
-    } else if fs::symlink_metadata(link).is_ok() {
-        #[cfg(windows)]
-        {
-            if files_share_identity(link, target) {
-                return Ok(());
-            }
-            // Refresh stale hard-link copy if `target` was atomically replaced by an editor.
-            fs::remove_file(link).map_err(|err| {
-                format!(
-                    "Failed to refresh stale file link {}: {err}",
-                    link.display()
-                )
-            })?;
-        }
-        #[cfg(unix)]
-        {
-            // Preserve existing real non-symlink file untouched on Unix.
-            return Ok(());
-        }
-    }
-
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).map_err(|err| {
-            format!(
-                "Failed to create file symlink {} -> {}: {err}",
-                link.display(),
-                target.display()
-            )
-        })
-    }
-    #[cfg(windows)]
-    {
-        match std::os::windows::fs::symlink_file(target, link) {
-            Ok(()) => Ok(()),
-            Err(err)
-                if err.raw_os_error() == Some(1314)
-                    || err.kind() == io::ErrorKind::PermissionDenied =>
-            {
-                fs::hard_link(target, link).map_err(|hl_err| {
-                    format!(
-                        "Failed to link file {} -> {} (symlink denied: {err}; hard_link failed: {hl_err})",
-                        link.display(),
-                        target.display()
-                    )
-                })
-            }
-            Err(err) => Err(format!(
-                "Failed to create file symlink {} -> {}: {err}",
-                link.display(),
-                target.display()
-            )),
-        }
-    }
-}
-
-/// Returns whether two Windows files refer to the same physical file identity.
-#[cfg(windows)]
-fn files_share_identity(a: &Path, b: &Path) -> bool {
-    same_file::is_same_file(a, b).unwrap_or(false)
-}
-
-/// Subdirectory inside Pamu's user data directory reserved as an empty read-only execution root
-/// for workspace-less local MCP advisory queries (`pamu_ask`).
-pub const MCP_SCRATCH_DIR_NAME: &str = "mcp-scratch";
-
-/// Returns the `<data_dir>/mcp-scratch` path for `data_dir`.
-pub fn mcp_scratch_dir_for_data_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(MCP_SCRATCH_DIR_NAME)
-}
-
-/// Ensures `<data_dir>/mcp-scratch` exists as a real (non-symlink), owner-private (`0700` on Unix),
-/// strictly empty directory and returns its canonical path.
-pub fn ensure_mcp_scratch_dir(data_dir: &Path) -> io::Result<PathBuf> {
-    let scratch_dir = mcp_scratch_dir_for_data_dir(data_dir);
-    match fs::symlink_metadata(&scratch_dir) {
-        Ok(meta) => {
-            if is_symlink_or_name_surrogate(&scratch_dir, &meta).unwrap_or(true) || !meta.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "mcp-scratch path must be a real directory",
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&scratch_dir)?;
-            }
-            #[cfg(not(unix))]
-            {
-                fs::create_dir_all(&scratch_dir)?;
-            }
-        }
-        Err(err) => return Err(err),
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&scratch_dir, fs::Permissions::from_mode(0o700))?;
-    }
-
-    // Sweep any unexpected entries without following symlinks or junctions so the directory stays empty.
-    for entry in fs::read_dir(&scratch_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path)?;
-        if is_symlink_or_name_surrogate(&path, &meta).unwrap_or(true) {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::FileTypeExt;
-                if meta.file_type().is_symlink_dir() || meta.file_type().is_dir() {
-                    fs::remove_dir(&path)?;
-                    continue;
-                }
-            }
-            fs::remove_file(&path)?;
-        } else if meta.is_dir() {
-            fs::remove_dir_all(&path)?;
-        } else {
-            fs::remove_file(&path)?;
-        }
-    }
-
-    dunce::canonicalize(&scratch_dir)
 }

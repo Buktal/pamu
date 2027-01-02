@@ -1,7 +1,10 @@
 //! Single two-phase Tauri-managed host container (`DesktopHost`) replacing scattered state slots
 //! with a synchronous startup/lifecycle surface and a single `OnceLock<OpenedHostServices>` bundle.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use pamu_agent_runtime::{
     AgentRuntime, AttachmentService, CheckpointService, CommandFailureCode, GitService,
@@ -11,7 +14,7 @@ use pamu_agent_runtime::{
 
 use crate::{
     browser_preview::BrowserPreviewManager,
-    commands::{HostCommandError, HostResult},
+    commands::{HostCommandError, HostResult, worktrees::WorktreeProbeCoordinator},
     host_store::{secrets::InstanceSecretStore, settings::SettingsStore},
     lifecycle::{
         auto_archive::AutoArchiveScheduler,
@@ -47,6 +50,7 @@ pub struct OpenedHostServices {
     pub scheduled_tasks: ScheduledTaskService,
     pub thread_subscriptions: ThreadSubscriptions,
     pub terminal_subscriptions: TerminalSubscriptions,
+    pub worktree_probes: WorktreeProbeCoordinator,
     pub codex_auth_watcher: CodexAuthWatcher,
     pub auto_archive: AutoArchiveScheduler,
     pub mcp_host: Arc<LocalMcpHost>,
@@ -64,6 +68,7 @@ pub struct DesktopHost {
     pub browser_preview: BrowserPreviewManager,
     pub marketplace: MarketplaceManager,
     degraded_mcp_pipe: Mutex<Option<DegradedLocalPipeServer>>,
+    shortcut_recording: AtomicBool,
     local_logs: OnceLock<LocalLogs>,
     updater: OnceLock<UpdateManager>,
     services: OnceLock<OpenedHostServices>,
@@ -131,5 +136,15 @@ impl DesktopHost {
     /// Takes any active degraded local IPC responder so shutdown can drain and unlink it cleanly.
     pub fn take_degraded_mcp_pipe(&self) -> Option<DegradedLocalPipeServer> {
         self.degraded_mcp_pipe.lock().expect("lock poisoned").take()
+    }
+
+    /// Updates whether the frontend is actively recording a shortcut override (pausing macOS menu accelerators).
+    pub fn set_shortcut_recording(&self, recording: bool) {
+        self.shortcut_recording.store(recording, Ordering::Release);
+    }
+
+    /// Reports whether the frontend is actively recording a shortcut override.
+    pub fn is_shortcut_recording(&self) -> bool {
+        self.shortcut_recording.load(Ordering::Acquire)
     }
 }

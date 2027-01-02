@@ -1,5 +1,6 @@
 //! SQLite persistence for per-thread Lexical composer drafts (`thread_drafts`), enforcing the
-//! 256 KiB UTF-8 payload bound (budgeted `prompt -> references -> skills -> rich_prompt_json`)
+//! 256 KiB UTF-8 payload bound (reserving bounded 64 KiB metadata budget for `references` and
+//! `skills` before truncating `prompt`, and clearing `rich_prompt_json` whenever truncated)
 //! and bounded 64-thread LRU eviction ordered by `updated_at ASC`.
 
 use pamu_provider_api::{SkillReference, WorkspaceReference};
@@ -13,6 +14,9 @@ use crate::{
 
 /// Maximum UTF-8 byte footprint allowed for one persisted thread draft (`256 KiB`).
 pub const MAX_THREAD_DRAFT_BYTES: usize = 256 * 1024;
+
+/// Maximum UTF-8 byte budget reserved for structured references and skills before body truncation (`64 KiB`).
+pub const MAX_THREAD_DRAFT_METADATA_BYTES: usize = 64 * 1024;
 
 /// Maximum number of per-thread drafts retained in `thread_drafts` before LRU eviction.
 pub const MAX_THREAD_DRAFTS: usize = 64;
@@ -36,43 +40,82 @@ struct SanitizedDraftPayload<'a> {
     is_truncated: bool,
 }
 
-/// Fits a serializable optional slice into the remaining `MAX_THREAD_DRAFT_BYTES` budget.
-fn fit_bounded_json_slice<T: serde::Serialize + Clone>(
+/// Fits the largest JSON-encoded prefix of `items` within `max_bytes`, counting `0` bytes for empty slices.
+fn fit_bounded_json_prefix<T: serde::Serialize + Clone>(
     items: &[T],
-    total_bytes: &mut usize,
-) -> Result<(Vec<T>, String, bool), rusqlite::Error> {
+    max_bytes: usize,
+) -> Result<(Vec<T>, String, usize, bool), rusqlite::Error> {
     if items.is_empty() {
-        return Ok((Vec::new(), "[]".to_string(), false));
+        return Ok((Vec::new(), "[]".to_string(), 0, false));
+    }
+    if max_bytes < 2 {
+        return Ok((Vec::new(), "[]".to_string(), 0, true));
     }
     let encoded = serde_json::to_string(items)
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-    if total_bytes.saturating_add(encoded.len()) <= MAX_THREAD_DRAFT_BYTES {
-        *total_bytes += encoded.len();
-        Ok((items.to_vec(), encoded, false))
-    } else {
-        Ok((Vec::new(), "[]".to_string(), true))
+    if encoded.len() <= max_bytes {
+        let len = encoded.len();
+        return Ok((items.to_vec(), encoded, len, false));
     }
+
+    let mut kept = Vec::new();
+    let mut json = String::with_capacity(max_bytes.min(4096));
+    json.push('[');
+    for item in items {
+        let piece = serde_json::to_string(item)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let sep = usize::from(!kept.is_empty());
+        if json.len() + sep + piece.len() + 1 > max_bytes {
+            break;
+        }
+        if sep == 1 {
+            json.push(',');
+        }
+        json.push_str(&piece);
+        kept.push(item.clone());
+    }
+    if kept.is_empty() {
+        return Ok((Vec::new(), "[]".to_string(), 0, true));
+    }
+    json.push(']');
+    let len = json.len();
+    Ok((kept, json, len, true))
 }
 
-/// Enforces `MAX_THREAD_DRAFT_BYTES` across `prompt`, `references_json`, `skills_json`, and `rich_prompt_json`.
+/// Enforces `MAX_THREAD_DRAFT_BYTES` by reserving bounded metadata budget for `references` and
+/// `skills` first, truncating `prompt` into remaining bytes, and clearing `rich_prompt_json` on truncation.
 fn sanitize_draft_payload<'a>(
     prompt: &'a str,
     rich_prompt_json: Option<&'a str>,
     references: &'a [WorkspaceReference],
     skills: &[SkillReference],
 ) -> Result<SanitizedDraftPayload<'a>, rusqlite::Error> {
-    let (bounded_prompt, text_truncated) = truncate_utf8_to_bytes(prompt, MAX_THREAD_DRAFT_BYTES);
-    let mut total_bytes = bounded_prompt.len();
+    let reserved_metadata_cap = MAX_THREAD_DRAFT_METADATA_BYTES.min(MAX_THREAD_DRAFT_BYTES / 2);
+    let metadata_budget = reserved_metadata_cap
+        .max(MAX_THREAD_DRAFT_BYTES.saturating_sub(prompt.len()))
+        .min(MAX_THREAD_DRAFT_BYTES);
 
-    let (kept_refs, refs_json, dropped_refs) =
-        fit_bounded_json_slice(references, &mut total_bytes)?;
+    let (kept_refs, refs_json, refs_bytes, dropped_refs) =
+        fit_bounded_json_prefix(references, metadata_budget)?;
     let mut normalized_skills = skills.to_vec();
     normalize_and_strip_turn_skills(&mut normalized_skills);
-    let (kept_skills, skills_json, dropped_skills) =
-        fit_bounded_json_slice(&normalized_skills, &mut total_bytes)?;
-    let kept_rich = rich_prompt_json
-        .filter(|rich| total_bytes.saturating_add(rich.len()) <= MAX_THREAD_DRAFT_BYTES);
-    let dropped_rich = rich_prompt_json.is_some() && kept_rich.is_none();
+    let (kept_skills, skills_json, skills_bytes, dropped_skills) = fit_bounded_json_prefix(
+        &normalized_skills,
+        metadata_budget.saturating_sub(refs_bytes),
+    )?;
+
+    let prompt_budget = MAX_THREAD_DRAFT_BYTES.saturating_sub(refs_bytes + skills_bytes);
+    let (bounded_prompt, text_truncated) = truncate_utf8_to_bytes(prompt, prompt_budget);
+    let total_bytes = bounded_prompt.len() + refs_bytes + skills_bytes;
+
+    let non_empty_rich = rich_prompt_json.filter(|rich| !rich.is_empty());
+    let kept_rich = if text_truncated || dropped_refs || dropped_skills {
+        None
+    } else {
+        non_empty_rich
+            .filter(|rich| total_bytes.saturating_add(rich.len()) <= MAX_THREAD_DRAFT_BYTES)
+    };
+    let dropped_rich = non_empty_rich.is_some() && kept_rich.is_none();
 
     Ok(SanitizedDraftPayload {
         prompt: bounded_prompt,

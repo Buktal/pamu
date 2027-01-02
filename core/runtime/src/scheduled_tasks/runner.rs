@@ -130,6 +130,23 @@ impl FinalizedRunOutcome {
         }
     }
 
+    /// Builds a failed run record retaining command exit code and scrubbed output (e.g. setup hook failure).
+    pub(super) fn failed_with_command_output(
+        message: String,
+        gate_exit_code: Option<i32>,
+        gate_output: Option<String>,
+    ) -> Self {
+        Self {
+            status: ScheduledTaskRunStatus::Failed,
+            skip_reason: None,
+            gate_exit_code,
+            gate_output,
+            error_message: Some(message),
+            thread_id: None,
+            turn_id: None,
+        }
+    }
+
     /// Builds an interrupted run record when shutdown aborts a pre-turn check or running turn.
     pub(super) fn interrupted(
         message: String,
@@ -346,6 +363,7 @@ async fn await_turn_outcome(
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
+                let _ = ctx.runtime.interrupt(thread_id, turn_id).await;
                 return FinalizedRunOutcome {
                     status: ScheduledTaskRunStatus::Interrupted,
                     skip_reason: None,
@@ -410,7 +428,7 @@ pub(super) async fn execute_claimed_run(
     pre_turn_count: Arc<std::sync::atomic::AtomicUsize>,
     run_id: Uuid,
     task_cancel: CancellationToken,
-    on_started_persisted: impl FnOnce(),
+    on_started_persisted: impl FnOnce(Result<(), RuntimeError>),
     on_release_claim: impl FnOnce() + Send + 'static,
 ) -> FinalizedRunOutcome {
     let started_at = now_epoch_millis();
@@ -441,15 +459,17 @@ pub(super) async fn execute_claimed_run(
         .write(move |store| store.insert_scheduled_task_run_and_prune(&insert_row, policy))
         .await
     {
-        return FinalizedRunOutcome::failed(err.summary().to_string(), None, None);
+        let summary = err.summary().to_string();
+        on_started_persisted(Err(err));
+        return FinalizedRunOutcome::failed(summary, None, None);
     }
     let outcome = if task_cancel.is_cancelled() {
-        on_started_persisted();
+        on_started_persisted(Ok(()));
         FinalizedRunOutcome::interrupted(crate::INTERRUPTED_BY_EXIT_REASON.to_string(), None, None)
     } else {
         let mut pre_turn_guard =
             PreTurnGuard::acquire(pre_turn_count, task.id, ctx.changed_tx.clone());
-        on_started_persisted();
+        on_started_persisted(Ok(()));
         let res = run_phases(&ctx, &task, &task_cancel, &mut pre_turn_guard).await;
         drop(pre_turn_guard);
         res
@@ -501,7 +521,79 @@ async fn reclaim_if_not_cancelled(
     }
 }
 
-/// Executes pre-turn checks, gate command, turn submission, terminal wait, and worktree cleanup.
+/// Confirms `task_id` has not been cancelled or deleted before mutating threads or dispatching turns.
+async fn ensure_task_still_active(
+    ctx: &RunnerContext,
+    task_id: Uuid,
+    thread_id: Option<Uuid>,
+    cancel: &CancellationToken,
+) -> Result<(), FinalizedRunOutcome> {
+    if cancel.is_cancelled() {
+        return Err(FinalizedRunOutcome::interrupted(
+            crate::INTERRUPTED_BY_EXIT_REASON.to_string(),
+            thread_id,
+            None,
+        ));
+    }
+    match ctx
+        .store
+        .read(move |store| store.scheduled_task_exists(task_id))
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(FinalizedRunOutcome::interrupted(
+            "Scheduled task was deleted before dispatch".to_string(),
+            thread_id,
+            None,
+        )),
+        Err(err) => Err(FinalizedRunOutcome::failed(
+            err.summary().to_string(),
+            thread_id,
+            None,
+        )),
+    }
+}
+
+/// Executes the optional pre-check command inside `target`, mapping skip/failure/interruption outcomes.
+async fn run_optional_gate_phase(
+    ctx: &RunnerContext,
+    task: &ScheduledTask,
+    target: &RunExecutionTarget,
+    cancel: &CancellationToken,
+) -> Result<(), FinalizedRunOutcome> {
+    let Some(gate_cmd) = task.gate_command.as_deref() else {
+        return Ok(());
+    };
+    let gate = run_gate_command(
+        gate_cmd,
+        &target.execution_root,
+        ctx.policy.gate_timeout,
+        ctx.policy.gate_output_max_bytes,
+        cancel,
+    )
+    .await;
+    if gate.interrupted {
+        return Err(FinalizedRunOutcome::interrupted(
+            crate::INTERRUPTED_BY_EXIT_REASON.to_string(),
+            None,
+            None,
+        ));
+    }
+    if let Some(failure) = gate.failure_message {
+        return Err(FinalizedRunOutcome::failed(failure, None, None));
+    }
+    if !gate.passed {
+        return Err(FinalizedRunOutcome::skipped(
+            ScheduledTaskSkipReason::GateExitNonZero,
+            gate.exit_code,
+            gate.output,
+            Some("Pre-check command returned a non-zero exit status".to_string()),
+        ));
+    }
+    Ok(())
+}
+
+/// Executes pre-turn checks, gate command, existence re-checks, turn submission, terminal wait, and worktree cleanup.
 async fn run_phases(
     ctx: &RunnerContext,
     task: &ScheduledTask,
@@ -516,39 +608,14 @@ async fn run_phases(
         Ok(t) => t,
         Err(outcome) => return outcome,
     };
-
-    if let Some(gate_cmd) = task.gate_command.as_deref() {
-        let gate = run_gate_command(
-            gate_cmd,
-            &target.execution_root,
-            ctx.policy.gate_timeout,
-            ctx.policy.gate_output_max_bytes,
-            cancel,
-        )
-        .await;
-        if gate.interrupted {
-            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
-            return FinalizedRunOutcome::interrupted(
-                crate::INTERRUPTED_BY_EXIT_REASON.to_string(),
-                None,
-                None,
-            );
-        }
-        if let Some(failure) = gate.failure_message {
-            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
-            return FinalizedRunOutcome::failed(failure, None, None);
-        }
-        if !gate.passed {
-            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
-            return FinalizedRunOutcome::skipped(
-                ScheduledTaskSkipReason::GateExitNonZero,
-                gate.exit_code,
-                gate.output,
-                Some("Pre-check command returned a non-zero exit status".to_string()),
-            );
-        }
+    if let Err(outcome) = run_optional_gate_phase(ctx, task, &target, cancel).await {
+        reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
+        return outcome;
     }
-
+    if let Err(outcome) = ensure_task_still_active(ctx, task.id, None, cancel).await {
+        reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
+        return outcome;
+    }
     let thread = match resolve_target_thread(ctx, task, &target, provider).await {
         Ok(t) => t,
         Err(outcome) => {
@@ -565,6 +632,10 @@ async fn run_phases(
             return FinalizedRunOutcome::failed(err.summary().to_string(), Some(thread.id), None);
         }
     };
+    if let Err(outcome) = ensure_task_still_active(ctx, task.id, Some(thread.id), cancel).await {
+        reclaim_if_not_cancelled(ctx, task.workspace_id, &target, Some(thread.id), cancel).await;
+        return outcome;
+    }
     let turn_id = Uuid::new_v4();
     let skills = extract_skills_from_rich_prompt_json(task.rich_prompt_json.as_deref());
     let send_result = ctx

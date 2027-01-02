@@ -10,7 +10,7 @@ import {
   isolateHistory,
   undo,
 } from "@codemirror/commands";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, type Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import type { WorkspaceFilePreview } from "@pamu/contracts";
 import { createElement } from "react";
@@ -34,7 +34,10 @@ import {
   createQuickEditorCompartments,
   createQuickEditorState,
 } from "@/features/workspace/file-preview/quickEditCodeMirror";
-import { resolvePreviewEditDisabledReason } from "@/features/workspace/file-preview/quickEditHelpers";
+import {
+  areWorkspaceFilePreviewsEqual,
+  resolvePreviewEditDisabledReason,
+} from "@/features/workspace/file-preview/quickEditHelpers";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import { findDirtyFileSidePaneTabs } from "@/features/workspace/pane/useDirtyFileTabCloseGuard";
 import i18n from "@/i18n";
@@ -194,6 +197,77 @@ describe("quickEditCodeMirror indentation and history", () => {
     expect(rules).toContain("outline: 2px solid var(--ring)");
     expect(rules).toContain("outline-offset: -2px");
     expect(rules).not.toMatch(/\.cm-focused\s*\{[^}]*outline:\s*none/);
+  });
+
+  test("Escape collapses multi-cursor and selection before exiting edit mode", () => {
+    let cancelCount = 0;
+    const base = createQuickEditorState({
+      initialDoc: "alpha beta gamma",
+      wrapLines: false,
+      saving: false,
+      ariaLabel: "Edit file",
+      compartments: createQuickEditorCompartments(),
+      callbacks: {
+        getSaving: () => false,
+        getLineSeparator: () => "\n",
+        onChangeDraft: () => {},
+        onSave: () => {},
+        onRequestCancel: () => {
+          cancelCount += 1;
+        },
+      },
+    });
+
+    const escapeBinding = (
+      base.facet(keymap) as ReadonlyArray<
+        ReadonlyArray<{
+          key?: string;
+          run?: (target: {
+            composing: boolean;
+            state: typeof base;
+            dispatch: (tr: Transaction) => void;
+          }) => boolean;
+        }>
+      >
+    )
+      .flat()
+      .find((entry) => entry.key?.toLowerCase() === "escape");
+    expect(escapeBinding?.run).toBeDefined();
+
+    let state = base.update({
+      selection: EditorSelection.create([
+        EditorSelection.range(0, 5),
+        EditorSelection.range(6, 10),
+      ]),
+    }).state;
+    const runEscape = () => {
+      escapeBinding?.run?.({
+        composing: false,
+        get state() {
+          return state;
+        },
+        dispatch(tr) {
+          state = tr.state;
+        },
+      });
+    };
+
+    // 1st Escape collapses multi-cursor to the primary selection without cancelling.
+    expect(state.selection.ranges).toHaveLength(2);
+    runEscape();
+    expect(cancelCount).toBe(0);
+    expect(state.selection.ranges).toHaveLength(1);
+    expect(state.selection.main.empty).toBe(false);
+
+    // 2nd Escape collapses the non-empty primary selection to a single caret without cancelling.
+    runEscape();
+    expect(cancelCount).toBe(0);
+    expect(state.selection.ranges).toHaveLength(1);
+    expect(state.selection.main.empty).toBe(true);
+
+    // 3rd Escape with a single collapsed caret invokes onRequestCancel.
+    runEscape();
+    expect(cancelCount).toBe(1);
   });
 });
 
@@ -627,5 +701,129 @@ describe("filePreviewStore quick edit lifecycle", () => {
     store.getState().enterEditMode(root.rootKey, ".git/config");
     const tab = store.getState().byRoot[root.rootKey].tabs[0];
     expect(tab.edit).toBeNull();
+  });
+
+  test("ignores transient non-ENOENT read errors during external check and auto-clears conflict when digest matches", async () => {
+    let readBehavior:
+      | { kind: "ok"; content: string; sha: string }
+      | { kind: "error"; error: unknown } = {
+      kind: "ok",
+      content: "initial\n",
+      sha: "sha-v1",
+    };
+
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) => {
+          if (readBehavior.kind === "error") throw readBehavior.error;
+          return makeTextPreview(
+            relativePath,
+            readBehavior.content,
+            readBehavior.sha,
+          );
+        },
+      },
+    });
+
+    const store = createWorkspaceFilePreviewStore();
+    await store.getState().openFileTab({ ...root, relativePath: "notes.txt" });
+    store.getState().enterEditMode(root.rootKey, "notes.txt");
+    store
+      .getState()
+      .updateDraftContent(root.rootKey, "notes.txt", "local draft\n");
+
+    // Transient unreadable error (e.g. lock/AV scan) must NOT set permanent conflict.
+    readBehavior = {
+      kind: "error",
+      error: new CommandFailure({
+        code: "workspace_entry_unreadable",
+        errorId: "err-transient",
+        detail: "temporarily locked",
+      }),
+    };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      false,
+    );
+
+    // Non-ENOENT transport error must also NOT set permanent conflict.
+    readBehavior = { kind: "error", error: new Error("temporary ipc hiccup") };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      false,
+    );
+
+    // Actual ENOENT deletion DOES mark the dirty tab conflicted.
+    readBehavior = {
+      kind: "error",
+      error: new CommandFailure({
+        code: "workspace_entry_not_found",
+        errorId: "err-enoent",
+        detail: "deleted",
+      }),
+    };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      true,
+    );
+
+    // Once the file reappears with the matching base SHA-256, conflict clears automatically.
+    readBehavior = { kind: "ok", content: "initial\n", sha: "sha-v1" };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      false,
+    );
+
+    // External content change sets conflict, and reverting disk back to base SHA-256 clears it.
+    readBehavior = { kind: "ok", content: "changed\n", sha: "sha-v2" };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      true,
+    );
+    readBehavior = { kind: "ok", content: "initial\n", sha: "sha-v1" };
+    await store.getState().refreshExecutionRoot(root.rootKey, ["notes.txt"]);
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit?.conflict).toBe(
+      false,
+    );
+  });
+
+  test("marks non-UTF-8 decoded text read-only with dedicated disabled reason and blocks edit mode", async () => {
+    const gbkPreview: WorkspaceFilePreview = {
+      kind: "text",
+      relativePath: "legacy/gbk.txt",
+      content: "中文内容\n",
+      byteLength: 9,
+      lineCount: 1,
+      truncated: false,
+      limitBytes: 8_388_608,
+      extension: "txt",
+      contentSha256: null,
+      modifiedUnixMs: 1_700_000_000_000,
+      editable: false,
+      encoding: "GBK",
+    };
+    const utf8SameBody: WorkspaceFilePreview = {
+      ...gbkPreview,
+      encoding: null,
+    };
+    expect(areWorkspaceFilePreviewsEqual(gbkPreview, utf8SameBody)).toBe(false);
+
+    const classified = classifyWorkspaceFilePreview(gbkPreview);
+    expect(resolvePreviewEditDisabledReason(classified)).toBe(
+      "files.editDisabledNonUtf8",
+    );
+    expect(isPreviewEditable(gbkPreview)).toBe(false);
+
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async () => gbkPreview,
+      },
+    });
+    const store = createWorkspaceFilePreviewStore();
+    await store
+      .getState()
+      .openFileTab({ ...root, relativePath: "legacy/gbk.txt" });
+    store.getState().enterEditMode(root.rootKey, "legacy/gbk.txt");
+    expect(store.getState().byRoot[root.rootKey].tabs[0].edit).toBeNull();
   });
 });

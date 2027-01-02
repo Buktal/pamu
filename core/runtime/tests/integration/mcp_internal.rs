@@ -381,8 +381,10 @@ impl ExternalMcpResolver for StaticExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        Vec::new()
+    fn collect_active_secret_values(
+        &self,
+    ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+        Ok(Vec::new())
     }
 }
 
@@ -1636,5 +1638,223 @@ async fn external_mcp_threads_never_receive_internal_bridge_tokens_or_self_mcps(
 
     let _ = ext_client.cancel().await;
     ext_srv.abort();
+    let _ = services.runtime.shutdown().await;
+}
+
+/// Regression test verifying:
+/// - Internal threads keep their own `PermissionMode` ceiling unaffected by external `max_permission_mode`.
+/// - Continuing an existing thread in a non-Git workspace respects `use_worktree: false` and rejects `use_worktree: true`.
+/// - Concurrent `pamu_delegate` calls with the same `idempotency_key` reserve an `InFlight` slot BEFORE
+///   Managed Worktree creation so only a single worktree is created and the duplicate receives `deduplicated: true`.
+/// - Concurrent `pamu_delegate` calls targeting the same `existing_thread_id` are serialized via the
+///   per-thread continuation lock so one succeeds and the second receives structured `thread_busy`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn internal_ceiling_decoupling_non_git_continue_and_inflight_idempotency_concurrency() {
+    let (dir, services, policy, core, _claude, codex, _bridge, _toolkit, git_ws) =
+        build_internal_harness().await;
+
+    // Lower external `max_permission_mode` to ReadOnly; internal FullAccess thread must NOT be clamped.
+    policy.update(|cfg| {
+        cfg.max_permission_mode = PermissionMode::ReadOnly;
+    });
+
+    let non_git_dir = dir.path().join("plain-folder");
+    std::fs::create_dir_all(&non_git_dir).expect("create plain folder");
+    let non_git_ws = services
+        .runtime
+        .register_workspace(non_git_dir)
+        .await
+        .expect("register plain workspace");
+    assert!(!non_git_ws.is_git_repo);
+
+    let parent = services
+        .runtime
+        .create_thread(CreateThread {
+            workspace: non_git_ws.path.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("claude"),
+            instance_id: Some("claude".to_string()),
+            permission_mode: Some(PermissionMode::FullAccess),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .expect("create parent thread");
+
+    let (int_client, int_srv) = connect_scope_client(
+        &core,
+        McpInvocationScope::InternalThread {
+            thread_id: parent.id,
+            caller_label: Some("full-access-parent".to_string()),
+            ceiling: PermissionMode::FullAccess,
+        },
+    )
+    .await;
+
+    // 1. Internal thread delegates with FullAccess on non-Git workspace + explicit `use_worktree: false`.
+    let (is_err, created, raw) = call_tool_json(
+        &int_client,
+        "pamu_delegate",
+        json!({
+            "prompt": "Initial plain workspace run",
+            "workspace": non_git_ws.id.to_string(),
+            "agent": "codex",
+            "permission_mode": "full_access",
+            "use_worktree": false,
+            "wait_ms": 5000
+        }),
+    )
+    .await;
+    assert!(!is_err, "internal full_access delegate failed: {raw}");
+    assert_eq!(created["permission_mode"], "full_access");
+    assert_eq!(created["permission_clamped"], false);
+    let plain_thread_id = created["thread_id"].as_str().unwrap().to_string();
+
+    // 2. Continuing that non-Git thread with `use_worktree: false` keeps FullAccess and omits "narrowed to ask".
+    let (cont_err, continued, cont_raw) = call_tool_json(
+        &int_client,
+        "pamu_delegate",
+        json!({
+            "prompt": "Continue plain workspace run",
+            "thread_id": plain_thread_id,
+            "permission_mode": "full_access",
+            "use_worktree": false,
+            "wait_ms": 5000
+        }),
+    )
+    .await;
+    assert!(
+        !cont_err,
+        "non-Git continue with use_worktree:false failed: {cont_raw}"
+    );
+    assert_eq!(continued["permission_mode"], "full_access");
+    assert_eq!(continued["permission_clamped"], false);
+    assert!(
+        !continued["isolation_note"]
+            .as_str()
+            .unwrap_or("")
+            .contains("narrowed to ask"),
+        "explicit use_worktree:false continuation must not clamp to ask: {continued}"
+    );
+
+    // 3. Continuing a non-Git thread with `use_worktree: true` fails with `invalid_request`.
+    let (bad_wt_err, bad_wt, _) = call_tool_json(
+        &int_client,
+        "pamu_delegate",
+        json!({
+            "prompt": "Invalid worktree on plain folder",
+            "thread_id": plain_thread_id,
+            "use_worktree": true
+        }),
+    )
+    .await;
+    assert!(bad_wt_err);
+    assert_eq!(bad_wt["error_code"], "invalid_request");
+
+    // 4. Concurrent `pamu_delegate` calls with identical `idempotency_key` create at most ONE Managed Worktree.
+    codex
+        .set_behavior(TurnBehavior::Immediate {
+            response: "wt-ok".to_string(),
+            write_file: Some(("kept.txt".to_string(), "keep worktree\n".to_string())),
+        })
+        .await;
+    let before_wts = services
+        .worktrees
+        .list_metadata(git_ws.id)
+        .await
+        .expect("list worktrees before")
+        .0
+        .worktrees
+        .len();
+    let (c1, s1) = connect_scope_client(
+        &core,
+        McpInvocationScope::external(Some("concurrent-idem".to_string())),
+    )
+    .await;
+    let (c2, s2) = connect_scope_client(
+        &core,
+        McpInvocationScope::external(Some("concurrent-idem".to_string())),
+    )
+    .await;
+    policy.update(|cfg| {
+        cfg.max_permission_mode = PermissionMode::AutoEdit;
+    });
+    let payload = json!({
+        "prompt": "Write kept.txt once",
+        "workspace": git_ws.id.to_string(),
+        "agent": "codex",
+        "permission_mode": "auto_edit",
+        "use_worktree": true,
+        "idempotency_key": "race-key-001",
+        "wait_ms": 0
+    });
+    let ((err1, body1, raw1), (err2, body2, raw2)) = tokio::join!(
+        call_tool_json(&c1, "pamu_delegate", payload.clone()),
+        call_tool_json(&c2, "pamu_delegate", payload),
+    );
+    assert!(!err1, "first concurrent idem call failed: {raw1}");
+    assert!(!err2, "second concurrent idem call failed: {raw2}");
+    assert_eq!(body1["thread_id"], body2["thread_id"]);
+    assert_eq!(body1["turn_id"], body2["turn_id"]);
+    assert_eq!(body1["worktree_path"], body2["worktree_path"]);
+    assert_ne!(
+        body1["deduplicated"].as_bool().unwrap(),
+        body2["deduplicated"].as_bool().unwrap(),
+        "exactly one concurrent caller should execute while the other deduplicates"
+    );
+    let after_wts = services
+        .worktrees
+        .list_metadata(git_ws.id)
+        .await
+        .expect("list worktrees after")
+        .0
+        .worktrees
+        .len();
+    assert_eq!(
+        after_wts,
+        before_wts + 1,
+        "concurrent idempotent delegate must create exactly one Managed Worktree"
+    );
+
+    // 5. Concurrent continuation on the SAME `existing_thread_id`: one dispatches, one gets `thread_busy`.
+    codex.set_behavior(TurnBehavior::HoldUntilRelease).await;
+    let ((e_a, b_a, r_a), (e_b, b_b, r_b)) = tokio::join!(
+        call_tool_json(
+            &int_client,
+            "pamu_delegate",
+            json!({
+                "prompt": "Concurrent continue A",
+                "thread_id": plain_thread_id,
+                "use_worktree": false,
+                "wait_ms": 0
+            })
+        ),
+        call_tool_json(
+            &int_client,
+            "pamu_delegate",
+            json!({
+                "prompt": "Concurrent continue B",
+                "thread_id": plain_thread_id,
+                "use_worktree": false,
+                "wait_ms": 0
+            })
+        ),
+    );
+    assert!(
+        e_a ^ e_b,
+        "exactly one concurrent continuation should succeed and the other return thread_busy: A=({e_a}, {r_a}), B=({e_b}, {r_b})"
+    );
+    let busy_body = if e_a { &b_a } else { &b_b };
+    assert_eq!(busy_body["error_code"], "thread_busy");
+
+    let _ = c1.cancel().await;
+    let _ = c2.cancel().await;
+    let _ = int_client.cancel().await;
+    s1.abort();
+    s2.abort();
+    int_srv.abort();
     let _ = services.runtime.shutdown().await;
 }

@@ -527,6 +527,91 @@ describe("workspaceGitStore", () => {
     const pullResult = await store.getState().pullRemote();
     expect(pullResult?.status).toBe("diverged");
     expect(store.getState().status?.summary.behindCount).toBe(3);
+    expect(store.getState().remoteSyncDiverged).toBe(true);
     expect(store.getState().mutationError).not.toBeNull();
+  });
+
+  test("passes explicit merge/rebase pull strategies after divergence and switches to unstaged on conflict", async () => {
+    const base = buildGitSnapshot("ws-div", {
+      summary: { remotes: ["origin"], upstreamBranch: "origin/main" },
+    });
+    const receivedStrategies: Array<string | undefined> = [];
+    const conflictSnap = buildGitSnapshot("ws-div", {
+      summary: {
+        remotes: ["origin"],
+        upstreamBranch: "origin/main",
+        operationInProgress: "merge",
+      },
+      unstaged: [makeEntry({ path: "src/conflict.ts", kind: "conflicted" })],
+    });
+
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => base,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+        pullGitRemote: async (req) => {
+          receivedStrategies.push(req.strategy);
+          if (!req.strategy || req.strategy === "ff_only") {
+            return {
+              ok: false,
+              status: "diverged",
+              operationId: req.operationId ?? "op-div",
+              failureKind: null,
+              message: "Not possible to fast-forward",
+              outputExcerpt: null,
+              outputTruncated: false,
+              summary: base.summary,
+              snapshot: base,
+            };
+          }
+          if (req.strategy === "merge") {
+            return {
+              ok: false,
+              status: "conflict",
+              operationId: req.operationId ?? "op-conflict",
+              failureKind: null,
+              message: "Automatic merge failed",
+              outputExcerpt: null,
+              outputTruncated: false,
+              summary: conflictSnap.summary,
+              snapshot: conflictSnap,
+            };
+          }
+          return {
+            ok: true,
+            status: "ok",
+            operationId: req.operationId ?? "op-rebase",
+            failureKind: null,
+            message: null,
+            outputExcerpt: null,
+            outputTruncated: false,
+            summary: base.summary,
+            snapshot: base,
+          };
+        },
+      },
+    });
+
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-div"));
+    await store.getState().setActiveSource("staged");
+
+    const diverged = await store.getState().pullRemote();
+    expect(diverged?.status).toBe("diverged");
+    expect(store.getState().remoteSyncDiverged).toBe(true);
+
+    // Selecting merge forwards strategy="merge", clears diverged flag, and reveals unstaged conflicts.
+    const conflicted = await store.getState().pullRemote("merge");
+    expect(conflicted?.status).toBe("conflict");
+    expect(store.getState().remoteSyncDiverged).toBe(false);
+    expect(store.getState().activeSource).toBe("unstaged");
+    expect(store.getState().status?.summary.conflictedCount).toBe(1);
+
+    // Selecting rebase forwards strategy="rebase" and clears error state on success.
+    const rebased = await store.getState().pullRemote("rebase");
+    expect(rebased?.status).toBe("ok");
+    expect(store.getState().remoteSyncDiverged).toBe(false);
+    expect(store.getState().mutationError).toBeNull();
+    expect(receivedStrategies).toEqual([undefined, "merge", "rebase"]);
   });
 });

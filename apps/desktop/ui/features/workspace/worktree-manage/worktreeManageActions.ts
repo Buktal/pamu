@@ -366,10 +366,11 @@ export async function executeConfirmBulkCleanup(
   }
 }
 
-// Dispatches detected merge-back preflight conflicts to the active chat thread and closes the dialog on success.
+// Dispatches detected merge-back preflight conflicts to the active main-repo chat thread and closes the dialog on success.
 export async function executeResolveMergeBackConflictsWithAgent(
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  mainRepoPath?: string | null,
 ): Promise<boolean> {
   const state = get();
   const panel = state.mergeBackPanel;
@@ -381,21 +382,23 @@ export async function executeResolveMergeBackConflictsWithAgent(
   ) {
     return false;
   }
-  const prompt = buildWorktreeMergeConflictPrompt({
-    sourceBranch: panel.sourceBranch,
-    targetBranch: panel.targetBranch,
-    strategy: panel.strategy,
-    worktreePath: panel.worktreePath,
-    conflictFiles: panel.conflictFiles,
-  });
   set({ dispatchingConflictToAgent: true });
   try {
     const ok = await dispatchGitConflictPromptToActiveThread({
-      prompt,
+      prompt: (snapshot) =>
+        buildWorktreeMergeConflictPrompt({
+          sourceBranch: panel.sourceBranch,
+          targetBranch: panel.targetBranch,
+          strategy: panel.strategy,
+          worktreePath: panel.worktreePath,
+          mainRepoPath: mainRepoPath ?? snapshot.thread.workspace,
+          conflictFiles: panel.conflictFiles,
+        }),
       fallbackError: String(
         i18n.t("worktreeManage.mergeBack.resolveWithAgentFailed"),
       ),
       targetWorkspaceId: state.workspaceId,
+      requireMainWorkspaceRoot: true,
     });
     if (ok) {
       appToast.success(
@@ -478,8 +481,8 @@ export function createMergeAndBulkActions(
     },
     submitMergeBack: () =>
       executeSubmitMergeBack(get, set, getSessionGen, callbacks),
-    resolveMergeBackConflictsWithAgent: () =>
-      executeResolveMergeBackConflictsWithAgent(get, set),
+    resolveMergeBackConflictsWithAgent: (mainRepoPath) =>
+      executeResolveMergeBackConflictsWithAgent(get, set, mainRepoPath),
     requestBulkCleanup: () => {
       const state = get();
       if (state.removing || state.merging || state.bulkCleaning) return;

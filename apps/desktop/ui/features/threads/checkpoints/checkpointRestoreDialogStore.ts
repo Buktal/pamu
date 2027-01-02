@@ -15,6 +15,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { restoreCheckpoint } from "@/agent/client";
 import i18n from "@/i18n";
+import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
@@ -50,6 +51,15 @@ export interface OpenCheckpointRestoreDialogInput {
   scope?: CheckpointRestoreScope;
 }
 
+const UNSCOPED_RESTORE_LOCK_KEY = "*";
+
+export interface ActiveCheckpointRestoreLock {
+  threadId: string;
+  turnId: string;
+  executionRoot: string | null;
+  rootKey: string;
+}
+
 export interface CheckpointRestoreDialogDataState
   extends RestoreSessionDataState {
   open: boolean;
@@ -57,6 +67,53 @@ export interface CheckpointRestoreDialogDataState
   restoreInProgress: boolean;
   activeRestoreThreadId: string | null;
   activeRestoreTurnId: string | null;
+  activeRestoreLocksByRoot: Readonly<
+    Record<string, ActiveCheckpointRestoreLock>
+  >;
+}
+
+// Normalizes an optional execution root into its lock key, falling back to an unscoped lock when omitted.
+function toRestoreLockKey(executionRoot?: string | null): string {
+  const normalized = executionRoot
+    ? normalizeExecutionRootPathKey(executionRoot)
+    : "";
+  return normalized || UNSCOPED_RESTORE_LOCK_KEY;
+}
+
+// Returns whether a checkpoint restore lock is currently held for `executionRoot` (normalized per ADR 0012).
+export function isCheckpointRestoreActiveForRoot(
+  state: Pick<CheckpointRestoreDialogDataState, "activeRestoreLocksByRoot">,
+  executionRoot?: string | null,
+): boolean {
+  const locks = state.activeRestoreLocksByRoot;
+  if (UNSCOPED_RESTORE_LOCK_KEY in locks) return true;
+  const normalized = executionRoot
+    ? normalizeExecutionRootPathKey(executionRoot)
+    : "";
+  if (!normalized) {
+    return Object.keys(locks).length > 0;
+  }
+  return normalized in locks;
+}
+
+// Derives summary lock flags from the active per-root lock registry.
+function summarizeRestoreLocks(
+  locks: Readonly<Record<string, ActiveCheckpointRestoreLock>>,
+): Pick<
+  CheckpointRestoreDialogDataState,
+  | "restoreInProgress"
+  | "activeRestoreThreadId"
+  | "activeRestoreTurnId"
+  | "activeRestoreLocksByRoot"
+> {
+  const entries = Object.values(locks);
+  const first = entries[0] ?? null;
+  return {
+    restoreInProgress: entries.length > 0,
+    activeRestoreThreadId: first?.threadId ?? null,
+    activeRestoreTurnId: first?.turnId ?? null,
+    activeRestoreLocksByRoot: locks,
+  };
 }
 
 export interface CheckpointRestoreDialogState
@@ -90,13 +147,14 @@ const INITIAL_STATE: CheckpointRestoreDialogDataState = {
   restoreInProgress: false,
   activeRestoreThreadId: null,
   activeRestoreTurnId: null,
+  activeRestoreLocksByRoot: {},
   ...INITIAL_RESTORE_SESSION_STATE,
 };
 
 interface RestoreDialogRuntime
   extends RestoreSessionAdapter<CheckpointRestoreDialogState> {
   sessionGen: number;
-  lockOwnerToken: symbol | null;
+  lockTokens: Map<symbol, string>;
 }
 
 // Submits the confirmed selective restore under an owned lock token and handles TOCTOU refresh.
@@ -210,7 +268,7 @@ export function createCheckpointRestoreDialogStore() {
       set,
       get,
       sessionGen: 0,
-      lockOwnerToken: null,
+      lockTokens: new Map(),
       seq: { previewGen: 0, diffGen: 0 },
       isOpen: (state) => state.open,
       getTarget: (state) =>
@@ -257,24 +315,39 @@ export function createCheckpointRestoreDialogStore() {
         get().closeDialog();
       },
       acquireRestoreLock: (target) => {
-        if (get().restoreInProgress) return null;
+        const rootKey = toRestoreLockKey(target.executionRoot);
+        const currentLocks = get().activeRestoreLocksByRoot;
+        if (rootKey === UNSCOPED_RESTORE_LOCK_KEY) {
+          if (Object.keys(currentLocks).length > 0) return null;
+        } else if (
+          UNSCOPED_RESTORE_LOCK_KEY in currentLocks ||
+          rootKey in currentLocks
+        ) {
+          return null;
+        }
         const token = Symbol("checkpoint-restore-lock");
-        rt.lockOwnerToken = token;
-        set({
-          restoreInProgress: true,
-          activeRestoreThreadId: target.threadId,
-          activeRestoreTurnId: target.turnId,
-        });
+        rt.lockTokens.set(token, rootKey);
+        const nextLocks: Record<string, ActiveCheckpointRestoreLock> = {
+          ...currentLocks,
+          [rootKey]: {
+            threadId: target.threadId,
+            turnId: target.turnId,
+            executionRoot: target.executionRoot ?? null,
+            rootKey,
+          },
+        };
+        set(summarizeRestoreLocks(nextLocks));
         return token;
       },
       releaseRestoreLock: (token) => {
-        if (rt.lockOwnerToken !== token) return;
-        rt.lockOwnerToken = null;
-        set({
-          restoreInProgress: false,
-          activeRestoreThreadId: null,
-          activeRestoreTurnId: null,
-        });
+        const rootKey = rt.lockTokens.get(token);
+        if (!rootKey) return;
+        rt.lockTokens.delete(token);
+        const currentLocks = get().activeRestoreLocksByRoot;
+        if (!(rootKey in currentLocks)) return;
+        const nextLocks = { ...currentLocks };
+        delete nextLocks[rootKey];
+        set(summarizeRestoreLocks(nextLocks));
       },
       loadPreview: (scopeOverride) => loadRestorePreview(rt, scopeOverride),
       ...createRestoreSelectionAndDiffActions(rt),
@@ -283,7 +356,7 @@ export function createCheckpointRestoreDialogStore() {
         rt.sessionGen += 1;
         rt.seq.previewGen += 1;
         rt.seq.diffGen += 1;
-        rt.lockOwnerToken = null;
+        rt.lockTokens.clear();
         set({ ...INITIAL_STATE });
       },
     };

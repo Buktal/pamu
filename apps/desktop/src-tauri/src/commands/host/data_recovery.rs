@@ -11,7 +11,7 @@ use pamu_agent_runtime::{
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio::sync::oneshot;
 
 use crate::{
     commands::{
@@ -19,8 +19,14 @@ use crate::{
         entry::{await_dialog_selection, run_blocking_command},
     },
     host::DesktopHost,
-    host_store::data_reset::{reset_credentials_vault_with_hook, reset_local_data},
-    lifecycle::{exit, startup::DATABASE_FILE_NAME},
+    host_store::{
+        data_reset::{reset_credentials_vault_with_hook, reset_local_data},
+        transaction::run_serialized_host_mutation,
+    },
+    lifecycle::{
+        exit::{self, DataActionGuard},
+        startup::DATABASE_FILE_NAME,
+    },
 };
 
 use super::dialogs::{file_path_to_string, pick_save_file_path};
@@ -60,18 +66,26 @@ pub async fn shell_get_storage_info(main: MainWindow) -> HostResult<LocalStorage
 
 /// Opens Pamu's host-owned local data directory in the system file manager.
 #[tauri::command]
-pub fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
+pub async fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
     let data_dir = resolve_data_dir(main.app_handle())?;
-    main.app_handle()
-        .opener()
-        .open_path(data_dir.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::STORAGE,
-                "无法打开本地数据目录",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::STORAGE,
+        "无法打开本地数据目录",
+        move || {
+            app.opener()
+                .open_path(data_dir.to_string_lossy(), None::<&str>)
+                .map_err(|_| {
+                    HostCommandError::host(
+                        CommandFailureCode::HostOpenFailed,
+                        stage::STORAGE,
+                        "无法打开本地数据目录",
+                    )
+                })
+        },
+    )
+    .await
 }
 
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
@@ -230,7 +244,8 @@ pub async fn shell_reset_credentials_vault(
         services.mcp_host.clone(),
     );
 
-    let outcome = run_blocking_command(
+    let outcome = run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::IoError,
         stage::STORAGE,
         "本地凭据库重置任务异常中止",
@@ -248,7 +263,7 @@ pub async fn shell_reset_credentials_vault(
 }
 
 /// Admits one export, restore, or reset action before opening any native dialog.
-fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
+fn claim_data_action(app: &AppHandle) -> HostResult<DataActionGuard> {
     app.state::<DesktopHost>()
         .exit
         .try_begin_data_action()

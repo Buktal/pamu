@@ -15,6 +15,10 @@ import { LRUCache } from "lru-cache";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 
+export {
+  shouldEscapeDismissApproval,
+  shouldFocusApprovalCardOnMount,
+} from "./approvalKeyboard";
 export { hasUnsafeShellSyntaxForAllowRule } from "./commandRuleSafety";
 
 /** Upper bound on in-memory multi-question form drafts retained across thread switches. */

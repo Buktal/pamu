@@ -99,7 +99,9 @@ struct SubscriberQueue {
     pending: VecDeque<TerminalStreamEvent>,
     pending_bytes: usize,
     max_pending_bytes: usize,
-    resync_pending: bool,
+    /// Latched once overflow triggers `ResyncRequired`; stays set so subsequent dirty output
+    /// chunks are dropped until this subscription is detached and replaced by a fresh attach.
+    resync_latched: bool,
     closed: bool,
     notify: Arc<Notify>,
 }
@@ -111,14 +113,15 @@ impl SubscriberQueue {
             pending: VecDeque::new(),
             pending_bytes: 0,
             max_pending_bytes,
-            resync_pending: false,
+            resync_latched: false,
             closed: false,
             notify: Arc::new(Notify::new()),
         }
     }
 
     /// Enqueues one stream event without ever blocking the producer.
-    /// When pending output exceeds `max_pending_bytes`, drops stale output and emits `ResyncRequired`.
+    /// When pending output exceeds `max_pending_bytes`, drops stale output, emits `ResyncRequired`,
+    /// and latches so later dirty output chunks are dropped until this subscription is replaced.
     fn push(&mut self, event: TerminalStreamEvent) {
         if self.closed {
             return;
@@ -130,7 +133,7 @@ impl SubscriberQueue {
                 data,
             } => {
                 let chunk_bytes = data.len();
-                if self.resync_pending {
+                if self.resync_latched {
                     if let Some(TerminalStreamEvent::ResyncRequired {
                         seq: prev_seq,
                         dropped_bytes,
@@ -143,8 +146,8 @@ impl SubscriberQueue {
                     {
                         *prev_seq = seq;
                         *dropped_bytes = dropped_bytes.saturating_add(chunk_bytes);
+                        self.notify.notify_one();
                     }
-                    self.notify.notify_one();
                     return;
                 }
                 if self.pending_bytes.saturating_add(chunk_bytes) > self.max_pending_bytes {
@@ -152,7 +155,7 @@ impl SubscriberQueue {
                     self.pending
                         .retain(|ev| !matches!(ev, TerminalStreamEvent::Output { .. }));
                     self.pending_bytes = 0;
-                    self.resync_pending = true;
+                    self.resync_latched = true;
                     self.pending.push_back(TerminalStreamEvent::ResyncRequired {
                         terminal_id,
                         seq,
@@ -182,24 +185,18 @@ impl SubscriberQueue {
         }
     }
 
-    /// Pops the next queued frame, updating pending byte accounting and resync state.
+    /// Pops the next queued frame, updating pending byte accounting while preserving resync latch.
     fn pop(&mut self) -> Option<TerminalStreamEvent> {
         let event = self.pending.pop_front()?;
-        match &event {
-            TerminalStreamEvent::Output { data, .. } => {
-                self.pending_bytes = self.pending_bytes.saturating_sub(data.len());
-            }
-            TerminalStreamEvent::ResyncRequired { .. } => {
-                self.resync_pending = false;
-            }
-            _ => {}
+        if let TerminalStreamEvent::Output { data, .. } = &event {
+            self.pending_bytes = self.pending_bytes.saturating_sub(data.len());
         }
         Some(event)
     }
 
     /// Returns queued output bytes that contribute to active reader backpressure.
     fn active_pending_bytes(&self) -> usize {
-        if self.closed || self.resync_pending {
+        if self.closed || self.resync_latched {
             0
         } else {
             self.pending_bytes

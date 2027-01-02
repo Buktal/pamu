@@ -328,11 +328,7 @@ export function ShortcutsSettingsSection() {
   }, [recorder, resetAllShortcuts]);
 
   const scopedRows = (scope: ShortcutScope): ShortcutDisplayRow[] =>
-    APP_SHORTCUTS.filter(
-      (spec) =>
-        spec.scope === scope &&
-        !(spec.id === "quit-app" && platform === "windows"),
-    ).map((spec) => {
+    APP_SHORTCUTS.filter((spec) => spec.scope === scope).map((spec) => {
       const rebindable = isShortcutRebindable(spec.id);
       return {
         id: spec.id,
@@ -341,7 +337,7 @@ export function ShortcutsSettingsSection() {
         keys: formatShortcutKeys(spec, platform, shortcutOverrides),
         rebindable,
         locked: !rebindable,
-        modified: isShortcutOverridden(spec.id, shortcutOverrides),
+        modified: isShortcutOverridden(spec.id, shortcutOverrides, platform),
       };
     });
 
@@ -399,7 +395,7 @@ export function ShortcutsSettingsSection() {
   const hasCustomizations =
     composerSendKey !== "enter" ||
     Object.keys(shortcutOverrides).some((id) =>
-      isShortcutOverridden(id as ShortcutId, shortcutOverrides),
+      isShortcutOverridden(id as ShortcutId, shortcutOverrides, platform),
     );
 
   const sendKeyOptions: readonly AppSelectOption<ComposerSendKey>[] = [

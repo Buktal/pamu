@@ -66,6 +66,7 @@ export const settingsLocale = defineLocaleBundle({
           description:
             "选择内置终端使用的 Shell，默认自动检测，新建终端时生效。",
           presetAuto: "自动检测",
+          browseAction: "选择路径",
           envOverrideTitle: "已由环境变量 PAMU_TERMINAL_SHELL 指定",
           envOverrideDescription: "当前使用 {{shell}}，此项配置暂不生效。",
           savedNotice: "已保存，新建终端时生效。",
@@ -113,7 +114,9 @@ export const settingsLocale = defineLocaleBundle({
         closeToTray: {
           label: "关闭时最小化到托盘",
           description:
-            "点击关闭按钮时隐藏主窗口，后台任务继续运行，可从系统托盘完全退出。",
+            "点击关闭按钮时隐藏主窗口，后台任务继续运行，可从系统托盘或退出快捷键完全退出。",
+          unavailableDescription:
+            "当前桌面环境未提供系统托盘服务，暂不可用；关闭窗口将直接退出应用。",
         },
       },
       languageLabel: "界面语言",
@@ -323,6 +326,7 @@ export const settingsLocale = defineLocaleBundle({
           description:
             "Shell used by the built-in terminal. Auto-detects by default and applies to new terminals.",
           presetAuto: "Auto-detect",
+          browseAction: "Browse",
           envOverrideTitle:
             "Set by the PAMU_TERMINAL_SHELL environment variable",
           envOverrideDescription:
@@ -374,7 +378,9 @@ export const settingsLocale = defineLocaleBundle({
         closeToTray: {
           label: "Minimize to tray on close",
           description:
-            "Hides the window when closed while background tasks continue running. Quit from the system tray.",
+            "Hides the window when closed while background tasks continue running. Quit from the system tray or the quit shortcut.",
+          unavailableDescription:
+            "Unavailable because this desktop environment does not provide a system tray host. Closing the window will quit Pamu.",
         },
       },
       languageLabel: "Interface language",

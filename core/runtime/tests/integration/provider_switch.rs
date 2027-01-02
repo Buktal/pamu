@@ -679,7 +679,7 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
         .await
         .unwrap();
 
-    // Active turn blocks preview & commit.
+    // Read-only switch preview succeeds during an active turn while commit remains blocked.
     *claude.hold_turn.lock().unwrap() = true;
     let active_turn_id = Uuid::new_v4();
     runtime
@@ -701,7 +701,7 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    let err = runtime
+    let preview = runtime
         .preview_provider_switch(ProviderSwitchPreviewRequest {
             thread_id: thread.id,
             target_instance_id: "opencode-a".into(),
@@ -709,11 +709,8 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
             carry_context: false,
         })
         .await
-        .unwrap_err();
-    assert_eq!(
-        err.code(),
-        CommandFailureCode::ProviderSwitchActiveTurnBlocked
-    );
+        .expect("read-only preview_provider_switch must succeed while a turn is active");
+    assert_eq!(preview.to_instance_id, "opencode-a");
 
     let commit_err = runtime
         .commit_provider_switch(CommitProviderSwitchRequest {

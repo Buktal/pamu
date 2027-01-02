@@ -454,13 +454,15 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
         platform: "windows",
         onSelectAuto: noopAsync,
         onSelectShell: noopAsync,
+        onBrowse: noopAsync,
       }),
     );
     expect(zhAuto).toContain("默认终端");
     expect(zhAuto).toContain("自动检测");
     expect(zhAuto).toContain("terminal-shell-preset-trigger");
     expect(zhAuto).not.toContain("terminal-shell-input");
-    expect(zhAuto).not.toContain("terminal-shell-browse");
+    expect(zhAuto).toContain("terminal-shell-browse");
+    expect(zhAuto).toContain("选择路径");
     expect(zhAuto).not.toContain("terminal-shell-env-override-notice");
     expect(zhAuto).not.toContain("terminal-shell-error");
 
@@ -482,12 +484,15 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
         platform: "macos",
         onSelectAuto: noopAsync,
         onSelectShell: noopAsync,
+        onBrowse: noopAsync,
       }),
     );
     expect(enOverride).toContain("terminal-shell-env-override-notice");
     expect(enOverride).toContain("PAMU_TERMINAL_SHELL");
     expect(enOverride).toContain("/opt/env/fish");
     expect(enOverride).toContain("Default terminal");
+    expect(enOverride).toContain("terminal-shell-browse");
+    expect(enOverride).toContain("Browse");
 
     // 3. Inline error banner rendering
     const zhError = await renderInLocale(
@@ -501,6 +506,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
         platform: "windows",
         onSelectAuto: noopAsync,
         onSelectShell: noopAsync,
+        onBrowse: noopAsync,
       }),
     );
     expect(zhError).toContain("terminal-shell-error");
@@ -518,6 +524,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
         platform: "macos",
         onSelectAuto: noopAsync,
         onSelectShell: noopAsync,
+        onBrowse: noopAsync,
       }),
     );
     expect(enSaved).toContain("terminal-shell-saved-notice");
@@ -531,7 +538,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
     expect(settingsMarkup).toContain("settings-terminal-shell-row");
     expect(settingsMarkup).toContain("terminal-shell-preset-trigger");
     expect(settingsMarkup).not.toContain("terminal-shell-input");
-    expect(settingsMarkup).not.toContain("terminal-shell-browse");
+    expect(settingsMarkup).toContain("terminal-shell-browse");
 
     await i18n.changeLanguage("en-US");
     expect(
@@ -558,6 +565,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       "label",
       "description",
       "presetAuto",
+      "browseAction",
       "envOverrideTitle",
       "envOverrideDescription",
       "savedNotice",

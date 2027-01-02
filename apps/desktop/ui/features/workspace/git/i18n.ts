@@ -36,13 +36,17 @@ export const gitLocale = defineLocaleBundle({
       stashPopAction: "恢复最近一条储藏",
       fetchedRemoteNotice: "已完成远端 Fetch",
       pulledRemoteNotice: "已完成快进 Pull",
+      pulledRemoteMergeNotice: "已完成远端合并拉取（Merge）",
+      pulledRemoteRebaseNotice: "已完成远端变基拉取（Rebase）",
       fetchingRemoteBanner: "正在获取远端更新…",
       pullingRemoteBanner: "正在拉取远端更新…",
       cancelRemoteSyncAction: "取消",
       cancellingRemoteSyncAction: "正在取消…",
       remoteSyncCancelledNotice: "已取消远端同步。",
       remoteSyncDivergedError:
-        "本地与远端分支已分叉，无法快进拉取，请先在终端合并或变基。",
+        "本地与远端分支已分叉，无法快进拉取。请选择合并（Merge）或变基（Rebase）继续。",
+      pullStrategyMergeAction: "合并（Merge）",
+      pullStrategyRebaseAction: "变基（Rebase）",
       remoteSyncConflictError: "拉取产生合并冲突，请先解决冲突后再继续。",
       remoteSyncTimeoutError: "{{action}} 远端超时，请检查网络或代理后重试。",
       remoteSyncFailedError: "{{action}} 远端失败，请检查远端状态后重试。",
@@ -237,6 +241,10 @@ export const gitLocale = defineLocaleBundle({
         "正在执行受控非强制推送（最长 5 分钟），若触发慢速 pre-push hook 或本机凭据校验请稍候。",
       pushCancelActiveAction: "取消推送",
       pushCancellingAction: "正在取消…",
+      pushRunInBackgroundAction: "后台推送",
+      pushBackgroundBanner: "正在后台推送分支…",
+      pushBackgroundViewAction: "查看",
+      pushBackgroundFailedNotice: "后台推送失败：{{reason}}",
       pushConfirmAction: "确认推送",
       pushPublishConfirmAction: "发布并推送",
       pushRetryAction: "重试推送",
@@ -349,6 +357,8 @@ export const gitLocale = defineLocaleBundle({
       conflictAgentDisabledNoThread:
         "请先打开或创建一个对话，再发送冲突给智能体。",
       conflictAgentDisabledWrongWorkspace: "请先切换到当前工作区的对话。",
+      conflictAgentDisabledWorktreeThread:
+        "当前对话运行在工作副本（Worktree）中，请先切换到主工作区的对话。",
       conflictAgentDisabledBusy:
         "当前对话正在执行或等待确认，请待其空闲后再发送。",
       conflictAgentDisabledReadOnly: "当前对话为只读状态，无法接收新消息。",
@@ -393,13 +403,17 @@ export const gitLocale = defineLocaleBundle({
       stashPopAction: "Pop latest stash",
       fetchedRemoteNotice: "Fetched remote updates",
       pulledRemoteNotice: "Pulled fast-forward updates",
+      pulledRemoteMergeNotice: "Pulled remote updates with merge",
+      pulledRemoteRebaseNotice: "Pulled remote updates with rebase",
       fetchingRemoteBanner: "Fetching remote updates…",
       pullingRemoteBanner: "Pulling remote updates…",
       cancelRemoteSyncAction: "Cancel",
       cancellingRemoteSyncAction: "Cancelling…",
       remoteSyncCancelledNotice: "Remote sync cancelled.",
       remoteSyncDivergedError:
-        "Local and remote branches have diverged and cannot fast-forward. Merge or rebase in your terminal first.",
+        "Local and remote branches have diverged and cannot fast-forward. Choose Merge or Rebase to continue.",
+      pullStrategyMergeAction: "Merge",
+      pullStrategyRebaseAction: "Rebase",
       remoteSyncConflictError:
         "Pull produced merge conflicts. Resolve conflicts before continuing.",
       remoteSyncTimeoutError:
@@ -605,6 +619,10 @@ export const gitLocale = defineLocaleBundle({
         "Running controlled non-force push (up to 5 minutes). Slow pre-push hooks or local credential prompts may take a moment.",
       pushCancelActiveAction: "Cancel push",
       pushCancellingAction: "Cancelling…",
+      pushRunInBackgroundAction: "Run in background",
+      pushBackgroundBanner: "Pushing branch in background…",
+      pushBackgroundViewAction: "View",
+      pushBackgroundFailedNotice: "Background push failed: {{reason}}",
       pushConfirmAction: "Push",
       pushPublishConfirmAction: "Publish & push",
       pushRetryAction: "Retry push",
@@ -727,6 +745,8 @@ export const gitLocale = defineLocaleBundle({
         "Open or select an active chat before sending conflicts to the agent.",
       conflictAgentDisabledWrongWorkspace:
         "Switch to a chat in this workspace first.",
+      conflictAgentDisabledWorktreeThread:
+        "Switch to a chat in the main workspace folder (not a worktree copy) first.",
       conflictAgentDisabledBusy:
         "The active chat is busy or awaiting approval. Wait until it is idle.",
       conflictAgentDisabledReadOnly:

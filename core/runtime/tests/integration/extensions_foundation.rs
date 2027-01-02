@@ -56,8 +56,10 @@ impl ExternalMcpResolver for MemoryExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec!["in-memory-secret-5555".into()]
+    fn collect_active_secret_values(
+        &self,
+    ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+        Ok(vec!["in-memory-secret-5555".into()])
     }
 }
 

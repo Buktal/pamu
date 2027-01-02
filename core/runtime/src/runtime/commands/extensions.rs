@@ -142,6 +142,24 @@ impl AgentRuntime {
         Ok(resolved.workspace_id)
     }
 
+    /// Collects deduplicated `ProviderConfigRoots` across the default user home and all configured
+    /// provider instances so host commands can validate custom config roots safely.
+    pub fn collect_configured_provider_config_roots(
+        &self,
+    ) -> Vec<crate::extensions::ProviderConfigRoots> {
+        let home = pamu_platform::paths::user_home_dir();
+        let mut collected = vec![crate::extensions::ProviderConfigRoots::from_home(
+            home.as_deref(),
+        )];
+        for descriptor in self.inner.instance_resolver.list_descriptors() {
+            let (policy, _) = self.resolve_extension_provider_policy(Some(&descriptor.instance_id));
+            if !collected.contains(&policy.config_roots) {
+                collected.push(policy.config_roots);
+            }
+        }
+        collected
+    }
+
     /// Resolves extension capabilities and launch spec for `provider_instance_id`, using descriptor metadata when disabled or invalid.
     pub(in crate::runtime) fn resolve_extension_provider_policy(
         &self,

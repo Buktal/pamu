@@ -591,6 +591,70 @@ async fn runtime_watch_workspace_directories_emits_only_for_watched_expanded_dir
         .unwrap();
 }
 
+/// Verifies an unreadable or cyclic single directory in a watch batch is skipped locally while
+/// healthy watched directories remain active and continue emitting debounced change events.
+#[tokio::test]
+async fn runtime_watch_workspace_directories_skips_unreadable_dir_locally_and_keeps_healthy_watches()
+ {
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let services = open_test_services(temp.path());
+    let runtime = &services.runtime;
+    let ws_root = temp.path().join("watch-partial-ws");
+    fs::create_dir_all(ws_root.join("expanded")).unwrap();
+    fs::create_dir_all(ws_root.join("cycle_a")).unwrap();
+    let cycle_link = ws_root.join("cycle_a/self_link");
+    assert!(create_dir_link(&ws_root.join("cycle_a"), &cycle_link));
+
+    // Exceeds MAX_SYMLINK_HOPS (40), causing `resolve_workspace_directory_path` to return `EntryUnreadable`.
+    let cyclic_dir = std::iter::once("cycle_a")
+        .chain(std::iter::repeat_n("self_link", 45))
+        .collect::<Vec<_>>()
+        .join("/");
+
+    let ws = runtime.register_workspace(ws_root.clone()).await.unwrap();
+    let mut events = services.workspace_files.subscribe_directories_changed();
+
+    services
+        .workspace_files
+        .watch_execution_root_directories(
+            Some(ExecutionRoot::main(ws.id)),
+            vec!["expanded".into(), cyclic_dir],
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    fs::write(ws_root.join("expanded/still_watched.txt"), "ok").unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let mut observed = false;
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, events.recv()).await {
+            Ok(Ok(evt))
+                if evt.workspace_id == ws.id
+                    && evt.relative_dirs.iter().any(|dir| dir == "expanded") =>
+            {
+                observed = true;
+                break;
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+    assert!(
+        observed,
+        "healthy watched directory must keep receiving events even when a sibling watch entry fails"
+    );
+
+    services
+        .workspace_files
+        .watch_execution_root_directories(None, Vec::new())
+        .await
+        .unwrap();
+}
+
 /// Creates a directory symlink (falling back to NTFS junction on Windows without symlink privilege).
 fn create_dir_link(target: &Path, link: &Path) -> bool {
     #[cfg(unix)]

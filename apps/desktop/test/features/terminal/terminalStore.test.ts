@@ -427,8 +427,9 @@ describe("terminalStore lifecycle & workspace isolation", () => {
       code: "terminal_write_too_large",
       message: "单次终端输入超过 64 KiB 上限",
     });
+    if (!first) throw new Error("Expected first tab");
     expect(classifyTerminalError(writeErr).kind).toBe("writeTooLarge");
-    store.getState().reportWriteError(root.rootKey, writeErr);
+    store.getState().reportWriteError(first.terminalId, writeErr);
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, root.rootKey)
         .notice?.kind,
@@ -748,5 +749,52 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     );
     expect(slice.tabs.map((tab) => tab.terminalId)).toEqual(["term-setup-99"]);
     expect(slice.activeTerminalId).toBe("term-setup-99");
+  });
+
+  test("closeTab removes UI tab optimistically before closeTerminal resolves and blocks stale sync resurrection", async () => {
+    const backend = createFakeTerminalBackend();
+    const store = createTerminalStore();
+    const root = mainRootRef("ws-opt-close", "OptClose");
+
+    const t1 = await store.getState().createTab(root);
+    const t2 = await store.getState().createTab(root);
+    if (!t1 || !t2) throw new Error("Expected 2 tabs");
+
+    let releaseClose!: () => void;
+    backend.install({
+      closeTerminal: () =>
+        new Promise<void>((resolve) => {
+          releaseClose = resolve;
+        }),
+    });
+
+    // Closing t2 removes it from UI IMMEDIATELY before backend `closeTerminal` resolves!
+    const closePromise = store.getState().closeTab(root.rootKey, t2.terminalId);
+    expect(
+      getExecutionRootTerminalState(
+        store.getState().byRoot,
+        root.rootKey,
+      ).tabs.map((t) => t.terminalId),
+    ).toEqual([t1.terminalId]);
+
+    // A concurrent `syncTerminalsForRoot` seeing t2 still on host MUST NOT resurrect t2 while closing.
+    await store.getState().syncTerminalsForRoot(root);
+    expect(
+      getExecutionRootTerminalState(
+        store.getState().byRoot,
+        root.rootKey,
+      ).tabs.map((t) => t.terminalId),
+    ).toEqual([t1.terminalId]);
+
+    // Settling the background reap completes cleanly.
+    backend.sessions.delete(t2.terminalId);
+    releaseClose();
+    await closePromise;
+    expect(
+      getExecutionRootTerminalState(
+        store.getState().byRoot,
+        root.rootKey,
+      ).tabs.map((t) => t.terminalId),
+    ).toEqual([t1.terminalId]);
   });
 });

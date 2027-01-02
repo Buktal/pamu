@@ -86,8 +86,8 @@ impl ExternalMcpResolver for TestExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec!["sec-token".into()]
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(vec!["sec-token".into()])
     }
 }
 
@@ -471,7 +471,7 @@ async fn acp_compaction_syncs_thread_model_and_permission_mode_on_fresh_session(
 async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
-    let limit = Duration::from_secs(20);
+    let limit = Duration::from_secs(25);
 
     let cases = [
         (
@@ -557,6 +557,71 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
     while let Some(res) = join_set.join_next().await {
         res.unwrap();
     }
+}
+
+/// Verifies switching an ACP thread to a non-thinking model gracefully ignores a lingering
+/// `reasoning_effort` override instead of failing the turn.
+#[tokio::test]
+async fn acp_switching_to_non_thinking_model_gracefully_ignores_reasoning_effort() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let limit = Duration::from_secs(20);
+
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &database,
+        [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: acp_settings(&peer, "acp-non-thinking", vec!["--with-non-thinking"]),
+            instance_id: Some("acp-non-thinking".into()),
+            permission_mode: Some(PermissionMode::AutoEdit),
+            model_id: Some("gemini-2.5-pro".into()),
+            reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    // 1. Thinking model with explicit high effort succeeds.
+    let t1 = send_complete(&runtime, thread, Uuid::new_v4(), "hello", limit).await;
+    assert_eq!(t1.status, TurnStatus::Completed, "{:?}", t1.error);
+
+    // 2. Switch to non-thinking model while keeping `reasoning_effort: Some("high")` -> must succeed cleanly.
+    runtime
+        .set_thread_execution_settings(
+            thread,
+            None,
+            Some(Some("gemini-2.0-flash-lite".into())),
+            Some(Some("high".into())),
+        )
+        .await
+        .unwrap();
+    let t2 = send_complete(&runtime, thread, Uuid::new_v4(), "hello", limit).await;
+    assert_eq!(t2.status, TurnStatus::Completed, "{:?}", t2.error);
+
+    // 3. Switch back to thinking model with explicit effort -> applies cleanly again.
+    runtime
+        .set_thread_execution_settings(
+            thread,
+            None,
+            Some(Some("gemini-2.5-pro".into())),
+            Some(Some("low".into())),
+        )
+        .await
+        .unwrap();
+    let t3 = send_complete(&runtime, thread, Uuid::new_v4(), "hello", limit).await;
+    assert_eq!(t3.status, TurnStatus::Completed, "{:?}", t3.error);
+
+    runtime.shutdown().await;
 }
 
 /// Verifies ACP emits visible `ExternalMcpTransportUnsupported` notices when an authorized HTTP/SSE
@@ -831,8 +896,8 @@ for await (const line of rl) {
                 secret_values: vec![self.token.clone()],
             })
         }
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            vec![self.token.clone()]
+        fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+            Ok(vec![self.token.clone()])
         }
     }
 

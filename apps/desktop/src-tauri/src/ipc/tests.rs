@@ -23,7 +23,8 @@ use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
         ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, BROWSER_PREVIEW_EVENT,
-        BrowserPreviewEventPayload, EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT,
+        BrowserPreviewEventPayload, EXIT_PROMPT_DISMISSED_EVENT, EXIT_PROMPT_EVENT,
+        EXIT_SETTLING_EVENT, ExitPromptDismissedPayload, ExitPromptPayload, GIT_CHANGED_EVENT,
         MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
         PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT,
         RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT, ScheduledTasksChangedEvent,
@@ -57,11 +58,12 @@ use uuid::Uuid;
 
 use super::{
     events::{
-        AntigravityAuthPushEvent, BrowserPreviewPushEvent, ExitPromptEvent, ExitSettlingEvent,
-        GitChangedPushEvent, MenuActionEvent, NotificationClickedPushEvent,
-        ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
-        ScheduledTasksChangedPushEvent, ThreadsAutoArchivedPushEvent, UpdaterStateEvent,
-        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
+        AntigravityAuthPushEvent, BrowserPreviewPushEvent, ExitPromptDismissedEvent,
+        ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent, MenuActionEvent,
+        NotificationClickedPushEvent, ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent,
+        RuntimeThreadActivityPushEvent, ScheduledTasksChangedPushEvent,
+        ThreadsAutoArchivedPushEvent, UpdaterStateEvent, WorkspaceDirsChangedPushEvent,
+        WorktreeCreationProgressPushEvent, collect_ipc_events,
     },
     ipc_builder,
 };
@@ -587,7 +589,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 221 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 223 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -599,8 +601,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        221,
-        "expected exact 221 Tauri IPC commands under src/commands/"
+        223,
+        "expected exact 223 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -848,13 +850,14 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     assert_eq!(child_envelope.code, CommandFailureCode::MainWindowRequired);
 }
 
-/// Mounts all 15 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 16 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_15_typed_events() {
+fn mock_app_emits_and_receives_all_16_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
     assert_eq!(BrowserPreviewPushEvent::NAME, BROWSER_PREVIEW_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
+    assert_eq!(ExitPromptDismissedEvent::NAME, EXIT_PROMPT_DISMISSED_EVENT);
     assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
     assert_eq!(GitChangedPushEvent::NAME, GIT_CHANGED_EVENT);
     assert_eq!(MenuActionEvent::NAME, MENU_ACTION_EVENT);
@@ -939,8 +942,19 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
     );
     verify_event!(
         ExitPromptEvent,
-        ExitPromptEvent(RuntimeExitSummary::default()),
-        |ev: &ExitPromptEvent| assert!(!ev.0.has_pending_work())
+        ExitPromptEvent(ExitPromptPayload {
+            prompt_id: 7,
+            summary: RuntimeExitSummary::default(),
+        }),
+        |ev: &ExitPromptEvent| {
+            assert_eq!(ev.0.prompt_id, 7);
+            assert!(!ev.0.summary.has_pending_work());
+        }
+    );
+    verify_event!(
+        ExitPromptDismissedEvent,
+        ExitPromptDismissedEvent(ExitPromptDismissedPayload { prompt_id: 7 }),
+        |ev: &ExitPromptDismissedEvent| assert_eq!(ev.0.prompt_id, 7)
     );
     verify_event!(
         ExitSettlingEvent,
@@ -1075,7 +1089,7 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        15,
-        "all 15 typed events must fire and deserialize"
+        16,
+        "all 16 typed events must fire and deserialize"
     );
 }
