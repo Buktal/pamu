@@ -78,6 +78,20 @@ pub fn initialize(
     if pamu_platform::host::raise_file_descriptor_limit().is_err() {
         diagnostics::failure(stage::HOST, "无法提高可用文件描述符上限");
     }
+    #[cfg(unix)]
+    host.exit.track_background_task(async {
+        if pamu_platform::login_shell_env::hydrate_login_shell_env()
+            .await
+            .is_some()
+        {
+            diagnostics::info(stage::HOST, "已完成登录 Shell 环境变量快照采集");
+        } else {
+            diagnostics::info(
+                stage::HOST,
+                "登录 Shell 环境变量采集超时或未命中，沿用默认环境",
+            );
+        }
+    });
     host.set_updater(crate::updater::UpdateManager::new(app.clone()));
     diagnostics::info(
         stage::STARTUP,

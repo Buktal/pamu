@@ -112,6 +112,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             ),
             outbound_proxy_no_proxy: Some("localhost,127.0.0.1".to_string()),
             outbound_proxy_has_password: false,
+            outbound_proxy_custom_ca_cert_path: Some(r"C:\Users\Alice\certs\corp-root.pem".to_string()),
             disabled_user_skills: vec!["legacy-skill".to_string()],
             provider_instance_count: 5,
             external_mcp_server_count: 2,
@@ -307,6 +308,10 @@ fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     assert_eq!(settings_out["uiZoomPercent"], 110);
     assert_eq!(settings_out["outboundProxyMode"], "custom");
     assert_eq!(settings_out["outboundProxyNoProxy"], "localhost,127.0.0.1");
+    assert_eq!(
+        settings_out["outboundProxyCustomCaCertPath"],
+        r"~\certs\corp-root.pem"
+    );
     assert_eq!(settings_out["externalMcpServerCount"], 2);
     assert_eq!(
         settings_out["disabledUserSkills"],

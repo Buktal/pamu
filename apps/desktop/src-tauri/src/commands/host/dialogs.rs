@@ -57,6 +57,22 @@ pub async fn shell_pick_skill_archive(main: MainWindow) -> HostResult<Option<Str
     Ok(selection.and_then(file_path_to_string))
 }
 
+/// Opens a native single-file dialog so the user can pick a custom enterprise `.pem` root CA file.
+#[tauri::command]
+pub async fn shell_pick_ca_certificate(main: MainWindow) -> HostResult<Option<String>> {
+    let (tx, rx) = oneshot::channel();
+    main.app_handle()
+        .dialog()
+        .file()
+        .set_parent(main.window())
+        .add_filter("PEM Certificate", &["pem", "crt", "cer"])
+        .pick_file(move |selection| {
+            let _ = tx.send(selection);
+        });
+    let selection = await_dialog_selection(rx, stage::HOST, "无法读取自定义根证书选择结果").await?;
+    Ok(selection.and_then(file_path_to_string))
+}
+
 /// Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments.
 #[tauri::command]
 pub async fn shell_pick_attachments(main: MainWindow) -> HostResult<Vec<String>> {

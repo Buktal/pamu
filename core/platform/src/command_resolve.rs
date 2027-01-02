@@ -156,7 +156,7 @@ pub fn resolve_command_for_spawn(
     } else {
         let raw_path = custom_path_env
             .map(std::ffi::OsString::from)
-            .or_else(|| env::var_os("PATH"))
+            .or_else(crate::login_shell_env::effective_path_env)
             .unwrap_or_default();
         let filtered: Vec<PathBuf> = env::split_paths(&raw_path)
             .filter(|dir| !dir.as_os_str().is_empty() && !is_windows_apps_dir(dir))

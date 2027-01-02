@@ -753,6 +753,7 @@ mod shell_tests {
                     no_proxy: None,
                     username: None,
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -783,6 +784,7 @@ mod shell_tests {
                     no_proxy: Some("localhost".into()),
                     username: None,
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -804,6 +806,135 @@ mod shell_tests {
             store.current().theme,
             crate::host_store::settings::ThemePreference::Light
         );
+    }
+
+    /// Verifies custom `.pem` root CA settings validate strictly, write and clear `<data_dir>/cache/ca-bundle.pem`,
+    /// return `InvalidSettings` with detail on corrupt/missing PEM, and never disrupt the existing HTTP pool.
+    #[test]
+    fn commit_settings_patch_validates_custom_ca_cert_and_preserves_working_pool_on_error() {
+        use std::fs;
+
+        use pamu_agent_runtime::{
+            CommandFailureCode,
+            host_contracts::{DesktopSettingsPatch, OutboundProxyMode, OutboundProxySettingsPatch},
+        };
+
+        use crate::host_store::{
+            secrets::InstanceSecretStore,
+            settings::{SETTINGS_FILE_NAME, SettingsStore},
+            settings_patch::commit_desktop_settings_patch,
+        };
+
+        const VALID_PEM: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNVBAMTHFBhbXUg\n\
+VGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwIBcNMjAwMTAxMDAwMDAwWhgPMjA5OTAxMDEwMDAwMDBa\n\
+MCcxJTAjBgNVBAMTHFBhbXUgVGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEB\n\
+AQUAA4IBDwAwggEKAoIBAQDQn19xkHr04Z0j/6X9GgWsGBbdce+VIaoRRRdWzyHd7tEmCzaMSEwR\n\
+aoD8iCHZCs9DkjgQJl43zOtFMFripl6o4RBgPmqpDKQPoar70B9fWxQ6Fkc7y3vcupotPd/iHoaL\n\
+7YQbRkm7RJDgxD5zLg4biY4fUxz5bsWWQXbsXIKtpc3pIW/el+4wyw1XUqIlxMd3Ljec3u4TdCBn\n\
+sadJksdzzTIb9uVU5FVrZFi8eIbfOGp2jPQ5+oIdsoP+uXIg7o0EtSCyDAKwVxwRjdS/MF/x+HVF\n\
+DYvFAH1LKUsbIni8j/GukF/P2dk7ymkLAfWt0520f4aFRV6pPgK6hshiqfIJAgMBAAGjEzARMA8G\n\
+A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABuktZbOigQ7GjFYQaJD6+QIR1wmqV3A\n\
+dhoY90Al+NcZmpLTA0Vv1ivQYUOMmOkH78oGWqDUMJW7lzOguQ6+Xka5zVvc69JgLpXON1bOLoZ/\n\
+EpWL5rCDaRO0KIyYLMNJXiV4qKEj4360YO2AWMrlbzwZB1/ZiwWquxEJ3b4vmHIMBoxkWq/3DfM2\n\
+sgSUl8gHzCj3qSfJ4a6soapFJhfgifNa1JO6FAjHj7ur7Q5b6ndGJyy5J5nPklfAnMbZf4QNdC/7\n\
+277GJmgwzC/HX2qTp/ObiHrEUc3WvLckc1hj+qHWAoP/IFb6qeKd+2VXOZ9Kdf/6pE1CIFa1apOt\n\
+w7iyKU0=\n\
+-----END CERTIFICATE-----\n";
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::new(dir.path(), "win.buktal.pamu.test");
+        let valid_pem_path = dir.path().join("corp-root.pem");
+        let corrupt_pem_path = dir.path().join("corrupt.pem");
+        fs::write(&valid_pem_path, VALID_PEM).unwrap();
+        fs::write(&corrupt_pem_path, b"corrupt-not-pem").unwrap();
+
+        let valid_pem_str = valid_pem_path.to_string_lossy().into_owned();
+        let saved = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(Some(valid_pem_str.clone())),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .expect("valid custom .pem must commit");
+        assert_eq!(
+            saved.updated.outbound_proxy.custom_ca_cert_path.as_deref(),
+            Some(valid_pem_str.as_str())
+        );
+        let merged_bundle = dir.path().join("cache").join("ca-bundle.pem");
+        assert!(merged_bundle.is_file());
+        let saved_settings_bytes = fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+
+        // Corrupt PEM must reject with InvalidSettings + detail and preserve settings + pool + ca-bundle.pem.
+        let corrupt_err: HostCommandError = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(Some(
+                        corrupt_pem_path.to_string_lossy().into_owned(),
+                    )),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("corrupt PEM must fail")
+        .into();
+        assert_eq!(
+            corrupt_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert!(corrupt_err.envelope().detail.is_some());
+        assert_eq!(
+            fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            saved_settings_bytes
+        );
+        assert_eq!(
+            store
+                .current()
+                .outbound_proxy
+                .custom_ca_cert_path
+                .as_deref(),
+            Some(valid_pem_str.as_str())
+        );
+        assert!(merged_bundle.is_file());
+
+        // Clearing customCaCertPath persists None and removes cache/ca-bundle.pem.
+        let cleared = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(None),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .expect("clearing custom CA must succeed");
+        assert!(cleared.updated.outbound_proxy.custom_ca_cert_path.is_none());
+        assert!(!merged_bundle.exists());
     }
 
     /// Verifies `commit_desktop_settings_patch` rejects unknown `defaultProviderInstanceId` and

@@ -127,6 +127,18 @@ export const settingsLocale = defineLocaleBundle({
           savedNotice: "已保存并生效。",
           errorInvalidUrl:
             "请输入有效的代理地址（如 127.0.0.1:7890、http://、https:// 或 socks5://），勿在地址中嵌入账号密码。",
+          caCertLabel: "自定义根证书（可选）",
+          caCertDescription:
+            "为企业代理附加 .pem 根证书，同时保留系统信任根证书。",
+          caCertPlaceholder: "/path/to/enterprise-root-ca.pem",
+          caCertBrowseAction: "选择文件",
+          caCertClearAction: "清除",
+          caCertSavedNotice: "自定义根证书已保存并生效。",
+          caCertClearedNotice: "已清除自定义根证书。",
+          errorInvalidCaCertPath:
+            "请输入有效的 .pem 证书绝对路径（不含控制字符，不超过 {{max}} 个字符）。",
+          errorCaCertApplyFailed:
+            "自定义根证书校验失败，请确认文件存在、不超过 2 MB 且为合法 PEM 格式。",
         },
         launchAtLogin: {
           label: "开机自动启动",
@@ -431,6 +443,18 @@ export const settingsLocale = defineLocaleBundle({
           savedNotice: "Saved and applied.",
           errorInvalidUrl:
             "Enter a valid proxy address (e.g. 127.0.0.1:7890, http://, https://, or socks5://) without embedded credentials.",
+          caCertLabel: "Custom root CA certificate (optional)",
+          caCertDescription:
+            "Append a .pem root CA for enterprise proxies while keeping system root trust.",
+          caCertPlaceholder: "/path/to/enterprise-root-ca.pem",
+          caCertBrowseAction: "Browse",
+          caCertClearAction: "Clear",
+          caCertSavedNotice: "Custom root CA saved and applied.",
+          caCertClearedNotice: "Custom root CA cleared.",
+          errorInvalidCaCertPath:
+            "Enter a valid absolute path to a .pem certificate (no control characters, at most {{max}} characters).",
+          errorCaCertApplyFailed:
+            "Could not load the custom root CA. Verify the file exists, is within 2 MB, and contains valid PEM certificates.",
         },
         launchAtLogin: {
           label: "Launch at login",

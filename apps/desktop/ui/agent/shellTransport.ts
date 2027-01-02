@@ -169,6 +169,7 @@ export interface ShellTransport {
   pickProviderExecutable(): Promise<string | null>;
   pickWorkspaceDirectory(): Promise<string | null>;
   pickSkillArchive(): Promise<string | null>;
+  pickCaCertificate(): Promise<string | null>;
   pickAttachments(): Promise<string[]>;
   subscribeDragDrop(
     onEvent: (event: WindowDragDropEvent) => void,

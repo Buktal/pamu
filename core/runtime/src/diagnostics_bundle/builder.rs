@@ -473,6 +473,10 @@ fn build_static_payloads(
         outbound_proxy_no_proxy: redactor
             .redact_optional_text(input.settings.outbound_proxy_no_proxy.as_deref(), counters),
         outbound_proxy_has_password: input.settings.outbound_proxy_has_password,
+        outbound_proxy_custom_ca_cert_path: redactor.redact_optional_text(
+            input.settings.outbound_proxy_custom_ca_cert_path.as_deref(),
+            counters,
+        ),
         disabled_user_skills: input
             .settings
             .disabled_user_skills

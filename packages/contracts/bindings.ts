@@ -170,6 +170,9 @@ export const commands = {
 	/** Opens a native single-file dialog so the user can pick a local `.zip` skill archive. */
 	shellPickSkillArchive: (options?: InvokeOptions) =>
 		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_skill_archive", undefined, options)),
+	/** Opens a native single-file dialog so the user can pick a custom enterprise `.pem` root CA file. */
+	shellPickCaCertificate: (options?: InvokeOptions) =>
+		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_ca_certificate", undefined, options)),
 	/** Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments. */
 	shellPickAttachments: (options?: InvokeOptions) =>
 		typedError<string[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_attachments", undefined, options)),
@@ -2817,11 +2820,12 @@ export type OutboundProxySettings = {
 	noProxy: string | null,
 	username: string | null,
 	passwordSecretRef: string | null,
+	customCaCertPath: string | null,
 };
 
 /**
  *  Partial update patch for outbound proxy settings accepting an optional plaintext password
- *  written exclusively into `InstanceSecretStore` (`secrets.enc`).
+ *  written exclusively into `InstanceSecretStore` (`secrets.enc`) and an optional custom `.pem` CA path.
  */
 export type OutboundProxySettingsPatch = {
 	mode?: OutboundProxyMode,
@@ -2829,6 +2833,7 @@ export type OutboundProxySettingsPatch = {
 	noProxy?: string | null,
 	username?: string | null,
 	password?: string | null,
+	customCaCertPath?: string | null,
 };
 
 /**  Discriminates pending user interaction categories reported before desktop exit. */

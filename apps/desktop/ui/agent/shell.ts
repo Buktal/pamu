@@ -169,6 +169,10 @@ export const pickSkillArchive = bindCommand("pickSkillArchive", () =>
   unwrapCommand(() => ipcCommands.shellPickSkillArchive()),
 );
 
+export const pickCaCertificate = bindCommand("pickCaCertificate", () =>
+  unwrapCommand(() => ipcCommands.shellPickCaCertificate()),
+);
+
 export const pickAttachments = bindCommand("pickAttachments", () =>
   unwrapCommand(() => ipcCommands.shellPickAttachments()),
 );

@@ -25,7 +25,7 @@
 | `backups/`                          | Rust Runtime   | 恢复前 `pre-restore-*.sqlite3` 一致性安全点                                                                                                                   | 清理         | 清理         |
 | `mcp-scratch/`                      | Runtime / 平台 | `0700`（Unix）非 symlink 永远为空的只读目录，承载无工作区 `pamu_ask` 零文件权限执行根目录                                                                     | 保留         | 清理         |
 | `ipc/`                              | 平台层（Unix） | `0700` 同用户 Unix Domain Socket 目录（数据目录路径超长时按同哈希回退至每 UID 临时目录；Windows 走 Named Pipe）                                               | 保留         | 清理         |
-| `cache/`                            | 宿主 / Runtime | `acp-registry.json`、`model-pricing.json`、`quota-windows.json`                                                                                               | 保留         | 清理         |
+| `cache/`                            | 宿主 / Runtime | `acp-registry.json`、`model-pricing.json`、`quota-windows.json`、`ca-bundle.pem`（启用自定义根证书时由宿主合成）                                              | 保留         | 清理         |
 | `logs/`                             | 桌面宿主       | `pamu.log` 轮转 JSONL 日志（含结构化脱敏 `detail`）、`crash.log` 与 `crash.previous.log`                                                                      | 保留         | 清理         |
 | `providers/` / `antigravity-tmp/`   | 适配器 / 宿主  | Provider 隔离运行态与临时目录                                                                                                                                 | 保留         | 清理         |
 

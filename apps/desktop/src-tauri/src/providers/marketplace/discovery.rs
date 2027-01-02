@@ -33,7 +33,7 @@ pub fn discover_primary_binary(
     target: &DiscoveryTarget,
     configured_binary: Option<&Path>,
 ) -> AgentDiscoveryResult {
-    let path_env = env::var_os("PATH");
+    let path_env = pamu_platform::login_shell_env::effective_path_env();
     let platform = TargetPlatform::current();
     let extra_dirs = standard_user_bin_dirs(target.builtin, platform);
     discover_primary_binary_in(target, configured_binary, path_env.as_deref(), &extra_dirs)

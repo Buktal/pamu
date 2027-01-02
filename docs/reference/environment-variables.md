@@ -36,15 +36,20 @@
 
 ## 识别的外部 / 适配器环境变量
 
-| 变量                  | 作用                                                                                                |
-| --------------------- | --------------------------------------------------------------------------------------------------- |
-| `MISE_OFFLINE`        | 仅在 CLI 探测子进程（`probe_command` 与独立目录探测）注入 `1`，避免探测触发网络下载；不影响正常对话 |
-| `CODEX_SQLITE_HOME`   | Codex 影子目录模式下默认指向基准目录（防止多账号 WAL 冲突）；实例显式设置时优先保留用户值           |
-| `CLAUDE_CONFIG_DIR`   | 覆盖 Claude 原生配置、规则、技能与 MCP 发现根目录                                                   |
-| `CODEX_HOME`          | 覆盖 Codex 原生配置、规则、技能与 MCP 发现根目录                                                    |
-| `OPENCODE_CONFIG_DIR` | 覆盖 OpenCode 原生配置、规则、技能与 MCP 发现根目录（优先级高于 `XDG_CONFIG_HOME`）                 |
-| `XDG_CONFIG_HOME`     | 作为 OpenCode 原生配置目录回退前缀（`<XDG_CONFIG_HOME>/opencode`）                                  |
-| `PI_CODING_AGENT_DIR` | 覆盖 Pi 原生规则与技能发现根目录                                                                    |
+| 变量                  | 作用                                                                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MISE_OFFLINE`        | 仅在 CLI 探测子进程（`probe_command` 与独立目录探测）注入 `1`，避免探测触发网络下载；不影响正常对话                                                                                       |
+| `CODEX_SQLITE_HOME`   | Codex 影子目录模式下默认指向基准目录（防止多账号 WAL 冲突）；实例显式设置时优先保留用户值                                                                                                 |
+| `CLAUDE_CONFIG_DIR`   | 覆盖 Claude 原生配置、规则、技能与 MCP 发现根目录                                                                                                                                         |
+| `CODEX_HOME`          | 覆盖 Codex 原生配置、规则、技能与 MCP 发现根目录                                                                                                                                          |
+| `OPENCODE_CONFIG_DIR` | 覆盖 OpenCode 原生配置、规则、技能与 MCP 发现根目录（优先级高于 `XDG_CONFIG_HOME`）                                                                                                       |
+| `XDG_CONFIG_HOME`     | 作为 OpenCode 原生配置目录回退前缀（`<XDG_CONFIG_HOME>/opencode`）                                                                                                                        |
+| `PI_CODING_AGENT_DIR` | 覆盖 Pi 原生规则与技能发现根目录                                                                                                                                                          |
+| `PATH`                | macOS/Linux 图形启动后台登录 Shell 采集（`3 s` 上界）合并用户 `PATH` 至 CLI 发现与派生子进程，不覆盖显式终端前置路径                                                                      |
+| `SSL_CERT_FILE`       | macOS/Linux 登录 Shell 采集并在未显式设置时继承；启用自定义 `.pem` 根证书时向派生子进程指向宿主合并的 `cache/ca-bundle.pem`（系统根证书 + 自定义 `.pem`），绝不覆盖 Provider 实例显式配置 |
+| `SSL_CERT_DIR`        | macOS/Linux 登录 Shell 采集并在进程未显式设置时向派生子进程继承                                                                                                                           |
+| `NODE_EXTRA_CA_CERTS` | macOS/Linux 登录 Shell 采集并在未显式设置时继承；启用自定义 `.pem` 根证书时向派生子进程直接指向用户 `.pem` 文件，绝不覆盖 Provider 实例显式配置                                           |
+| `SSH_AUTH_SOCK`       | macOS/Linux 登录 Shell 采集并在进程未显式设置时向派生子进程继承（保障图形冷启下的 Git/SSH 代理连通）                                                                                      |
 
 ## 构建、CI 与发布环境变量
 

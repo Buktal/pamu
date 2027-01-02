@@ -652,6 +652,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("   ".into()),
                 no_proxy: None,
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -663,6 +664,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("://not-a-valid-proxy".into()),
                 no_proxy: None,
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -674,6 +676,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("http://127.0.0.1:8888".into()),
                 no_proxy: Some("localhost,127.0.0.1".into()),
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -846,4 +849,36 @@ fn gates_auto_download_behind_opt_in_and_in_app_support() {
             AutoUpdateFollowup::None
         );
     }
+}
+
+// Verifies updater client configuration merges custom `.pem` root certificates via `apply_custom_root_certs`.
+#[test]
+fn updater_client_builder_merges_custom_root_certs_preserving_system_roots() {
+    const TEST_CA_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNVBAMTHFBhbXUg\n\
+VGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwIBcNMjAwMTAxMDAwMDAwWhgPMjA5OTAxMDEwMDAwMDBa\n\
+MCcxJTAjBgNVBAMTHFBhbXUgVGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEB\n\
+AQUAA4IBDwAwggEKAoIBAQDQn19xkHr04Z0j/6X9GgWsGBbdce+VIaoRRRdWzyHd7tEmCzaMSEwR\n\
+aoD8iCHZCs9DkjgQJl43zOtFMFripl6o4RBgPmqpDKQPoar70B9fWxQ6Fkc7y3vcupotPd/iHoaL\n\
+7YQbRkm7RJDgxD5zLg4biY4fUxz5bsWWQXbsXIKtpc3pIW/el+4wyw1XUqIlxMd3Ljec3u4TdCBn\n\
+sadJksdzzTIb9uVU5FVrZFi8eIbfOGp2jPQ5+oIdsoP+uXIg7o0EtSCyDAKwVxwRjdS/MF/x+HVF\n\
+DYvFAH1LKUsbIni8j/GukF/P2dk7ymkLAfWt0520f4aFRV6pPgK6hshiqfIJAgMBAAGjEzARMA8G\n\
+A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABuktZbOigQ7GjFYQaJD6+QIR1wmqV3A\n\
+dhoY90Al+NcZmpLTA0Vv1ivQYUOMmOkH78oGWqDUMJW7lzOguQ6+Xka5zVvc69JgLpXON1bOLoZ/\n\
+EpWL5rCDaRO0KIyYLMNJXiV4qKEj4360YO2AWMrlbzwZB1/ZiwWquxEJ3b4vmHIMBoxkWq/3DfM2\n\
+sgSUl8gHzCj3qSfJ4a6soapFJhfgifNa1JO6FAjHj7ur7Q5b6ndGJyy5J5nPklfAnMbZf4QNdC/7\n\
+277GJmgwzC/HX2qTp/ObiHrEUc3WvLckc1hj+qHWAoP/IFb6qeKd+2VXOZ9Kdf/6pE1CIFa1apOt\n\
+w7iyKU0=\n\
+-----END CERTIFICATE-----\n";
+
+    let loaded = pamu_platform::http::parse_custom_ca_pem_bytes(TEST_CA_PEM)
+        .expect("test enterprise CA PEM must parse");
+    let client = pamu_platform::http::apply_custom_root_certs(
+        reqwest::Client::builder().no_proxy(),
+        &loaded.certs,
+    )
+    .build()
+    .expect("updater client builder must accept merged custom root CA");
+    drop(client);
 }

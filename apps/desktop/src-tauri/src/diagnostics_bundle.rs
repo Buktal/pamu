@@ -191,6 +191,7 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         outbound_proxy_custom_url: settings.outbound_proxy.custom_url.clone(),
         outbound_proxy_no_proxy: settings.outbound_proxy.no_proxy.clone(),
         outbound_proxy_has_password: settings.outbound_proxy.password_secret_ref.is_some(),
+        outbound_proxy_custom_ca_cert_path: settings.outbound_proxy.custom_ca_cert_path.clone(),
         disabled_user_skills: settings.disabled_user_skills.clone(),
         provider_instance_count: settings.provider_instances.len(),
         external_mcp_server_count: settings.external_mcp_servers.len(),

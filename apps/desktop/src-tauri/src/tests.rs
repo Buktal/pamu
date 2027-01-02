@@ -112,6 +112,7 @@ mod diagnostics_bundle_tests {
                 no_proxy: Some("localhost".to_string()),
                 username: None,
                 password_secret_ref: None,
+                custom_ca_cert_path: None,
             },
             disabled_user_skills: vec!["demo-skill".to_string()],
             ..DesktopSettings::default()
@@ -809,7 +810,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 236, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 237, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -876,8 +877,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            236,
-            "expected exact 236 production #[tauri::command] handlers under src/commands/"
+            237,
+            "expected exact 237 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [
