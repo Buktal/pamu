@@ -7,6 +7,7 @@ mod bootstrap;
 mod branch_merge_proof;
 mod bulk_cleanup;
 mod creation;
+mod fork_carry;
 mod git_ops;
 mod merge_back;
 mod reconcile;
@@ -27,11 +28,15 @@ use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 pub use self::bootstrap::{
     MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
 };
+pub(crate) use self::fork_carry::AllocatedWorktree;
 pub use self::reconcile::{WORKTREE_PROBE_CONCURRENCY, WorktreeProbeTarget};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
-pub(crate) use self::thread_ops::AllocatedWorktree;
+pub use self::setup_runner::{
+    PAMU_BRANCH_ENV, PAMU_ROOT_PATH_ENV, PAMU_WORKTREE_BUCKET_ENV, PAMU_WORKTREE_PATH_ENV,
+    WorktreeSetupEnvInput, build_worktree_setup_env,
+};
 pub use self::types::{
     ActiveWorktreeCreationSummary, BulkCleanupManagedWorktreesRequest,
     BulkCleanupManagedWorktreesResult, BulkCleanupSkipReason, BulkCleanupSkippedItem,

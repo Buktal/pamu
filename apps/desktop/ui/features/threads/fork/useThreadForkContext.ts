@@ -16,13 +16,18 @@ import {
   evaluateTurnForkAvailability,
   type ForkAvailability,
 } from "./forkModel";
-import { executeForkThread } from "./forkThreadCommand";
+import { executeForkThread, type ForkThreadOptions } from "./forkThreadCommand";
 
 export interface ThreadForkContext {
   isGitRepo: boolean;
+  hasUncommittedChanges?: boolean;
   forkingTurnId: string | null;
   resolveTurnForkAvailability: (turn: Turn) => ForkAvailability;
-  onForkAtTurn: (turnId: string, target: ForkThreadTarget) => void;
+  onForkAtTurn: (
+    turnId: string,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => void;
   onJumpToParentThread: (
     sourceThreadId: string,
     sourceTurnId: string | null,
@@ -37,6 +42,7 @@ export interface UseThreadForkContextParams {
   hasActiveWork: boolean;
   hasActiveCompaction?: boolean;
   hasPendingInteraction?: boolean;
+  hasUncommittedChanges?: boolean;
 }
 
 // Produces a stable `ThreadForkContext` bridging turn-tail fork controls and `ForkNoticeDivider` jumps.
@@ -48,6 +54,7 @@ export function useThreadForkContext({
   hasActiveWork,
   hasActiveCompaction = false,
   hasPendingInteraction = false,
+  hasUncommittedChanges = false,
 }: UseThreadForkContextParams): ThreadForkContext {
   const providerInstances = useSettingsStore(
     (state) => state.settings.providerInstances,
@@ -85,13 +92,14 @@ export function useThreadForkContext({
   );
 
   const onForkAtTurn = useCallback(
-    (turnId: string, target: ForkThreadTarget) => {
+    (turnId: string, target: ForkThreadTarget, options?: ForkThreadOptions) => {
       if (forkingTurnId !== null) return;
       setForkingTurnId(turnId);
       void executeForkThread({
         sourceThreadId: thread.id,
         upToTurnId: turnId,
         target,
+        carryUncommittedChanges: options?.carryUncommittedChanges,
       }).finally(() => {
         setForkingTurnId((current) => (current === turnId ? null : current));
       });
@@ -113,6 +121,7 @@ export function useThreadForkContext({
   return useMemo(
     () => ({
       isGitRepo: Boolean(workspace?.isGitRepo),
+      hasUncommittedChanges,
       forkingTurnId,
       resolveTurnForkAvailability,
       onForkAtTurn,
@@ -120,6 +129,7 @@ export function useThreadForkContext({
     }),
     [
       forkingTurnId,
+      hasUncommittedChanges,
       onForkAtTurn,
       onJumpToParentThread,
       resolveTurnForkAvailability,

@@ -11,10 +11,15 @@ import { activateChildThread } from "@/features/threads/childThreadActivation";
 import { appQueryClient } from "@/lib/queryClient";
 import { appToast } from "@/state";
 
+export interface ForkThreadOptions {
+  carryUncommittedChanges?: boolean;
+}
+
 export interface ExecuteForkThreadParams {
   sourceThreadId: string;
   upToTurnId?: string | null;
   target: ForkThreadTarget;
+  carryUncommittedChanges?: boolean;
   title?: string | null;
 }
 
@@ -28,6 +33,7 @@ export async function executeForkThread(
       sourceThreadId: params.sourceThreadId,
       upToTurnId: params.upToTurnId ?? null,
       target: params.target,
+      carryUncommittedChanges: params.carryUncommittedChanges ?? false,
       worktreeStartHead: null,
       worktreeBranchName: null,
       title: params.title ?? null,

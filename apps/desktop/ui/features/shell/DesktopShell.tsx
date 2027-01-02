@@ -418,6 +418,7 @@ function openCodeReviewComment(
 function DesktopStageContent({
   stage,
   composerGitSlot,
+  hasUncommittedChanges,
   traceSearchInputRef,
   onBreadcrumbChange,
   onRequestDeleteThread,
@@ -425,6 +426,7 @@ function DesktopStageContent({
 }: {
   stage: ReturnType<typeof useAppShellStage>;
   composerGitSlot: React.ReactNode;
+  hasUncommittedChanges: boolean;
   traceSearchInputRef: RefObject<HTMLInputElement | null>;
   onBreadcrumbChange: (value: readonly TitleBarBreadcrumbItem[] | null) => void;
   onRequestDeleteThread: (thread: Thread) => void;
@@ -468,6 +470,7 @@ function DesktopStageContent({
             <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
           }
           onRebuildWorktree={rebuildMissingThreadWorktree}
+          hasUncommittedChanges={hasUncommittedChanges}
           onOpenCodeComment={onOpenCodeComment}
           archivedBannerExtraActions={
             <ThreadExportMenu
@@ -521,6 +524,10 @@ export function DesktopShell() {
     : null;
   const handleOpenCodeComment = (comment: CodeReviewCommentTarget) =>
     openCodeReviewComment(stage.activeExecutionRoot, activeRootKey, comment);
+  const hasUncommittedChanges =
+    activeRootKey !== null &&
+    gitRootKey === activeRootKey &&
+    Boolean(gitStatus?.summary.available && gitStatus.summary.dirty);
   const composerGitSlot =
     activeRootKey !== null &&
     gitRootKey === activeRootKey &&
@@ -564,6 +571,7 @@ export function DesktopShell() {
     <DesktopStageContent
       stage={stage}
       composerGitSlot={composerGitSlot}
+      hasUncommittedChanges={hasUncommittedChanges}
       traceSearchInputRef={traceSearchInputRef}
       onBreadcrumbChange={setSchedulesBreadcrumb}
       onRequestDeleteThread={setPendingBannerDelete}

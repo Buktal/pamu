@@ -301,6 +301,7 @@ impl TerminalManager {
         let launch = custom_launch.unwrap_or_else(|| PtyLaunchCommand {
             program: effective_shell,
             args: Vec::new(),
+            extra_env: Vec::new(),
             temp_script: None,
         });
         self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, launch)

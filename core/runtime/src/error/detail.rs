@@ -210,6 +210,8 @@ impl SessionOpsError {
             | Self::ForkUnsupported
             | Self::ForkAtTurnUnsupported
             | Self::ForkActiveTurnBlocked
+            | Self::ForkGitOperationInProgress
+            | Self::ForkDirtySubmodulesBlocked
             | Self::ForkSourceInstanceUnavailable
             | Self::ForkSourceBindingMissing
             | Self::NativeSessionListUnsupported

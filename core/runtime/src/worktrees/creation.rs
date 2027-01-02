@@ -350,6 +350,8 @@ pub(crate) struct WorktreeAddSpec<'a> {
     pub branch_name: &'a str,
     pub worktree_path: &'a Path,
     pub start_commit: &'a str,
+    pub no_checkout: bool,
+    pub hooks_dir: Option<&'a Path>,
     pub timeout: Duration,
     pub cancel: &'a CancellationToken,
     pub registry: &'a Arc<ActiveCreationRegistry>,
@@ -369,9 +371,18 @@ fn build_worktree_add_command(binary: &Path, spec: &WorktreeAddSpec<'_>) -> Comm
             "safe.bareRepository=explicit",
             "-c",
             "core.longpaths=true",
-            "worktree",
-            "add",
-            "--no-track",
+        ]);
+    if let Some(hooks_dir) = spec.hooks_dir {
+        command
+            .arg("-c")
+            .arg(format!("core.hooksPath={}", hooks_dir.to_string_lossy()));
+    }
+    command.args(["worktree", "add", "--no-track"]);
+    if spec.no_checkout {
+        command.arg("--no-checkout");
+    }
+    command
+        .args([
             "--lock",
             "--reason",
             &lock_reason,

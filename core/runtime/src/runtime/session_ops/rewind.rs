@@ -102,6 +102,7 @@ impl AgentRuntime {
                 source_thread_id,
                 up_to_turn_id: Some(prev_turn_id),
                 target: request.target,
+                carry_uncommitted_changes: false,
                 worktree_start_head: request.worktree_start_head.clone(),
                 worktree_branch_name: request.worktree_branch_name.clone(),
                 title: request.title.clone(),

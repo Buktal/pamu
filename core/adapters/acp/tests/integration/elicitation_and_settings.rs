@@ -151,6 +151,7 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
             source_thread_id: thread,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: Some("Fork Init Check".into()),

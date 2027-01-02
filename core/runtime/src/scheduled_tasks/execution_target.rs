@@ -8,10 +8,10 @@ use pamu_provider_api::WorkspaceReference;
 use crate::{
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig,
-        gate::run_gate_command,
+        gate::run_gate_command_with_env,
         runner::{FinalizedRunOutcome, RunnerContext},
     },
-    worktrees::CreateManagedWorktreeRequest,
+    worktrees::{CreateManagedWorktreeRequest, WorktreeSetupEnvInput, build_worktree_setup_env},
 };
 
 /// Resolved execution root and optional ephemeral managed worktree created strictly for this run.
@@ -131,6 +131,7 @@ async fn provision_ephemeral_worktree(
         .map_err(|err| FinalizedRunOutcome::failed(err.summary().to_string(), None, None))?;
     let wt_path = PathBuf::from(&created.worktree.path);
     let exec_path = PathBuf::from(&created.worktree.execution_path);
+    let worktree_bucket = created.worktree.bucket;
     let target = RunExecutionTarget {
         workspace_path: task.workspace_path.clone(),
         execution_root: exec_path,
@@ -141,9 +142,19 @@ async fn provision_ephemeral_worktree(
     if let Some(hook) = created.bootstrap.setup_hook.as_ref()
         && hook.auto_run_enabled
     {
-        let hook_res = run_gate_command(
+        let setup_env = build_worktree_setup_env(WorktreeSetupEnvInput {
+            root_path: Path::new(&task.workspace_path),
+            worktree_path: target
+                .worktree_path
+                .as_deref()
+                .unwrap_or(&target.execution_root),
+            branch: target.worktree_branch.as_deref(),
+            bucket: &worktree_bucket,
+        });
+        let hook_res = run_gate_command_with_env(
             &hook.command,
             &target.execution_root,
+            &setup_env,
             ctx.policy.gate_timeout,
             ctx.policy.gate_output_max_bytes,
             cancel,

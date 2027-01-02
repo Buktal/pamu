@@ -66,6 +66,7 @@ import { useThreadExport } from "@/features/threads/export";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
+  type ForkThreadOptions,
 } from "@/features/threads/fork";
 import {
   useThreadsQuery,
@@ -301,7 +302,11 @@ function SidebarWorkspaceList({
   onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
-  onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onForkThread: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
   onExportThread: (thread: Thread, format: ThreadExportFormat) => void;
@@ -556,6 +561,27 @@ function formatSidebarShortcuts(
   };
 }
 
+// Forks one sidebar thread while guarding concurrent fork state cleanly.
+async function runSidebarForkThread(
+  threadId: string,
+  target: ForkThreadTarget,
+  options: ForkThreadOptions | undefined,
+  setForkingThreadId: (
+    updater: (current: string | null) => string | null,
+  ) => void,
+): Promise<void> {
+  setForkingThreadId(() => threadId);
+  try {
+    await executeForkThread({
+      sourceThreadId: threadId,
+      target,
+      carryUncommittedChanges: options?.carryUncommittedChanges,
+    });
+  } finally {
+    setForkingThreadId((current) => (current === threadId ? null : current));
+  }
+}
+
 // Left navigation rail shown in workspace mode across light and dark themes.
 export function Sidebar({
   showHeaderToggle = true,
@@ -677,19 +703,18 @@ export function Sidebar({
 
   // Forks a sidebar thread at its latest state into the current root or a new managed worktree.
   const handleForkThread = useCallback(
-    async (thread: Thread, target: ForkThreadTarget): Promise<void> => {
+    async (
+      thread: Thread,
+      target: ForkThreadTarget,
+      options?: ForkThreadOptions,
+    ): Promise<void> => {
       if (forkingThreadId !== null) return;
-      setForkingThreadId(thread.id);
-      try {
-        await executeForkThread({
-          sourceThreadId: thread.id,
-          target,
-        });
-      } finally {
-        setForkingThreadId((current) =>
-          current === thread.id ? null : current,
-        );
-      }
+      await runSidebarForkThread(
+        thread.id,
+        target,
+        options,
+        setForkingThreadId,
+      );
     },
     [forkingThreadId],
   );

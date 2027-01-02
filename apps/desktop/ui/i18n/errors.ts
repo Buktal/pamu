@@ -202,6 +202,10 @@ const zhErrorCodes = {
     "当前智能体不支持从历史回复分叉，仅支持从当前最新状态分叉。",
   fork_active_turn_blocked:
     "源对话存在正在执行的回复或压缩任务，请等待完成或停止后再分叉。",
+  fork_git_operation_in_progress:
+    "当前目录正处于合并、变基或其他 Git 流程中（或存在未解决冲突），请先完成后再携带未提交改动分叉。",
+  fork_dirty_submodules_blocked:
+    "当前目录包含存在未提交改动的子模块，暂不支持携带未提交改动分叉。",
   fork_source_instance_unavailable:
     "源对话绑定的智能体当前不可用或已禁用，无法创建分叉对话。",
   fork_source_binding_missing:
@@ -512,6 +516,10 @@ const enErrorCodes = {
     "This agent only supports forking from the latest state, not from an earlier reply.",
   fork_active_turn_blocked:
     "Wait for active replies or compactions in the source chat to finish before forking.",
+  fork_git_operation_in_progress:
+    "Finish the active Git merge, rebase, or conflict resolution in this folder before forking with uncommitted changes.",
+  fork_dirty_submodules_blocked:
+    "This folder contains submodules with uncommitted changes and cannot be forked with carried changes.",
   fork_source_instance_unavailable:
     "The agent linked to the source chat is disabled or unavailable.",
   fork_source_binding_missing:

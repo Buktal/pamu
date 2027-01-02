@@ -169,6 +169,8 @@ define_command_failure_codes!(
     ForkUnsupported => "fork_unsupported",
     ForkAtTurnUnsupported => "fork_at_turn_unsupported",
     ForkActiveTurnBlocked => "fork_active_turn_blocked",
+    ForkGitOperationInProgress => "fork_git_operation_in_progress",
+    ForkDirtySubmodulesBlocked => "fork_dirty_submodules_blocked",
     ForkSourceInstanceUnavailable => "fork_source_instance_unavailable",
     ForkSourceBindingMissing => "fork_source_binding_missing",
     ForkTimeout => "fork_timeout",

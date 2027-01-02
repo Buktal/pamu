@@ -234,6 +234,7 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
                 source_thread_id: thread_id,
                 up_to_turn_id: None,
                 target: ForkThreadTarget::CurrentRoot,
+                carry_uncommitted_changes: false,
                 worktree_start_head: None,
                 worktree_branch_name: None,
                 title: None,

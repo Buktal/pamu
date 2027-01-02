@@ -32,8 +32,13 @@ import {
   ThreadActionContextMenuContent,
   useInlineThreadRename,
 } from "@/features/shell/thread-menu";
-import type { ForkAvailability } from "@/features/threads/fork";
+import type {
+  ForkAvailability,
+  ForkThreadOptions,
+} from "@/features/threads/fork";
+import { workspaceGitStore } from "@/features/workspace/git";
 import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import {
@@ -96,7 +101,11 @@ interface SidebarThreadRowProps {
   nowMs?: number;
   onSelect: (thread: Thread) => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
-  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onFork?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
   onExport?: (thread: Thread, format: ThreadExportFormat) => void;
@@ -364,7 +373,11 @@ interface SidebarThreadRowContextMenuProps {
   isExporting: boolean;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onBeginRename: () => void;
-  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onFork?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
   onExport?: (thread: Thread, format: ThreadExportFormat) => void;
   onReportBug?: () => void;
@@ -406,6 +419,17 @@ function SidebarThreadRowContextMenu({
   const resolvedForkAvailability =
     forkAvailability ??
     (workspace ? resolveForkAvailability?.(thread, workspace) : undefined);
+  const gitState = workspaceGitStore.getState();
+  const threadRootKey = thread.workspaceId
+    ? buildExecutionRootKey(thread.workspaceId, thread.worktreePath)
+    : null;
+  const canCarryUncommittedChanges =
+    isGitRepo &&
+    threadRootKey !== null &&
+    gitState.rootKey === threadRootKey &&
+    Boolean(
+      gitState.status?.summary.available && gitState.status.summary.dirty,
+    );
 
   return (
     <ThreadActionContextMenuContent
@@ -416,6 +440,7 @@ function SidebarThreadRowContextMenu({
       hostActionsAvailable={hostActionsAvailable}
       workspaceAvailable={workspaceAvailable}
       isGitRepo={isGitRepo}
+      canCarryUncommittedChanges={canCarryUncommittedChanges}
       forkAvailability={resolvedForkAvailability}
       isForking={isForking}
       isExporting={isExporting}

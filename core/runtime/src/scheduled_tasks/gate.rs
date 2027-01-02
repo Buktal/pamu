@@ -19,8 +19,13 @@ pub struct GateOutcome {
     pub failure_message: Option<String>,
 }
 
-/// Builds a platform shell command executing `script` inside `cwd` with non-interactive defaults.
-fn build_gate_command(script: &str, cwd: &Path) -> tokio::process::Command {
+/// Builds a platform shell command executing `script` inside `cwd` with non-interactive defaults
+/// and optional injected environment variables.
+fn build_gate_command(
+    script: &str,
+    cwd: &Path,
+    extra_env: &[(String, String)],
+) -> tokio::process::Command {
     #[cfg(windows)]
     let mut cmd = {
         let mut c = platform_command(Path::new("cmd.exe"));
@@ -34,6 +39,9 @@ fn build_gate_command(script: &str, cwd: &Path) -> tokio::process::Command {
         c
     };
     cmd.current_dir(cwd);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
     cmd
 }
 
@@ -60,6 +68,18 @@ pub async fn run_gate_command(
     max_output_bytes: usize,
     shutdown: &CancellationToken,
 ) -> GateOutcome {
+    run_gate_command_with_env(script, cwd, &[], timeout, max_output_bytes, shutdown).await
+}
+
+/// Runs `script` inside `cwd` with `extra_env`, cancelling immediately when `shutdown` fires.
+pub(crate) async fn run_gate_command_with_env(
+    script: &str,
+    cwd: &Path,
+    extra_env: &[(String, String)],
+    timeout: Duration,
+    max_output_bytes: usize,
+    shutdown: &CancellationToken,
+) -> GateOutcome {
     if shutdown.is_cancelled() {
         return GateOutcome {
             passed: false,
@@ -69,7 +89,7 @@ pub async fn run_gate_command(
             failure_message: None,
         };
     }
-    let cmd = build_gate_command(script, cwd);
+    let cmd = build_gate_command(script, cwd, extra_env);
     let outcome = tokio::select! {
         _ = shutdown.cancelled() => {
             return GateOutcome {

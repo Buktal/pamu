@@ -381,6 +381,8 @@ export const COMMAND_FAILURE_CODES = [
   "fork_unsupported",
   "fork_at_turn_unsupported",
   "fork_active_turn_blocked",
+  "fork_git_operation_in_progress",
+  "fork_dirty_submodules_blocked",
   "fork_source_instance_unavailable",
   "fork_source_binding_missing",
   "fork_timeout",
