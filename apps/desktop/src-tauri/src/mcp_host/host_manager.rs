@@ -403,31 +403,30 @@ impl LocalMcpHost {
         };
 
         if let Some(bound_port) = port_to_persist {
-            self.persist_allocated_external_http_port(bound_port).await;
+            self.persist_external_http_port(Some(bound_port), "persist auto-allocated")
+                .await;
         }
         Ok(Some(status))
     }
 
-    /// Persists an auto-allocated external MCP HTTP port into `settings.json` off the async worker.
-    async fn persist_allocated_external_http_port(&self, bound_port: u16) {
+    /// Persists `http_port` into `settings.json` off the async worker under `async_mutation_lock`.
+    async fn persist_external_http_port(&self, port: Option<u16>, action: &str) {
         let _async_guard = self.settings.async_mutation_lock().lock_owned().await;
         let settings = Arc::clone(&self.settings);
         match tokio::task::spawn_blocking(move || {
             settings.update(|desktop| {
-                desktop.local_mcp.http_port = Some(bound_port);
+                desktop.local_mcp.http_port = port;
             })
         })
         .await
         {
             Ok(Ok(_)) => {}
             Ok(Err(err)) => {
-                log::warn!(
-                    "failed to persist auto-allocated local MCP HTTP port {bound_port}: {err:?}"
-                );
+                log::warn!("failed to {action} local MCP HTTP port ({port:?}): {err:?}");
             }
             Err(err) => {
                 log::warn!(
-                    "settings persistence task aborted while saving local MCP HTTP port {bound_port}: {err}"
+                    "settings persistence task aborted while trying to {action} local MCP HTTP port ({port:?}): {err}"
                 );
             }
         }
@@ -438,23 +437,7 @@ impl LocalMcpHost {
         &self,
     ) -> Result<ExternalHttpStatus, ExternalHttpError> {
         self.stop_external_http().await;
-        let _async_guard = self.settings.async_mutation_lock().lock_owned().await;
-        let settings = Arc::clone(&self.settings);
-        match tokio::task::spawn_blocking(move || {
-            settings.update(|desktop| {
-                desktop.local_mcp.http_port = None;
-            })
-        })
-        .await
-        {
-            Ok(Ok(_)) => {}
-            Ok(Err(err)) => {
-                log::warn!("failed to clear local MCP HTTP port before rebind: {err:?}");
-            }
-            Err(err) => {
-                log::warn!("settings persistence task aborted before rebind: {err}");
-            }
-        }
+        self.persist_external_http_port(None, "clear").await;
         self.sync_external_http().await?.ok_or_else(|| {
             ExternalHttpError::BindFailed("external local MCP HTTP is disabled".to_string())
         })
