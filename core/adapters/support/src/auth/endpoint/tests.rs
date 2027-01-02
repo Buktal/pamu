@@ -1617,3 +1617,110 @@ async fn models_unsupported_404_405_marks_auth_unknown_and_falls_back_to_custom_
     assert!(matches!(auth_err, ProviderError::AuthFailed(_)));
     unauth_server.abort();
 }
+
+#[tokio::test]
+async fn resolves_and_probes_loopback_ollama_keyless_without_auth_header_while_requiring_keys_elsewhere()
+ {
+    use pamu_provider_api::ProviderConnectionTestStatus;
+
+    for loopback_ollama in [
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:11434/v1",
+        "http://[::1]:11434/v1",
+        "http://127.0.0.1:11434",
+        "http://localhost:8080/ollama/v1",
+    ] {
+        let parsed = validate_api_base_url(loopback_ollama).unwrap();
+        assert!(
+            super::is_loopback_ollama_endpoint(&parsed),
+            "expected loopback Ollama endpoint: {loopback_ollama}"
+        );
+
+        let codex_ep =
+            resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), loopback_ollama.into())])
+                .unwrap()
+                .expect("loopback Ollama must resolve without OPENAI_API_KEY");
+        assert!(codex_ep.api_key.is_empty());
+        assert_eq!(codex_ep.auth_label, "Ollama (Local)");
+
+        let multi_ep = resolve_multi_provider_api_endpoint(
+            &[("OPENAI_BASE_URL".into(), loopback_ollama.into())],
+            false,
+        )
+        .unwrap()
+        .expect("multi-provider loopback Ollama must resolve without OPENAI_API_KEY");
+        assert!(multi_ep.api_key.is_empty());
+        assert_eq!(multi_ep.auth_label, "Ollama (Local)");
+    }
+
+    for requires_key in [
+        "http://192.168.1.10:11434/v1",
+        "https://ollama.example.com:11434/v1",
+        "http://127.0.0.1:8080/v1",
+        "https://api.openai.com/v1",
+    ] {
+        let parsed = validate_api_base_url(requires_key).unwrap();
+        assert!(
+            !super::is_loopback_ollama_endpoint(&parsed),
+            "non-Ollama or non-loopback endpoint must not allow keyless access: {requires_key}"
+        );
+        assert_eq!(
+            resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), requires_key.into())]),
+            Some(Err(ApiEndpointError::MissingApiKey))
+        );
+        assert_eq!(
+            resolve_multi_provider_api_endpoint(
+                &[("OPENAI_BASE_URL".into(), requires_key.into())],
+                false,
+            ),
+            Some(Err(ApiEndpointError::MissingApiKey))
+        );
+    }
+
+    // Live loopback Ollama probe with empty API key must omit Authorization header completely.
+    let saw_auth_header = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_auth_ref = Arc::clone(&saw_auth_header);
+    let (base_url, server) = spawn_routed_mock_server(move |req| {
+        let saw_auth_ref = Arc::clone(&saw_auth_ref);
+        async move {
+            if req.header("authorization").is_some() {
+                saw_auth_ref.store(true, Ordering::SeqCst);
+            }
+            match req.target.as_str() {
+                "/ollama/v1/models" => MockHttpResponse::json(
+                    "200 OK",
+                    r#"{"object":"list","data":[{"id":"qwen3:8b"}]}"#,
+                ),
+                "/ollama/api/tags" => {
+                    MockHttpResponse::json("200 OK", r#"{"models":[{"name":"qwen3:8b"}]}"#)
+                }
+                _ => MockHttpResponse::json("404 Not Found", "{}"),
+            }
+        }
+    })
+    .await;
+
+    let ep =
+        resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), format!("{base_url}/ollama/v1"))])
+            .unwrap()
+            .unwrap();
+    let conn = probe_api_endpoint_connection(&ep, &[]).await;
+    assert_eq!(conn.status, ProviderConnectionTestStatus::Connected);
+    assert_eq!(conn.model_count, Some(1));
+    let auth = probe_api_endpoint_auth(&ep, &[]).await;
+    assert_eq!(
+        auth,
+        ProviderAuthStatus::Authenticated {
+            label: Some("Ollama (Local)".into()),
+            account: None,
+        }
+    );
+    let models = probe_api_endpoint_models(&ep, &[]).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "qwen3:8b");
+    assert!(
+        !saw_auth_header.load(Ordering::SeqCst),
+        "keyless loopback Ollama probes must not send an Authorization header"
+    );
+    server.abort();
+}

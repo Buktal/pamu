@@ -23,6 +23,7 @@ import {
   startShellLifecycleForTests,
   stopShellLifecycleForTests,
 } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createEventChannel,
   installTestTransports,
@@ -1405,6 +1406,31 @@ describe("subscribeCliWorkspaceLaunches", () => {
       expect(useNavigationStore.getState().activeThreadId).toBeNull();
     } finally {
       disposeSecond();
+    }
+  });
+
+  test("surfaces error toast when takePendingWorkspaceLaunch rejects instead of swallowing silently", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    installTestTransports({
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: async () => {
+          throw new Error("cli launch queue unavailable");
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const toasts = createToastCapture();
+    const dispose = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      expect(toasts.latestError()).toContain("cli launch queue unavailable");
+    } finally {
+      dispose();
+      toasts.dispose();
     }
   });
 });

@@ -36,6 +36,7 @@ import {
   useDeepLinkStore,
   useResetDeepLinkCancelFocus,
 } from "@/features/shell/lifecycle/deepLinkStore";
+import i18n from "@/i18n";
 import {
   useNavigationStore,
   useWorkbenchSyncStore,
@@ -892,6 +893,79 @@ describe("OS deep-link routing, confirmation modal, and StrictMode peek/ack", ()
       });
     } finally {
       unsubSync();
+      dispose();
+      toasts.dispose();
+    }
+  });
+
+  test("surfaces error toast without reporting Workspace not found or ACKing when listWorkspaces fails", async () => {
+    const queryClient = new QueryClient();
+    const toasts = createToastCapture();
+    const hostQueue = createFakeHostDeepLinkQueue([
+      {
+        seq: 1,
+        route: {
+          kind: "new_thread",
+          workspace: {
+            kind: "workspace_id",
+            workspaceId: "11111111-1111-4111-8111-111111111111",
+          },
+          prompt: "Do not drop on transient IPC failure",
+        },
+      },
+    ]);
+
+    installTestTransports({
+      shell: {
+        peekPendingDeepLink: hostQueue.peekPendingDeepLink,
+        ackPendingDeepLink: hostQueue.ackPendingDeepLink,
+        subscribeDeepLinkReceived: hostQueue.channel.subscribe,
+      },
+      agent: {
+        listWorkspaces: async () => {
+          throw createCommandFailure("database_error", "workspaces table busy");
+        },
+      },
+    });
+
+    const dispose = subscribeDeepLinks(queryClient);
+    try {
+      await waitUntil(() => toasts.toasts.length > 0);
+      expect(toasts.latestError()).toContain("workspaces table busy");
+      expect(
+        toasts.toasts.some((item) =>
+          item.description.includes(i18n.t("deepLink.workspaceNotFound")),
+        ),
+      ).toBe(false);
+      // Pending deep link must remain unacknowledged in the host queue.
+      expect(hostQueue.ackedSeqs).toEqual([]);
+      expect(hostQueue.queue).toHaveLength(1);
+    } finally {
+      dispose();
+      toasts.dispose();
+    }
+  });
+
+  test("surfaces error toast when peekPendingDeepLink rejects instead of silently swallowing", async () => {
+    const queryClient = new QueryClient();
+    const toasts = createToastCapture();
+    const channel = createEventChannel<PendingDeepLinkEvent>();
+
+    installTestTransports({
+      shell: {
+        peekPendingDeepLink: async () => {
+          throw new Error("deep link bridge unavailable");
+        },
+        ackPendingDeepLink: async () => null,
+        subscribeDeepLinkReceived: channel.subscribe,
+      },
+    });
+
+    const dispose = subscribeDeepLinks(queryClient);
+    try {
+      await waitUntil(() => toasts.toasts.length > 0);
+      expect(toasts.latestError()).toContain("deep link bridge unavailable");
+    } finally {
       dispose();
       toasts.dispose();
     }

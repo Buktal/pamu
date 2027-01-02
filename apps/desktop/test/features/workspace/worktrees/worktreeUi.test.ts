@@ -920,10 +920,32 @@ describe("ThreadComposerArea missing-worktree read-only recovery", () => {
     expect(prInvalidHtml).toContain(
       'data-testid="worktree-pr-reference-input"',
     );
-    expect(prInvalidHtml).toContain(
+    expect(prInvalidHtml).not.toContain(
       'data-testid="worktree-pr-reference-error"',
     );
     expect(prInvalidHtml).toContain('data-testid="worktree-pr-checkout-now"');
+
+    const prEmptyHtml = await renderInLocale(
+      "en-US",
+      createElement(HomeWorktreePickerPanel, {
+        selection: {
+          enabled: true,
+          mode: "pr",
+          prReference: "   ",
+        },
+        currentBranchLabel: "main",
+        startRefs: null,
+        reusableWorktrees: [],
+        loading: false,
+        allowPullRequestCheckout: true,
+        onCheckoutPrNow: NOOP,
+        onChangeSelection: NOOP,
+        onClose: NOOP,
+      }),
+    );
+    expect(prEmptyHtml).toMatch(
+      /data-testid="worktree-pr-checkout-now"[^>]*disabled=""|disabled=""[^>]*data-testid="worktree-pr-checkout-now"/,
+    );
 
     const stageHtml = await renderInLocale(
       "en-US",

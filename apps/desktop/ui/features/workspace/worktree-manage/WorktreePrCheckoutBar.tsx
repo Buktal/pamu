@@ -4,17 +4,12 @@
  * new managed worktree, and immediately open a linked chat thread with cancellable execution.
  */
 
-import { cn } from "cn";
 import { GitPullRequest, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
-import {
-  MAX_PR_REFERENCE_CHARS,
-  validatePullRequestReferenceInput,
-} from "@/features/workspace/worktree-creation/worktreeCreationModel";
 import { isImeComposing } from "@/lib/shortcuts";
 
 export interface WorktreePrCheckoutBarProps {
@@ -40,8 +35,7 @@ export function WorktreePrCheckoutBar({
   onCancel,
 }: WorktreePrCheckoutBarProps) {
   const { t } = useTranslation();
-  const validation = validatePullRequestReferenceInput(value);
-  const canSubmit = validation.ok && !disabled && !checkingOut;
+  const canSubmit = value.trim().length > 0 && !disabled && !checkingOut;
 
   return (
     <div
@@ -62,7 +56,6 @@ export function WorktreePrCheckoutBar({
           type="text"
           data-testid="managed-worktrees-pr-input"
           value={value}
-          maxLength={MAX_PR_REFERENCE_CHARS}
           disabled={disabled || checkingOut}
           spellCheck={false}
           autoComplete="off"
@@ -79,9 +72,7 @@ export function WorktreePrCheckoutBar({
               onSubmit();
             }
           }}
-          className={cn(
-            "h-8 min-w-0 flex-1 rounded-md border border-input-border bg-input px-2.5 font-mono text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring",
-          )}
+          className="h-8 min-w-0 flex-1 rounded-md border border-input-border bg-input px-2.5 font-mono text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
         />
 
         {checkingOut ? (

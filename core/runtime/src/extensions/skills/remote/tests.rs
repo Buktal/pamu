@@ -93,9 +93,12 @@ fn rejects_traversal_control_chars_insecure_schemes_and_private_literal_ips() {
         "https://user:pass@github.com/owner/repo",
         "https://github.com:8443/owner/repo",
         "https://evil.example.com/owner/repo",
-        "https://github.com/owner/repo?foo=bar",
         "https://github.com/owner/repo/tree/main/%2e%2e/escape",
         "owner/repo\nX-Header: bad",
+        "-badowner/repo",
+        "owner/badrepo.",
+        "owner/.",
+        "owner/..",
     ] {
         assert!(
             matches!(
@@ -132,6 +135,10 @@ fn rejects_traversal_control_chars_insecure_schemes_and_private_literal_ips() {
         "C:\\Windows\\System32",
         "skills\\nested",
         "skills/%2e%2e/bad",
+        "skills/a:b",
+        "skills/a?b",
+        "skills/a#b",
+        "skills/bad\tdir",
         "a/b/c/d/e/f/g/h/i",
     ] {
         assert!(
@@ -289,4 +296,189 @@ async fn pinned_dns_resolver_pins_target_host_and_resolves_proxy_host_via_lookup
         "proxy host localhost must resolve to loopback instead of pinned target IP: {proxy_addrs:?}"
     );
     assert!(!proxy_addrs.contains(&pinned_addr));
+}
+
+#[test]
+fn accepts_query_fragments_dot_underscore_repos_deep_gitlab_subgroups_and_spaced_subpaths() {
+    let gl_query = parse_remote_skill_source(
+        "https://gitlab.com/org/team/agent-skills/-/tree/main/skills/audit?ref_type=heads#L12",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(gl_query.host, RemoteSkillHost::GitLab);
+    assert_eq!(gl_query.git_ref.as_deref(), Some("main"));
+    assert_eq!(
+        gl_query.subpath,
+        Some(vec!["skills".to_string(), "audit".to_string()])
+    );
+
+    let gh_query = parse_remote_skill_source(
+        "https://github.com/owner/repo?tab=readme-ov-file#L1",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(gh_query.canonical_source(), "owner/repo");
+
+    for repo_source in [
+        "owner/.github",
+        "owner/.claude",
+        "owner/.agents",
+        "owner/_skills",
+        "_org/.agents",
+    ] {
+        let parsed = parse_remote_skill_source(repo_source, None, None, None).unwrap();
+        assert_eq!(parsed.canonical_source(), repo_source);
+    }
+
+    let deep_gl = parse_remote_skill_source(
+        "https://gitlab.com/g1/g2/g3/g4/g5/g6/g7/skills-repo/-/tree/main/skills/v1..v2?ref_type=heads",
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        deep_gl.namespace,
+        vec!["g1", "g2", "g3", "g4", "g5", "g6", "g7"]
+    );
+    assert_eq!(deep_gl.repo, "skills-repo");
+    assert_eq!(
+        deep_gl.subpath,
+        Some(vec!["skills".to_string(), "v1..v2".to_string()])
+    );
+
+    let max_groups = (1..=20)
+        .map(|i| format!("g{i}"))
+        .collect::<Vec<_>>()
+        .join("/");
+    assert!(
+        parse_remote_skill_source(
+            &format!("https://gitlab.com/{max_groups}/repo"),
+            None,
+            None,
+            None
+        )
+        .is_ok()
+    );
+    let over_groups = (1..=21)
+        .map(|i| format!("g{i}"))
+        .collect::<Vec<_>>()
+        .join("/");
+    assert!(matches!(
+        parse_remote_skill_source(
+            &format!("https://gitlab.com/{over_groups}/repo"),
+            None,
+            None,
+            None,
+        ),
+        Err(ExtensionsError::SkillRemoteSourceInvalid(_))
+    ));
+
+    let spaced =
+        parse_remote_skill_source("owner/repo", None, Some("my skills/v1..v2/sub dir"), None)
+            .unwrap();
+    assert_eq!(
+        spaced.subpath,
+        Some(vec![
+            "my skills".to_string(),
+            "v1..v2".to_string(),
+            "sub dir".to_string(),
+        ])
+    );
+
+    // Registry search retains dot/underscore repo entries instead of silently dropping them.
+    let catalog_bytes = serde_json::to_vec(&serde_json::json!({
+        "skills": [
+            { "id": "acme/.claude/tdd", "skillId": "tdd", "name": "TDD", "source": "acme/.claude" },
+            { "id": "acme/.agents/lint", "skillId": "lint", "name": "Lint", "source": "acme/.agents" }
+        ]
+    }))
+    .unwrap();
+    let catalog = parse_registry_search_response("dot", &catalog_bytes, 10).unwrap();
+    assert_eq!(catalog.items.len(), 2);
+    assert_eq!(catalog.items[0].source, "acme/.claude");
+    assert_eq!(catalog.items[1].source, "acme/.agents");
+}
+
+#[test]
+fn remote_zip_scopes_colon_and_control_char_checks_to_selected_subtree() {
+    use std::io::Write as _;
+
+    let write_zip = |path: &std::path::Path, entries: &[(&str, &[u8])]| {
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, data) in entries {
+            writer.start_file(*name, opts).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let skill_md = b"---\nname: tdd\ndescription: Scoped skill\n---\n# TDD\n";
+
+    // Unrelated repo files outside the selected subpath containing `:` or control chars must not abort install.
+    let clean_subtree_zip = tmp.path().join("unrelated-special.zip");
+    write_zip(
+        &clean_subtree_zip,
+        &[
+            ("repo-main/fixtures/test:case.txt", b"fixture"),
+            ("repo-main/fixtures/ctrl\x07entry.txt", b"fixture"),
+            ("repo-main/skills/tdd/SKILL.md", skill_md),
+        ],
+    );
+    let subpath = vec!["skills".to_string(), "tdd".to_string()];
+    let staged = super::archive::stage_remote_zip_skill_package(
+        &clean_subtree_zip,
+        Some(&subpath),
+        None,
+        "repo",
+    )
+    .expect("unrelated colon/control entries outside selected skill subtree must be ignored");
+    assert_eq!(staged.skill_slug, "tdd");
+
+    // Colon or control char inside the selected skill subtree must still fail closed.
+    for bad_inside in [
+        "repo-main/skills/tdd/bad:file.txt",
+        "repo-main/skills/tdd/ctrl\x07inside.txt",
+    ] {
+        let bad_zip = tmp.path().join("inside-bad.zip");
+        write_zip(
+            &bad_zip,
+            &[
+                ("repo-main/skills/tdd/SKILL.md", skill_md),
+                (bad_inside, b"nope"),
+            ],
+        );
+        let err =
+            super::archive::stage_remote_zip_skill_package(&bad_zip, Some(&subpath), None, "repo")
+                .err()
+                .expect("unsafe filename inside selected subtree must fail");
+        assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
+    }
+
+    // Path traversal anywhere in the archive remains blocked during preflight.
+    let traversal_zip = tmp.path().join("traversal.zip");
+    write_zip(
+        &traversal_zip,
+        &[
+            ("../escape.txt", b"bad"),
+            ("repo-main/skills/tdd/SKILL.md", skill_md),
+        ],
+    );
+    let err = super::archive::stage_remote_zip_skill_package(
+        &traversal_zip,
+        Some(&subpath),
+        None,
+        "repo",
+    )
+    .err()
+    .expect("traversal entry anywhere in archive must fail preflight");
+    assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
 }

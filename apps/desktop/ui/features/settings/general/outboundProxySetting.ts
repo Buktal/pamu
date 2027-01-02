@@ -1,13 +1,12 @@
 /**
  * Pure validation and payload builders for Global Outbound Proxy and Custom Root CA settings.
- * Mirrors Rust proxy URL and `.pem` path validation rules defined in `core/platform/src/http/`.
+ * Mirrors Rust proxy URL validation rules defined in `core/platform/src/http/`.
  */
 
-import {
-  MAX_CUSTOM_CA_CERT_PATH_CHARS,
-  type OutboundProxyMode,
-  type OutboundProxySettings,
-  type OutboundProxySettingsPatch,
+import type {
+  OutboundProxyMode,
+  OutboundProxySettings,
+  OutboundProxySettingsPatch,
 } from "@pamu/contracts";
 import { normalizePathInput } from "@/state/settings/desktopSettingsModel";
 
@@ -38,31 +37,6 @@ export function isValidCustomProxyUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-// Returns whether a normalized path string looks like a Unix or Windows absolute filesystem path.
-function isAbsoluteFilesystemPath(path: string): boolean {
-  return (
-    path.startsWith("/") ||
-    /^[A-Za-z]:[\\/]/.test(path) ||
-    path.startsWith("\\\\")
-  );
-}
-
-// Validates an optional custom `.pem` root CA path at the UI boundary mirroring Rust syntax checks.
-export function isValidCustomCaCertPath(raw: string): boolean {
-  const normalized = normalizePathInput(raw);
-  if (normalized === null) return true;
-  if (normalized.length > MAX_CUSTOM_CA_CERT_PATH_CHARS) return false;
-  if (
-    Array.from(normalized).some((ch) => {
-      const code = ch.charCodeAt(0);
-      return code < 0x20 || code === 0x7f;
-    })
-  ) {
-    return false;
-  }
-  return isAbsoluteFilesystemPath(normalized);
 }
 
 // Builds a safe outbound proxy update patch, scrubbing invalid custom URLs when switching off custom mode.

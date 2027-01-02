@@ -78,12 +78,16 @@ struct PipelineWorkItem {
     project_ref: String,
     pipeline_id: u64,
     workflow_prefix: Option<String>,
+    origin_bridge: Option<GitLabBridgeJson>,
+    parent_workflow_prefix: Option<String>,
 }
 
 /// Output fetched for one pipeline (its regular jobs plus any downstream trigger bridges).
 struct FetchedPipelineNode {
     project_ref: String,
     workflow_prefix: Option<String>,
+    origin_bridge: Option<GitLabBridgeJson>,
+    parent_workflow_prefix: Option<String>,
     jobs: Vec<GitLabJobJson>,
     bridges: Vec<GitLabBridgeJson>,
 }
@@ -100,9 +104,24 @@ struct PipelineExpansionState {
 
 impl PipelineExpansionState {
     /// Integrates one fetched pipeline node's jobs and bridges while enforcing the 20-child cap.
+    /// Emits `origin_bridge` when a child pipeline yields neither jobs nor bridges so failing
+    /// downstream pipelines never vanish from checks.
     fn absorb_node(&mut self, node: FetchedPipelineNode) {
         if !node.jobs.is_empty() || !node.bridges.is_empty() {
             self.any_node_had_items = true;
+        }
+        if node.jobs.is_empty()
+            && node.bridges.is_empty()
+            && let Some(origin_bridge) = node.origin_bridge
+        {
+            self.any_node_had_items = true;
+            self.raw_checks.push(convert_gitlab_bridge(
+                origin_bridge,
+                node.parent_workflow_prefix.as_deref(),
+                self.sequence,
+            ));
+            self.sequence += 1;
+            return;
         }
         for job in node.jobs {
             self.raw_checks.push(convert_gitlab_job(
@@ -117,10 +136,14 @@ impl PipelineExpansionState {
                 Some(prefix) => format!("{prefix} / {}", bridge.name),
                 None => bridge.name.clone(),
             };
-            let expanded = self.try_enqueue_downstream(&node.project_ref, &bridge, child_prefix);
-            if !expanded {
+            if let Some(unexpanded) = self.try_enqueue_downstream(
+                &node.project_ref,
+                bridge,
+                child_prefix,
+                node.workflow_prefix.as_deref(),
+            ) {
                 self.raw_checks.push(convert_gitlab_bridge(
-                    bridge,
+                    unexpanded,
                     node.workflow_prefix.as_deref(),
                     self.sequence,
                 ));
@@ -129,32 +152,39 @@ impl PipelineExpansionState {
         }
     }
 
-    /// Enqueues a bridge's downstream pipeline if unseen and below `GITLAB_MAX_CHILD_PIPELINES`.
+    /// Enqueues a bridge's downstream pipeline if unseen and below `GITLAB_MAX_CHILD_PIPELINES`,
+    /// returning `Some(bridge)` when not expanded so the caller emits the bridge check directly.
     fn try_enqueue_downstream(
         &mut self,
         parent_project: &str,
-        bridge: &GitLabBridgeJson,
+        bridge: GitLabBridgeJson,
         child_prefix: String,
-    ) -> bool {
-        let Some(down) = bridge.downstream_pipeline.as_ref() else {
-            return false;
+        parent_workflow_prefix: Option<&str>,
+    ) -> Option<GitLabBridgeJson> {
+        let (down_project, down_id) = match bridge.downstream_pipeline.as_ref() {
+            Some(down) => {
+                let project = down
+                    .project_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| parent_project.to_string());
+                (project, down.id)
+            }
+            None => return Some(bridge),
         };
-        let down_project = down
-            .project_id
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| parent_project.to_string());
         if self.child_pipelines_expanded >= GITLAB_MAX_CHILD_PIPELINES
-            || !self.visited.insert((down_project.clone(), down.id))
+            || !self.visited.insert((down_project.clone(), down_id))
         {
-            return false;
+            return Some(bridge);
         }
         self.child_pipelines_expanded += 1;
         self.queue.push_back(PipelineWorkItem {
             project_ref: down_project,
-            pipeline_id: down.id,
+            pipeline_id: down_id,
             workflow_prefix: Some(child_prefix),
+            origin_bridge: Some(bridge),
+            parent_workflow_prefix: parent_workflow_prefix.map(str::to_string),
         });
-        true
+        None
     }
 }
 
@@ -177,6 +207,8 @@ pub async fn fetch_gitlab_pipeline_checks(
         project_ref: root_project,
         pipeline_id: head_pipeline.id,
         workflow_prefix: None,
+        origin_bridge: None,
+        parent_workflow_prefix: None,
     });
     let mut state = PipelineExpansionState {
         visited,
@@ -248,13 +280,17 @@ async fn fetch_single_pipeline_node(
         parse_gitlab_jobs_json(&jobs_out.stdout)?
     } else {
         let classified = classify_glab_cli_failure(&jobs_out.stderr);
-        if matches!(
-            classified,
-            PullRequestError::GlabUnauthenticated | PullRequestError::PermissionDenied
-        ) {
-            return Err(RuntimeError::PullRequest(classified));
+        if matches!(classified, PullRequestError::NotFound) && item.origin_bridge.is_some() {
+            return Ok(FetchedPipelineNode {
+                project_ref: item.project_ref,
+                workflow_prefix: item.workflow_prefix,
+                origin_bridge: item.origin_bridge,
+                parent_workflow_prefix: item.parent_workflow_prefix,
+                jobs: Vec::new(),
+                bridges: Vec::new(),
+            });
         }
-        Vec::new()
+        return Err(RuntimeError::PullRequest(classified));
     };
 
     let bridges_endpoint = format!(
@@ -266,18 +302,18 @@ async fn fetch_single_pipeline_node(
         parse_gitlab_bridges_json(&bridges_out.stdout)?
     } else {
         let classified = classify_glab_cli_failure(&bridges_out.stderr);
-        if matches!(
-            classified,
-            PullRequestError::GlabUnauthenticated | PullRequestError::PermissionDenied
-        ) {
+        if matches!(classified, PullRequestError::NotFound) {
+            Vec::new()
+        } else {
             return Err(RuntimeError::PullRequest(classified));
         }
-        Vec::new()
     };
 
     Ok(FetchedPipelineNode {
         project_ref: item.project_ref,
         workflow_prefix: item.workflow_prefix,
+        origin_bridge: item.origin_bridge,
+        parent_workflow_prefix: item.parent_workflow_prefix,
         jobs,
         bridges,
     })

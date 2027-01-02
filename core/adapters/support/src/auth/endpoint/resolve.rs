@@ -38,6 +38,42 @@ const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Default DeepSeek OpenAI-compatible API base URL.
 const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 
+/// Default TCP port used by local Ollama servers.
+const OLLAMA_DEFAULT_PORT: u16 = 11434;
+
+/// Returns whether `url` targets a local loopback Ollama endpoint (`localhost`, `127.0.0.0/8`,
+/// or `[::1]` on Ollama's default port `11434`, or carrying an `/ollama` path segment).
+pub fn is_loopback_ollama_endpoint(url: &Url) -> bool {
+    if !pamu_platform::http::is_loopback_url(url) {
+        return false;
+    }
+    url.port() == Some(OLLAMA_DEFAULT_PORT)
+        || url
+            .path_segments()
+            .is_some_and(|mut segs| segs.any(|seg| seg.eq_ignore_ascii_case("ollama")))
+}
+
+/// Builds a validated OpenAI-compatible `ConfiguredApiEndpoint` from a parsed base URL and key.
+fn build_openai_endpoint(
+    api_key_env: &str,
+    api_key: String,
+    base_url: Url,
+    auth_label: String,
+    model_prefix: Option<&'static str>,
+) -> Result<ConfiguredApiEndpoint, ApiEndpointError> {
+    let models_url = build_models_endpoint_url(&base_url, ApiProtocol::OpenAi)?;
+    Ok(ConfiguredApiEndpoint {
+        protocol: ApiProtocol::OpenAi,
+        api_key_env: api_key_env.to_string(),
+        api_key,
+        base_url,
+        models_url,
+        auth_label,
+        model_prefix,
+        use_bearer_for_anthropic: false,
+    })
+}
+
 /// Wire protocol spoken by a configured API-key endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApiProtocol {
@@ -351,6 +387,7 @@ pub fn resolve_claude_api_endpoint(
 
 /// Resolves a Codex instance's API-key endpoint when `OPENAI_API_KEY` or `OPENAI_BASE_URL`
 /// is configured on the instance; returns `None` in official ChatGPT login mode.
+/// Permits an empty API key strictly for loopback Ollama endpoints (`http://127.0.0.1:11434/v1`).
 pub fn resolve_codex_api_endpoint(
     environment: &[(String, String)],
 ) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
@@ -359,31 +396,29 @@ pub fn resolve_codex_api_endpoint(
     if api_key.is_none() && base_url_raw.is_none() {
         return None;
     }
-    let Some(key_value) = api_key else {
-        return Some(Err(ApiEndpointError::MissingApiKey));
-    };
     let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_OPENAI_BASE_URL)) {
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
     };
-    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
+    let (key_value, auth_label) = match api_key {
+        Some(val) => (val.trim().to_string(), "OpenAI API Key".to_string()),
+        None if is_loopback_ollama_endpoint(&parsed_base) => {
+            (String::new(), "Ollama (Local)".to_string())
+        }
+        None => return Some(Err(ApiEndpointError::MissingApiKey)),
     };
-    Some(Ok(ConfiguredApiEndpoint {
-        protocol: ApiProtocol::OpenAi,
-        api_key_env: "OPENAI_API_KEY".to_string(),
-        api_key: key_value.trim().to_string(),
-        base_url: parsed_base,
-        models_url,
-        auth_label: "OpenAI API Key".to_string(),
-        model_prefix: None,
-        use_bearer_for_anthropic: false,
-    }))
+    Some(build_openai_endpoint(
+        "OPENAI_API_KEY",
+        key_value,
+        parsed_base,
+        auth_label,
+        None,
+    ))
 }
 
 /// Resolves an OpenCode or Pi instance's API-key endpoint when managed API credentials or Base URLs
 /// are configured on the instance; returns `None` when relying on local `auth.json` / CLI defaults.
+/// Permits an empty API key strictly for loopback Ollama endpoints (`http://127.0.0.1:11434/v1`).
 pub fn resolve_multi_provider_api_endpoint(
     environment: &[(String, String)],
     prefix_models: bool,
@@ -417,29 +452,48 @@ pub fn resolve_multi_provider_api_endpoint(
         });
     }
 
-    let (api_key_env, key_value, resolved_base, prefix) = if let Some(val) = openai_key {
+    let (api_key_env, key_value, resolved_base, auth_label, prefix) = if let Some(val) = openai_key
+    {
         (
             "OPENAI_API_KEY",
-            val,
+            val.trim().to_string(),
             openai_url.unwrap_or(DEFAULT_OPENAI_BASE_URL),
+            "API Key (OPENAI_API_KEY)".to_string(),
             "openai",
         )
     } else if let Some(val) = openrouter_key {
         (
             "OPENROUTER_API_KEY",
-            val,
+            val.trim().to_string(),
             lookup_env_non_empty(environment, "OPENROUTER_BASE_URL")
                 .unwrap_or(DEFAULT_OPENROUTER_BASE_URL),
+            "API Key (OPENROUTER_API_KEY)".to_string(),
             "openrouter",
         )
     } else if let Some(val) = deepseek_key {
         (
             "DEEPSEEK_API_KEY",
-            val,
+            val.trim().to_string(),
             lookup_env_non_empty(environment, "DEEPSEEK_BASE_URL")
                 .unwrap_or(DEFAULT_DEEPSEEK_BASE_URL),
+            "API Key (DEEPSEEK_API_KEY)".to_string(),
             "deepseek",
         )
+    } else if let Some(url_raw) = openai_url {
+        let parsed_base = match validate_api_base_url(url_raw) {
+            Ok(url) => url,
+            Err(err) => return Some(Err(err)),
+        };
+        if !is_loopback_ollama_endpoint(&parsed_base) {
+            return Some(Err(ApiEndpointError::MissingApiKey));
+        }
+        return Some(build_openai_endpoint(
+            "OPENAI_API_KEY",
+            String::new(),
+            parsed_base,
+            "Ollama (Local)".to_string(),
+            prefix_models.then_some("openai"),
+        ));
     } else {
         return Some(Err(ApiEndpointError::MissingApiKey));
     };
@@ -448,18 +502,11 @@ pub fn resolve_multi_provider_api_endpoint(
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
     };
-    let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::OpenAi) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
-    };
-    Some(Ok(ConfiguredApiEndpoint {
-        protocol: ApiProtocol::OpenAi,
-        api_key_env: api_key_env.to_string(),
-        api_key: key_value.trim().to_string(),
-        base_url: parsed_base,
-        models_url,
-        auth_label: format!("API Key ({api_key_env})"),
-        model_prefix: prefix_models.then_some(prefix),
-        use_bearer_for_anthropic: false,
-    }))
+    Some(build_openai_endpoint(
+        api_key_env,
+        key_value,
+        parsed_base,
+        auth_label,
+        prefix_models.then_some(prefix),
+    ))
 }

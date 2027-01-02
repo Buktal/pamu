@@ -15,6 +15,7 @@ import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
   type ApiCredentialEnvOptions,
   type ApiCredentialsValidationError,
+  isLoopbackOllamaBaseUrl,
   readPlainEnvVar,
   readSecretEnvVarDraft,
   resolveActiveApiCredentialEnvNames,
@@ -86,6 +87,11 @@ export function buildDryRunConnectionTestInput(params: {
     credential = {
       kind: "stored_secret",
       secretRef: storedEntry.secretRef,
+    };
+  } else if (isLoopbackOllamaBaseUrl(baseUrl)) {
+    credential = {
+      kind: "inline",
+      apiKey: "",
     };
   } else {
     return { ok: false, error: "missing_api_key" };

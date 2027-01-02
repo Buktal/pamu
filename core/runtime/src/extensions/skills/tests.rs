@@ -277,10 +277,10 @@ fn higher_version_managed_skills_manifest_is_rejected_on_write_without_overwriti
     assert_eq!(fs::read_to_string(&manifest).unwrap(), future_raw);
 }
 
-/// Verifies `sync_canonical_skill_for_platform` rejects an oversized (> 64 KiB) `SKILL.md`
-/// cleanly under the bounded validation reader.
+/// Verifies `sync_canonical_skill_for_platform` accepts a valid > 64 KiB `SKILL.md` via bounded
+/// UTF-8-safe prefix reading while still rejecting symlinked or non-regular `SKILL.md` files.
 #[test]
-fn sync_canonical_skill_rejects_oversized_skill_md() {
+fn sync_canonical_skill_allows_large_skill_md_and_rejects_symlinked_skill_md() {
     let tmp = tempfile::tempdir().unwrap();
     let ws = tmp.path().join("workspace");
     let home = tmp.path().join("home");
@@ -290,12 +290,13 @@ fn sync_canonical_skill_rejects_oversized_skill_md() {
     fs::create_dir_all(&home).unwrap();
     let huge = format!(
         "---\nname: huge-skill\ndescription: Big\n---\n{}\n",
-        "x".repeat(70 * 1024)
+        "中".repeat(25 * 1024)
     );
+    assert!(huge.len() > super::frontmatter::MAX_SKILL_META_READ_BYTES);
     fs::write(ssot.join("SKILL.md"), huge).unwrap();
 
     let roots = ProviderConfigRoots::from_home(Some(&home));
-    let err = sync_canonical_skill_for_platform(
+    let synced = sync_canonical_skill_for_platform(
         "huge-skill",
         SkillManageScope::Workspace,
         Some(&ws),
@@ -304,14 +305,45 @@ fn sync_canonical_skill_rejects_oversized_skill_md() {
         true,
         HostPlatform::current(),
     )
+    .expect("valid > 64 KiB SKILL.md must sync cleanly via bounded prefix read");
+    assert_eq!(synced.status, SkillMutationStatus::Applied);
+    assert_eq!(synced.skill_name, "huge-skill");
+
+    // Non-regular or symlinked SKILL.md must still be rejected with SkillUnsafePath.
+    let linked_ssot = ws.join(".agents/skills/linked-skill");
+    let outside_dir = tmp.path().join("outside-skill-md");
+    fs::create_dir_all(&linked_ssot).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    let outside_file = outside_dir.join("real.md");
+    fs::write(&outside_file, "---\nname: linked-skill\n---\nbody\n").unwrap();
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_file, linked_ssot.join("SKILL.md")).unwrap();
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_file(&outside_file, linked_ssot.join("SKILL.md")).is_err()
+        {
+            create_dir_link(&outside_dir, &linked_ssot.join("SKILL.md"));
+        }
+    }
+
+    let err = sync_canonical_skill_for_platform(
+        "linked-skill",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
     .unwrap_err();
-    assert!(matches!(err, ExtensionsError::SkillPackageInvalid(_)));
+    assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
 }
 
-/// Verifies `import_local_skill_for_platform` rejects an oversized (> 64 KiB) `SKILL.md` cleanly
-/// with `SkillPackageInvalid` rather than truncating mid-UTF-8 or succeeding only to fail on sync.
+/// Verifies `import_local_skill_for_platform` accepts a valid > 64 KiB `SKILL.md` with multi-byte
+/// UTF-8 past the 64 KiB frontmatter prefix boundary and syncs cleanly end-to-end.
 #[test]
-fn import_local_skill_rejects_oversized_skill_md() {
+fn import_local_skill_allows_large_multibyte_skill_md() {
     let tmp = tempfile::tempdir().unwrap();
     let ws = tmp.path().join("workspace");
     let home = tmp.path().join("home");
@@ -321,16 +353,147 @@ fn import_local_skill_rejects_oversized_skill_md() {
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&src).unwrap();
 
-    // Include multi-byte UTF-8 past the 64 KiB boundary so truncation would fail differently if present.
     let huge = format!(
-        "---\nname: huge-import\ndescription: Oversized\n---\n{}\n",
+        "---\nname: huge-import\ndescription: Large valid skill\n---\n{}\n",
         "中".repeat(25 * 1024)
     );
-    assert!(huge.len() as u64 > super::import::MAX_SKILL_MD_VALIDATE_BYTES);
-    fs::write(src.join("SKILL.md"), huge).unwrap();
+    assert!(huge.len() > super::frontmatter::MAX_SKILL_META_READ_BYTES);
+    fs::write(src.join("SKILL.md"), &huge).unwrap();
 
     let roots = ProviderConfigRoots::from_home(Some(&home));
-    let err = import_local_skill_for_platform(
+    let imported = import_local_skill_for_platform(
+        &src,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("valid > 64 KiB multi-byte SKILL.md must import cleanly");
+    assert_eq!(imported.status, SkillMutationStatus::Applied);
+    assert_eq!(imported.skill_slug, "huge-import");
+    assert_eq!(
+        fs::read_to_string(ws.join(".agents/skills/huge-import/SKILL.md")).unwrap(),
+        huge
+    );
+}
+
+/// Verifies a 30-char CJK skill name (90 UTF-8 bytes) round-trips cleanly through slug derivation,
+/// validation, import, sync, and uninstall without hitting the retired 64-byte cap, while over-255-byte
+/// names truncate cleanly on UTF-8 char boundaries and unsafe/reserved slugs remain rejected.
+#[test]
+fn cjk_skill_slug_round_trips_through_import_sync_and_uninstall() {
+    let cjk_30 = "代码质量检查与自动化重构工作流助手规范技能包扩展模板示例工具";
+    assert_eq!(cjk_30.chars().count(), 30);
+    assert!(cjk_30.len() > 64 && cjk_30.len() <= 255);
+
+    let derived = super::import::derive_skill_slug(cjk_30, "fallback").unwrap();
+    assert_eq!(derived, cjk_30);
+    assert_eq!(
+        super::import::validate_skill_slug(&derived).unwrap(),
+        cjk_30
+    );
+
+    // 100 CJK chars (300 UTF-8 bytes) truncates cleanly on a UTF-8 char boundary <= 255 bytes.
+    let cjk_100 = "测".repeat(100);
+    let truncated = super::import::derive_skill_slug(&cjk_100, "fallback").unwrap();
+    assert_eq!(truncated.len(), 255);
+    assert_eq!(truncated.chars().count(), 85);
+    assert!(super::import::validate_skill_slug(&truncated).is_ok());
+
+    for bad_slug in [
+        "", ".", "..", ".hidden", "a/b", "a\\b", "CON", "nul.txt", "a\0b",
+    ] {
+        assert!(
+            matches!(
+                super::import::validate_skill_slug(bad_slug),
+                Err(ExtensionsError::SkillUnsafePath(_))
+            ),
+            "expected SkillUnsafePath for {bad_slug:?}"
+        );
+    }
+    let over_255 = "a".repeat(256);
+    assert!(matches!(
+        super::import::validate_skill_slug(&over_255),
+        Err(ExtensionsError::SkillUnsafePath(_))
+    ));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let home = tmp.path().join("home");
+    let manifest = tmp.path().join("managed-skills.json");
+    let src = tmp.path().join("cjk-src");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    write_sample_skill(&src, cjk_30, "CJK skill body");
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    let imported = import_local_skill_for_platform(
+        &src,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("30-char CJK skill must import cleanly");
+    assert_eq!(imported.status, SkillMutationStatus::Applied);
+    assert_eq!(imported.skill_slug, cjk_30);
+
+    let synced = sync_canonical_skill_for_platform(
+        &imported.skill_slug,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("30-char CJK skill must sync cleanly");
+    assert_eq!(synced.status, SkillMutationStatus::Applied);
+
+    let uninstalled = uninstall_canonical_skill_for_platform(
+        &imported.skill_slug,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::current(),
+    )
+    .expect("30-char CJK skill must uninstall cleanly");
+    assert_eq!(uninstalled.status, SkillMutationStatus::Applied);
+    assert!(!ws.join(".agents/skills").join(cjk_30).exists());
+}
+
+/// Verifies corrupt or unsupported-version `managed-skills.json` is tolerated by read-only
+/// discovery but strictly refused on write without overwriting the existing file on disk.
+#[test]
+fn corrupt_managed_skills_manifest_is_refused_on_write_without_overwriting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let home = tmp.path().join("home");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&ws).unwrap();
+    fs::create_dir_all(&home).unwrap();
+
+    let corrupt_raw = "{not valid json!!!";
+    fs::write(&manifest, corrupt_raw).unwrap();
+
+    let readonly = load_managed_skills_manifest(&manifest);
+    assert!(readonly.records.is_empty());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), corrupt_raw);
+
+    let write_err = load_managed_skills_manifest_for_write(&manifest).unwrap_err();
+    assert!(matches!(write_err, ExtensionsError::InvalidConfig(_)));
+
+    let src = tmp.path().join("incoming");
+    write_sample_skill(&src, "corrupt-guard", "BODY");
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    let import_err = import_local_skill_for_platform(
         &src,
         SkillManageScope::Workspace,
         Some(&ws),
@@ -340,9 +503,18 @@ fn import_local_skill_rejects_oversized_skill_md() {
         HostPlatform::current(),
     )
     .unwrap_err();
-    assert!(matches!(err, ExtensionsError::SkillPackageInvalid(_)));
-    assert!(!ws.join(".agents/skills/huge-import").exists());
-    assert!(!manifest.exists());
+    assert!(matches!(import_err, ExtensionsError::InvalidConfig(_)));
+    assert!(!ws.join(".agents/skills/corrupt-guard").exists());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), corrupt_raw);
+
+    // Unsupported older schema version (e.g. version 0) is also refused without overwriting.
+    let v0_raw = r#"{"version":0,"records":[]}"#;
+    fs::write(&manifest, v0_raw).unwrap();
+    assert!(matches!(
+        load_managed_skills_manifest_for_write(&manifest),
+        Err(ExtensionsError::InvalidConfig(_))
+    ));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), v0_raw);
 }
 
 /// Verifies an unmanaged external leaf symlink inside a real `.claude/skills/` directory produces

@@ -1,56 +1,30 @@
 /**
- * Stateful view-model store & hook for the read-only `Branch vs Base` cumulative diff view.
+ * Stateful view-model hook for the read-only `Branch vs Base` cumulative diff view.
  * Loads `merge-base(base, HEAD)..HEAD` changed files lazily when active, applies the shared
- * test-file filter, maintains a bounded 48-entry LRU diff cache, and cancels stale fetches.
+ * test-file filter, resets stale inactive root/branch state, and guards against stale responses.
  */
 import type {
   GitBranchDiffFilesResult,
   GitChangeEntry,
   GitDiffResult,
 } from "@pamu/contracts";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useStore } from "zustand";
-import { createStore, type StoreApi } from "zustand/vanilla";
-import { getGitBranchDiffFiles, getGitDiff } from "@/agent/workspaceClient";
 import {
-  buildGitDiffCacheKey,
-  MAX_CACHED_GIT_DIFFS,
-} from "@/features/workspace/git/gitModel";
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { getGitBranchDiffFiles, getGitDiff } from "@/agent/workspaceClient";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
-import { upsertLruRecord } from "@/lib/utils";
 import { filterChangeEntries } from "./changesFilter";
 
 type BoundBranchDiffRoot = Pick<
   ExecutionRootTarget,
   "workspaceId" | "worktreePath" | "rootKey"
 >;
-
-export interface GitBranchDiffStoreData {
-  root: BoundBranchDiffRoot | null;
-  hideTestFiles: boolean;
-  result: GitBranchDiffFilesResult | null;
-  loading: boolean;
-  error: string | null;
-  revision: number;
-  selectedPath: string | null;
-  activeDiff: GitDiffResult | null;
-  diffLoading: boolean;
-  diffError: string | null;
-  diffCache: Record<string, GitDiffResult>;
-  diffCacheOrder: string[];
-}
-
-export interface GitBranchDiffStoreState extends GitBranchDiffStoreData {
-  load: (
-    root: BoundBranchDiffRoot | null,
-    hideTestFiles: boolean,
-  ) => Promise<void>;
-  setHideTestFiles: (hideTestFiles: boolean) => Promise<void>;
-  selectFile: (path: string | null) => Promise<void>;
-  retryDiff: () => Promise<void>;
-  reset: () => void;
-}
 
 export interface GitBranchDiffState {
   root: BoundBranchDiffRoot | null;
@@ -71,22 +45,22 @@ export interface GitBranchDiffState {
   refresh: () => void;
 }
 
-const INITIAL_BRANCH_DIFF_STATE: GitBranchDiffStoreData = {
-  root: null,
-  hideTestFiles: false,
-  result: null,
-  loading: false,
-  error: null,
-  revision: 0,
-  selectedPath: null,
-  activeDiff: null,
-  diffLoading: false,
-  diffError: null,
-  diffCache: {},
-  diffCacheOrder: [],
-};
+interface BranchDiffListRefs {
+  listGen: number;
+  loadedRoot: BoundBranchDiffRoot | null;
+  loadedBranchSig: string | undefined;
+  result: GitBranchDiffFilesResult | null;
+  selectedPath: string | null;
+}
 
-// Reconciles selected file path against the visible branch-diff entries after filtering or refresh.
+interface BranchDiffListSetters {
+  setResult: (next: GitBranchDiffFilesResult | null) => void;
+  setLoading: (next: boolean) => void;
+  setError: (next: string | null) => void;
+  setSelectedPath: (next: string | null) => void;
+}
+
+// Reconciles selected file path against visible branch-diff entries after filtering or refresh.
 function pickSelectedPath(
   entries: readonly GitChangeEntry[],
   currentPath: string | null,
@@ -98,252 +72,310 @@ function pickSelectedPath(
   return entries[0]?.path ?? null;
 }
 
-interface BranchDiffRuntimeCtx {
-  set: StoreApi<GitBranchDiffStoreState>["setState"];
-  get: StoreApi<GitBranchDiffStoreState>["getState"];
-  maxCachedDiffs: number;
-  gens: { root: number; list: number; diff: number };
-}
+// Manages single-file `branch_vs_base` diff fetching with root and request generation guards.
+function useBranchDiffContent(rootGenRef: MutableRefObject<number>) {
+  const [activeDiff, setActiveDiff] = useState<GitDiffResult | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const diffGenRef = useRef(0);
 
-// Loads or serves from bounded LRU cache a single `branch_vs_base` diff with generation guards.
-function createBranchDiffContentLoader(ctx: BranchDiffRuntimeCtx) {
-  return async (
-    root: BoundBranchDiffRoot,
-    path: string | null,
-    options?: { force?: boolean },
-  ) => {
-    const expectedRootGen = ctx.gens.root;
-    ctx.gens.diff += 1;
-    const expectedDiffGen = ctx.gens.diff;
+  const invalidateDiff = useCallback(() => {
+    diffGenRef.current += 1;
+  }, []);
 
-    if (!path) {
-      ctx.set({ activeDiff: null, diffLoading: false, diffError: null });
-      return;
-    }
+  const clearDiff = useCallback(() => {
+    diffGenRef.current += 1;
+    setActiveDiff(null);
+    setDiffLoading(false);
+    setDiffError(null);
+  }, []);
 
-    const cacheKey = buildGitDiffCacheKey({
-      rootKey: root.rootKey,
-      revision: ctx.get().revision,
-      scope: "branch_vs_base",
-      path,
-    });
-    if (!options?.force) {
-      const cached = ctx.get().diffCache[cacheKey];
-      if (cached) {
-        ctx.set({ activeDiff: cached, diffLoading: false, diffError: null });
+  const loadDiff = useCallback(
+    async (target: BoundBranchDiffRoot, path: string | null) => {
+      const expectedRootGen = rootGenRef.current;
+      const expectedDiffGen = ++diffGenRef.current;
+      if (!path) {
+        setActiveDiff(null);
+        setDiffLoading(false);
+        setDiffError(null);
         return;
       }
-    }
+      setDiffLoading(true);
+      setDiffError(null);
+      try {
+        const diff = await getGitDiff({
+          workspaceId: target.workspaceId,
+          worktreePath: target.worktreePath,
+          path,
+          scope: "branch_vs_base",
+        });
+        if (
+          rootGenRef.current !== expectedRootGen ||
+          diffGenRef.current !== expectedDiffGen
+        ) {
+          return;
+        }
+        setActiveDiff(diff);
+        setDiffLoading(false);
+      } catch (err) {
+        if (
+          rootGenRef.current !== expectedRootGen ||
+          diffGenRef.current !== expectedDiffGen
+        ) {
+          return;
+        }
+        setActiveDiff(null);
+        setDiffLoading(false);
+        setDiffError(extractErrorMessage(err));
+      }
+    },
+    [rootGenRef],
+  );
 
-    ctx.set({ diffLoading: true, diffError: null });
-    try {
-      const diff = await getGitDiff({
-        workspaceId: root.workspaceId,
-        worktreePath: root.worktreePath,
-        path,
-        scope: "branch_vs_base",
-      });
-      if (
-        ctx.gens.root !== expectedRootGen ||
-        ctx.gens.diff !== expectedDiffGen
-      ) {
-        return;
-      }
-      ctx.set((state) => {
-        const nextCache = upsertLruRecord(
-          state.diffCache,
-          state.diffCacheOrder,
-          cacheKey,
-          diff,
-          cacheKey,
-          ctx.maxCachedDiffs,
-        );
-        return {
-          activeDiff: diff,
-          diffLoading: false,
-          diffError: null,
-          diffCache: nextCache.record,
-          diffCacheOrder: nextCache.order,
-        };
-      });
-    } catch (error) {
-      if (
-        ctx.gens.root !== expectedRootGen ||
-        ctx.gens.diff !== expectedDiffGen
-      ) {
-        return;
-      }
-      ctx.set({
-        activeDiff: null,
-        diffLoading: false,
-        diffError: extractErrorMessage(error),
-      });
-    }
+  return {
+    activeDiff,
+    diffLoading,
+    diffError,
+    invalidateDiff,
+    clearDiff,
+    loadDiff,
   };
 }
 
-// Creates an isolated Branch vs Base store with bounded LRU caching and stale-response guards.
-export function createGitBranchDiffStore(
-  maxCachedDiffs: number = MAX_CACHED_GIT_DIFFS,
-) {
-  const gens = { root: 0, list: 0, diff: 0 };
-
-  return createStore<GitBranchDiffStoreState>((set, get) => {
-    const ctx: BranchDiffRuntimeCtx = { set, get, maxCachedDiffs, gens };
-    const loadDiff = createBranchDiffContentLoader(ctx);
-
-    return {
-      ...INITIAL_BRANCH_DIFF_STATE,
-
-      load: async (root, hideTestFiles) => {
-        const prevRootKey = get().root?.rootKey ?? null;
-        const nextRootKey = root?.rootKey ?? null;
-        const rootChanged = prevRootKey !== nextRootKey;
-        if (rootChanged) {
-          gens.root += 1;
-        }
-        gens.list += 1;
-        gens.diff += 1;
-        const expectedRootGen = gens.root;
-        const expectedListGen = gens.list;
-
-        if (!root) {
-          set({ ...INITIAL_BRANCH_DIFF_STATE, hideTestFiles });
-          return;
-        }
-
-        set((state) => ({
-          ...(rootChanged ? INITIAL_BRANCH_DIFF_STATE : state),
-          root,
-          hideTestFiles,
-          loading: true,
-          error: null,
-        }));
-
-        try {
-          const result = await getGitBranchDiffFiles(
-            root.workspaceId,
-            root.worktreePath,
-          );
-          if (gens.root !== expectedRootGen || gens.list !== expectedListGen) {
-            return;
-          }
-          const rawFiles = result.available ? result.files : [];
-          const { visible } = filterChangeEntries(
-            rawFiles,
-            get().hideTestFiles,
-          );
-          const nextSelected = pickSelectedPath(visible, get().selectedPath);
-          set((state) => ({
-            result,
-            loading: false,
-            error: null,
-            revision: state.revision + 1,
-            selectedPath: nextSelected,
-            diffCache: {},
-            diffCacheOrder: [],
-            ...(nextSelected
-              ? {}
-              : { activeDiff: null, diffLoading: false, diffError: null }),
-          }));
-          if (nextSelected) {
-            await loadDiff(root, nextSelected, { force: true });
-          }
-        } catch (error) {
-          if (gens.root !== expectedRootGen || gens.list !== expectedListGen) {
-            return;
-          }
-          set({ loading: false, error: extractErrorMessage(error) });
-        }
-      },
-
-      setHideTestFiles: async (hideTestFiles) => {
-        const state = get();
-        if (state.hideTestFiles === hideTestFiles) return;
-        const rawFiles = state.result?.available ? state.result.files : [];
-        const { visible } = filterChangeEntries(rawFiles, hideTestFiles);
-        const nextSelected = pickSelectedPath(visible, state.selectedPath);
-        const selectionChanged = nextSelected !== state.selectedPath;
-        set({
-          hideTestFiles,
-          selectedPath: nextSelected,
-          ...(nextSelected
-            ? {}
-            : { activeDiff: null, diffLoading: false, diffError: null }),
-        });
-        if (selectionChanged && state.root) {
-          await loadDiff(state.root, nextSelected);
-        }
-      },
-
-      selectFile: async (path) => {
-        const root = get().root;
-        set({ selectedPath: path });
-        if (!root) return;
-        await loadDiff(root, path);
-      },
-
-      retryDiff: async () => {
-        const { root, selectedPath } = get();
-        if (!root || !selectedPath) return;
-        await loadDiff(root, selectedPath, { force: true });
-      },
-
-      reset: () => {
-        gens.root += 1;
-        gens.list += 1;
-        gens.diff += 1;
-        set({ ...INITIAL_BRANCH_DIFF_STATE });
-      },
-    };
-  });
+interface BranchDiffContentActions {
+  invalidateDiff: () => void;
+  clearDiff: () => void;
+  loadDiff: (target: BoundBranchDiffRoot, path: string | null) => Promise<void>;
 }
 
-// Resets cached inactive branch-diff state when switching execution roots or branches.
-function resetInactiveBranchDiffIfStale(params: {
-  store: StoreApi<GitBranchDiffStoreState>;
-  rootKey: string | null;
-  branchSignature: string | undefined;
-  loadedBranchSigRef: { current: string | undefined };
-}): void {
-  const { store, rootKey, branchSignature, loadedBranchSigRef } = params;
-  const state = store.getState();
-  const rootChanged = (state.root?.rootKey ?? null) !== rootKey;
-  const branchChanged =
-    branchSignature !== undefined &&
-    loadedBranchSigRef.current !== undefined &&
-    loadedBranchSigRef.current !== branchSignature;
-  if (!rootKey || rootChanged || branchChanged) {
-    loadedBranchSigRef.current = undefined;
-    if (state.root !== null || state.result !== null || state.loading) {
-      state.reset();
+// Fetches branch-diff files with generation guards and reconciles initial file selection.
+async function fetchAndApplyBranchDiffList(
+  target: BoundBranchDiffRoot,
+  expectedRootGen: number,
+  expectedListGen: number,
+  rootGenRef: MutableRefObject<number>,
+  hideTestFilesRef: MutableRefObject<boolean>,
+  refs: MutableRefObject<BranchDiffListRefs>,
+  setters: BranchDiffListSetters,
+  diffActions: BranchDiffContentActions,
+): Promise<void> {
+  try {
+    const nextResult = await getGitBranchDiffFiles(
+      target.workspaceId,
+      target.worktreePath,
+    );
+    if (
+      rootGenRef.current !== expectedRootGen ||
+      refs.current.listGen !== expectedListGen
+    ) {
+      return;
     }
+    const rawFiles = nextResult.available ? nextResult.files : [];
+    const { visible } = filterChangeEntries(rawFiles, hideTestFilesRef.current);
+    const nextSelected = pickSelectedPath(visible, refs.current.selectedPath);
+    refs.current.result = nextResult;
+    refs.current.selectedPath = nextSelected;
+    setters.setResult(nextResult);
+    setters.setLoading(false);
+    setters.setSelectedPath(nextSelected);
+    if (nextSelected) {
+      await diffActions.loadDiff(target, nextSelected);
+    } else {
+      diffActions.clearDiff();
+    }
+  } catch (err) {
+    if (
+      rootGenRef.current !== expectedRootGen ||
+      refs.current.listGen !== expectedListGen
+    ) {
+      return;
+    }
+    setters.setLoading(false);
+    setters.setError(extractErrorMessage(err));
   }
 }
 
-// Subscribes to individual reactive fields of the scoped Branch vs Base store.
-function useBranchDiffStoreFields(store: StoreApi<GitBranchDiffStoreState>) {
-  const root = useStore(store, (s) => s.root);
-  const result = useStore(store, (s) => s.result);
-  const loading = useStore(store, (s) => s.loading);
-  const error = useStore(store, (s) => s.error);
-  const selectedPath = useStore(store, (s) => s.selectedPath);
-  const activeDiff = useStore(store, (s) => s.activeDiff);
-  const diffLoading = useStore(store, (s) => s.diffLoading);
-  const diffError = useStore(store, (s) => s.diffError);
+// Manages branch-diff changed-file list state, selection refs, and stale-response guards.
+function useBranchDiffList(
+  rootGenRef: MutableRefObject<number>,
+  hideTestFilesRef: MutableRefObject<boolean>,
+  diffActions: BranchDiffContentActions,
+) {
+  const { invalidateDiff, clearDiff, loadDiff } = diffActions;
+  const [root, setRoot] = useState<BoundBranchDiffRoot | null>(null);
+  const [result, setResult] = useState<GitBranchDiffFilesResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const refs = useRef<BranchDiffListRefs>({
+    listGen: 0,
+    loadedRoot: null,
+    loadedBranchSig: undefined,
+    result: null,
+    selectedPath: null,
+  });
+
+  const resetList = useCallback(() => {
+    rootGenRef.current += 1;
+    refs.current.listGen += 1;
+    refs.current.loadedRoot = null;
+    refs.current.loadedBranchSig = undefined;
+    refs.current.result = null;
+    refs.current.selectedPath = null;
+    setRoot(null);
+    setResult(null);
+    setLoading(false);
+    setError(null);
+    setSelectedPath(null);
+    clearDiff();
+  }, [clearDiff, rootGenRef]);
+
+  const loadList = useCallback(
+    async (
+      target: BoundBranchDiffRoot | null,
+      nextBranchSig: string | undefined,
+    ) => {
+      if (!target) {
+        resetList();
+        return;
+      }
+      if ((refs.current.loadedRoot?.rootKey ?? null) !== target.rootKey) {
+        rootGenRef.current += 1;
+        refs.current.result = null;
+        refs.current.selectedPath = null;
+        setResult(null);
+        setSelectedPath(null);
+        clearDiff();
+      } else {
+        invalidateDiff();
+      }
+      const expectedRootGen = rootGenRef.current;
+      const expectedListGen = ++refs.current.listGen;
+      refs.current.loadedRoot = target;
+      refs.current.loadedBranchSig = nextBranchSig;
+      setRoot(target);
+      setLoading(true);
+      setError(null);
+      await fetchAndApplyBranchDiffList(
+        target,
+        expectedRootGen,
+        expectedListGen,
+        rootGenRef,
+        hideTestFilesRef,
+        refs,
+        { setResult, setLoading, setError, setSelectedPath },
+        { clearDiff, invalidateDiff, loadDiff },
+      );
+    },
+    [
+      clearDiff,
+      hideTestFilesRef,
+      invalidateDiff,
+      loadDiff,
+      resetList,
+      rootGenRef,
+    ],
+  );
+
   return {
     root,
     result,
     loading,
     error,
     selectedPath,
-    activeDiff,
-    diffLoading,
-    diffError,
+    setSelectedPath,
+    refs,
+    resetList,
+    loadList,
   };
 }
 
-// React hook binding a scoped `createGitBranchDiffStore` instance to `WorkspaceChangesPane`.
+// Synchronizes activation fetches, inactive stale root/branch resets, and test-filter changes.
+function useBranchDiffEffects(
+  rootKey: string | null,
+  workspaceId: string | null,
+  worktreePath: string | null,
+  active: boolean,
+  hideTestFiles: boolean,
+  refreshNonce: number,
+  branchSignature: string | undefined,
+  rootGenRef: MutableRefObject<number>,
+  list: ReturnType<typeof useBranchDiffList>,
+  diff: ReturnType<typeof useBranchDiffContent>,
+) {
+  const prevHideTestFilesRef = useRef(hideTestFiles);
+
+  useEffect(() => {
+    return () => {
+      rootGenRef.current += 1;
+    };
+  }, [rootGenRef]);
+
+  useEffect(() => {
+    void refreshNonce;
+    if (!active) {
+      const rootChanged =
+        (list.refs.current.loadedRoot?.rootKey ?? null) !== rootKey;
+      const branchChanged =
+        branchSignature !== undefined &&
+        list.refs.current.loadedBranchSig !== undefined &&
+        list.refs.current.loadedBranchSig !== branchSignature;
+      if (!rootKey || rootChanged || branchChanged) {
+        if (
+          list.refs.current.loadedRoot !== null ||
+          list.refs.current.result !== null
+        ) {
+          list.resetList();
+        } else {
+          list.refs.current.loadedBranchSig = undefined;
+        }
+      }
+      return;
+    }
+    const target =
+      workspaceId && rootKey ? { workspaceId, worktreePath, rootKey } : null;
+    void list.loadList(target, branchSignature);
+  }, [
+    active,
+    branchSignature,
+    list.loadList,
+    list.refs,
+    list.resetList,
+    refreshNonce,
+    rootKey,
+    workspaceId,
+    worktreePath,
+  ]);
+
+  useEffect(() => {
+    if (prevHideTestFilesRef.current === hideTestFiles) return;
+    prevHideTestFilesRef.current = hideTestFiles;
+    const rawFiles = list.refs.current.result?.available
+      ? list.refs.current.result.files
+      : [];
+    const { visible } = filterChangeEntries(rawFiles, hideTestFiles);
+    const nextSelected = pickSelectedPath(
+      visible,
+      list.refs.current.selectedPath,
+    );
+    if (nextSelected === list.refs.current.selectedPath) return;
+    list.refs.current.selectedPath = nextSelected;
+    list.setSelectedPath(nextSelected);
+    if (!nextSelected) {
+      diff.clearDiff();
+    } else if (list.refs.current.loadedRoot) {
+      void diff.loadDiff(list.refs.current.loadedRoot, nextSelected);
+    }
+  }, [
+    diff.clearDiff,
+    diff.loadDiff,
+    hideTestFiles,
+    list.refs,
+    list.setSelectedPath,
+  ]);
+}
+
+// React hook managing `Branch vs Base` changed files, test-file filtering, and selected file diffs.
 export function useGitBranchDiff(
   executionRoot: BoundBranchDiffRoot | null,
   active: boolean,
@@ -351,52 +383,32 @@ export function useGitBranchDiff(
   refreshNonce: number,
   branchSignature?: string,
 ): GitBranchDiffState {
-  const storeRef = useRef<StoreApi<GitBranchDiffStoreState> | null>(null);
-  if (!storeRef.current) {
-    storeRef.current = createGitBranchDiffStore(MAX_CACHED_GIT_DIFFS);
-  }
-  const store = storeRef.current;
-  const fields = useBranchDiffStoreFields(store);
+  const rootGenRef = useRef(0);
+  const hideTestFilesRef = useRef(hideTestFiles);
+  hideTestFilesRef.current = hideTestFiles;
 
+  const diff = useBranchDiffContent(rootGenRef);
+  const list = useBranchDiffList(rootGenRef, hideTestFilesRef, diff);
   const rootKey = executionRoot?.rootKey ?? null;
   const workspaceId = executionRoot?.workspaceId ?? null;
   const worktreePath = executionRoot?.worktreePath ?? null;
-  const hideTestFilesRef = useRef(hideTestFiles);
-  hideTestFilesRef.current = hideTestFiles;
-  const loadedBranchSigRef = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
-    void refreshNonce;
-    if (!active) {
-      resetInactiveBranchDiffIfStale({
-        store,
-        rootKey,
-        branchSignature,
-        loadedBranchSigRef,
-      });
-      return;
-    }
-    const target =
-      workspaceId && rootKey ? { workspaceId, worktreePath, rootKey } : null;
-    loadedBranchSigRef.current = target ? branchSignature : undefined;
-    void store.getState().load(target, hideTestFilesRef.current);
-  }, [
-    active,
-    branchSignature,
+  useBranchDiffEffects(
     rootKey,
     workspaceId,
     worktreePath,
+    active,
+    hideTestFiles,
     refreshNonce,
-    store,
-  ]);
-
-  useEffect(() => {
-    void store.getState().setHideTestFiles(hideTestFiles);
-  }, [hideTestFiles, store]);
+    branchSignature,
+    rootGenRef,
+    list,
+    diff,
+  );
 
   const files = useMemo(
-    () => (fields.result?.available ? fields.result.files : []),
-    [fields.result],
+    () => (list.result?.available ? list.result.files : []),
+    [list.result],
   );
   const filtered = useMemo(
     () => filterChangeEntries(files, hideTestFiles),
@@ -404,35 +416,53 @@ export function useGitBranchDiff(
   );
   const selectedEntry = useMemo(
     () =>
-      filtered.visible.find((entry) => entry.path === fields.selectedPath) ??
+      filtered.visible.find((entry) => entry.path === list.selectedPath) ??
       null,
-    [filtered.visible, fields.selectedPath],
+    [filtered.visible, list.selectedPath],
   );
   const selectFile = useCallback(
-    (entry: GitChangeEntry) => void store.getState().selectFile(entry.path),
-    [store],
+    (entry: GitChangeEntry) => {
+      list.refs.current.selectedPath = entry.path;
+      list.setSelectedPath(entry.path);
+      if (list.refs.current.loadedRoot) {
+        void diff.loadDiff(list.refs.current.loadedRoot, entry.path);
+      }
+    },
+    [diff.loadDiff, list.refs, list.setSelectedPath],
   );
-  const clearSelection = useCallback(
-    () => void store.getState().selectFile(null),
-    [store],
-  );
-  const retryDiff = useCallback(
-    () => void store.getState().retryDiff(),
-    [store],
-  );
+  const clearSelection = useCallback(() => {
+    list.refs.current.selectedPath = null;
+    list.setSelectedPath(null);
+    diff.clearDiff();
+  }, [diff.clearDiff, list.refs, list.setSelectedPath]);
+  const retryDiff = useCallback(() => {
+    if (!list.refs.current.loadedRoot || !list.refs.current.selectedPath) {
+      return;
+    }
+    void diff.loadDiff(
+      list.refs.current.loadedRoot,
+      list.refs.current.selectedPath,
+    );
+  }, [diff.loadDiff, list.refs]);
   const refresh = useCallback(() => {
     const target =
       workspaceId && rootKey ? { workspaceId, worktreePath, rootKey } : null;
-    loadedBranchSigRef.current = target ? branchSignature : undefined;
-    void store.getState().load(target, hideTestFilesRef.current);
-  }, [branchSignature, rootKey, store, workspaceId, worktreePath]);
+    void list.loadList(target, branchSignature);
+  }, [branchSignature, list.loadList, rootKey, workspaceId, worktreePath]);
 
   return {
-    ...fields,
+    root: list.root,
+    result: list.result,
     files,
     visibleFiles: filtered.visible,
     hiddenTestCount: filtered.hiddenCount,
+    loading: list.loading,
+    error: list.error,
+    selectedPath: list.selectedPath,
     selectedEntry,
+    activeDiff: diff.activeDiff,
+    diffLoading: diff.diffLoading,
+    diffError: diff.diffError,
     selectFile,
     clearSelection,
     retryDiff,

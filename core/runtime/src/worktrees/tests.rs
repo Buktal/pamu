@@ -1319,3 +1319,33 @@ fn resolves_pr_checkout_branch_with_collision_safety_and_pamu_ref_flattening() {
     assert_eq!(flattened, "pamu-mr-45-aabbccdd");
     assert!(renamed);
 }
+
+/// Verifies `copy_index_preserving_mtime` returns `Ok(false)` only when the source index is
+/// absent, copies regular files cleanly, and propagates real filesystem errors fail-fast instead
+/// of silently falling back to `HEAD`.
+#[test]
+fn copy_index_preserving_mtime_fails_fast_on_io_errors_and_only_falls_back_when_missing() {
+    use super::fork_carry::copy_index_preserving_mtime;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let missing_src = tmp.path().join("missing-index");
+    let dst = tmp.path().join("temp-index");
+    assert!(!copy_index_preserving_mtime(&missing_src, &dst).unwrap());
+    assert!(!dst.exists());
+
+    let real_src = tmp.path().join("source-index");
+    fs::write(&real_src, b"DIRC\x00\x00\x00\x02").unwrap();
+    assert!(copy_index_preserving_mtime(&real_src, &dst).unwrap());
+    assert_eq!(fs::read(&dst).unwrap(), b"DIRC\x00\x00\x00\x02");
+
+    // Non-regular source path (directory) must fail fast instead of returning Ok(false).
+    let dir_src = tmp.path().join("dir-index");
+    fs::create_dir(&dir_src).unwrap();
+    let dir_err = copy_index_preserving_mtime(&dir_src, &dst).unwrap_err();
+    assert!(matches!(dir_err, RuntimeError::Git(_)));
+
+    // Unwritable/missing destination parent must propagate the copy error fail-fast.
+    let bad_dst = tmp.path().join("nonexistent-dir").join("temp-index");
+    let copy_err = copy_index_preserving_mtime(&real_src, &bad_dst).unwrap_err();
+    assert!(matches!(copy_err, RuntimeError::Git(_)));
+}

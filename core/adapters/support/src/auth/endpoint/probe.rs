@@ -596,13 +596,29 @@ async fn send_models_get(
         .header(reqwest::header::ACCEPT, "application/json")
         .timeout(remaining);
     request = match auth_mode {
-        ResolvedRequestAuth::AnthropicKey => request
-            .header("anthropic-version", "2023-06-01")
-            .header("x-api-key", api_key),
-        ResolvedRequestAuth::AnthropicBearer => request
-            .header("anthropic-version", "2023-06-01")
-            .bearer_auth(api_key),
-        ResolvedRequestAuth::OpenAiBearer => request.bearer_auth(api_key),
+        ResolvedRequestAuth::AnthropicKey => {
+            let req = request.header("anthropic-version", "2023-06-01");
+            if api_key.is_empty() {
+                req
+            } else {
+                req.header("x-api-key", api_key)
+            }
+        }
+        ResolvedRequestAuth::AnthropicBearer => {
+            let req = request.header("anthropic-version", "2023-06-01");
+            if api_key.is_empty() {
+                req
+            } else {
+                req.bearer_auth(api_key)
+            }
+        }
+        ResolvedRequestAuth::OpenAiBearer => {
+            if api_key.is_empty() {
+                request
+            } else {
+                request.bearer_auth(api_key)
+            }
+        }
     };
     let started = Instant::now();
     let response = tokio::time::timeout(remaining, request.send())

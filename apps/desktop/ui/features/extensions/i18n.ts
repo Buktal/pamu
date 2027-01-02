@@ -74,6 +74,8 @@ export const extensionsLocale = defineLocaleBundle({
           title: "卸载技能？",
           description:
             "将清理 Pamu 管理的智能体同步链接或副本，并把「{{name}}」移入系统回收站；外部手动创建的同名目录不会被删除。",
+          unmanagedNotice:
+            "该技能目录并非由 Pamu 导入或托管，确认后仍会将其移入系统回收站。",
           confirm: "移入回收站",
         },
         conflictDialog: {
@@ -436,6 +438,8 @@ export const extensionsLocale = defineLocaleBundle({
           title: "Uninstall skill?",
           description:
             'Pamu-managed agent links and copies will be removed, and "{{name}}" will be moved to the system Trash. External directories created outside Pamu are left untouched.',
+          unmanagedNotice:
+            "This skill folder was not imported or managed by Pamu. Confirming will still move it to the system Trash.",
           confirm: "Move to Trash",
         },
         conflictDialog: {

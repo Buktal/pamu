@@ -708,6 +708,9 @@ export function clearManagedApiCredentials(
 export type ApiCredentialsValidationError =
   "missing_api_key" | "invalid_base_url";
 
+const IPV4_LOOPBACK_RE =
+  /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
 // Validates an http/https API Base URL with no credentials, query string, fragment, or whitespace.
 export function isValidApiBaseUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -731,6 +734,18 @@ export function isValidApiBaseUrl(raw: string): boolean {
   }
 }
 
+// Returns whether a validated API Base URL targets a local loopback Ollama endpoint (`:11434`).
+export function isLoopbackOllamaBaseUrl(raw: string): boolean {
+  if (!isValidApiBaseUrl(raw)) return false;
+  const parsed = new URL(raw.trim());
+  if (parsed.port !== "11434") return false;
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  return host === "localhost" || host === "::1" || IPV4_LOOPBACK_RE.test(host);
+}
+
 // Validates the active API key and optional Base URL draft rows before saving or testing connection.
 export function validateApiCredentialsDraft(
   providerKind: ProviderKind,
@@ -743,15 +758,15 @@ export function validateApiCredentialsDraft(
   const { activeApiKeyEnv, activeBaseUrlEnv } =
     resolveActiveApiCredentialEnvNames(providerKind, rows, options);
 
+  const baseUrl = readPlainEnvVar(rows, activeBaseUrlEnv).trim();
   const secretDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
   const hasApiKey =
     (secretDraft.mode === "keep" && secretDraft.hasStoredSecret) ||
     (secretDraft.mode === "set" && secretDraft.inputValue.trim().length > 0);
-  if (!hasApiKey) {
+  if (!hasApiKey && !isLoopbackOllamaBaseUrl(baseUrl)) {
     return "missing_api_key";
   }
 
-  const baseUrl = readPlainEnvVar(rows, activeBaseUrlEnv).trim();
   if (baseUrl.length > 0 && !isValidApiBaseUrl(baseUrl)) {
     return "invalid_base_url";
   }

@@ -235,18 +235,50 @@ export function confirmSkillConflict(
   };
 }
 
-// Coordinates serialized local skill import, sync, conflict resolution, and OS Trash uninstall flows.
-export function useSkillManagement({
-  selectedWorkspaceId,
-  refresh,
-}: UseSkillManagementParams) {
-  const { t } = useTranslation();
-  const [busy, setBusy] = useState(false);
-  const [pendingConflict, setPendingConflict] =
-    useState<PendingSkillConflict | null>(null);
-  const [pendingUninstall, setPendingUninstall] = useState<SkillEntry | null>(
-    null,
+// Opens the OS picker outside the mutation lock, then runs the exclusive local skill import.
+async function pickAndImportLocalSkill(params: {
+  sourceKind: "folder" | "archive";
+  workspaceId: string | null;
+  isBusy: () => boolean;
+  runExclusive: (
+    task: () => Promise<void>,
+    fallbackErrorKey: NoticeErrorKey,
+  ) => Promise<void>;
+  callbacks: SkillMutationCallbacks;
+}): Promise<void> {
+  if (params.isBusy()) return;
+  const scope: SkillManageScope = params.workspaceId
+    ? "workspace"
+    : "user_global";
+  let picked: string | null;
+  try {
+    picked =
+      params.sourceKind === "folder"
+        ? await pickWorkspaceDirectory()
+        : await pickSkillArchive();
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.importSkillFailed");
+    return;
+  }
+  if (!picked) return;
+  await params.runExclusive(
+    () =>
+      executeSkillImport(
+        {
+          sourcePath: picked,
+          scope,
+          workspaceId: params.workspaceId,
+          overwriteConflicts: false,
+        },
+        params.callbacks,
+      ),
+    "errors.importSkillFailed",
   );
+}
+
+// Serializes async skill mutations so concurrent IPC requests cannot interleave.
+function useExclusiveSkillRunner() {
+  const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
   const runExclusive = useCallback(
@@ -266,6 +298,22 @@ export function useSkillManagement({
     [],
   );
 
+  return { busy, busyRef, runExclusive };
+}
+
+// Coordinates serialized local skill import, sync, conflict resolution, and OS Trash uninstall flows.
+export function useSkillManagement({
+  selectedWorkspaceId,
+  refresh,
+}: UseSkillManagementParams) {
+  const { t } = useTranslation();
+  const { busy, busyRef, runExclusive } = useExclusiveSkillRunner();
+  const [pendingConflict, setPendingConflict] =
+    useState<PendingSkillConflict | null>(null);
+  const [pendingUninstall, setPendingUninstall] = useState<SkillEntry | null>(
+    null,
+  );
+
   const callbacks: SkillMutationCallbacks = {
     refresh,
     t,
@@ -274,25 +322,13 @@ export function useSkillManagement({
   };
 
   const importFromSource = (sourceKind: "folder" | "archive") => {
-    const scope: SkillManageScope = selectedWorkspaceId
-      ? "workspace"
-      : "user_global";
-    void runExclusive(async () => {
-      const picked =
-        sourceKind === "folder"
-          ? await pickWorkspaceDirectory()
-          : await pickSkillArchive();
-      if (!picked) return;
-      await executeSkillImport(
-        {
-          sourcePath: picked,
-          scope,
-          workspaceId: selectedWorkspaceId,
-          overwriteConflicts: false,
-        },
-        callbacks,
-      );
-    }, "errors.importSkillFailed");
+    void pickAndImportLocalSkill({
+      sourceKind,
+      workspaceId: selectedWorkspaceId,
+      isBusy: () => busyRef.current,
+      runExclusive,
+      callbacks,
+    });
   };
 
   const syncCanonicalSkill = (skill: SkillEntry) => {
@@ -316,10 +352,11 @@ export function useSkillManagement({
       setPendingUninstall(null);
       return;
     }
+    const force = skill.syncConflicts.length > 0 || !skill.managedByPamu;
     void runExclusive(
       () =>
         executeSkillUninstall(
-          { ...target, skillName: skill.name, force: false },
+          { ...target, skillName: skill.name, force },
           callbacks,
         ),
       "errors.uninstallSkillFailed",

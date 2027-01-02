@@ -12,11 +12,14 @@ import type {
 import { isEqual } from "es-toolkit";
 import { compileSecretFieldPatch } from "@/components/secret-field";
 import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
+import i18n from "@/i18n";
+import { appToast } from "@/state";
 import { parseCostMultiplierInput } from "./costMultiplier";
 import {
   buildProviderConfigFromDraft,
   type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
+  validateEditInstanceDraft,
 } from "./providerFieldSchema";
 import { CLAUDE_MODEL_MAPPING_ENV_KEYS } from "./providerPresets";
 
@@ -69,13 +72,18 @@ export function compileEnvVarPatches(
   return patches;
 }
 
-// Compiles a form draft into a validated UpdateProviderInstanceInput payload for host IPC.
+// Compiles a validated form draft into an UpdateProviderInstanceInput payload for host IPC.
 export function compileUpdateInstanceInput(
   existing: ProviderInstanceConfig,
   draft: ProviderInstanceFormDraft,
 ): UpdateProviderInstanceInput {
   const config = buildProviderConfigFromDraft(existing, draft);
   const parsedMultiplier = parseCostMultiplierInput(draft.costMultiplier);
+  if (!parsedMultiplier.ok) {
+    throw new Error(
+      `Invalid costMultiplier draft value: "${draft.costMultiplier}"`,
+    );
+  }
   return {
     id: existing.id,
     displayName: draft.displayName.trim() || existing.displayName,
@@ -88,9 +96,7 @@ export function compileUpdateInstanceInput(
         : undefined,
     ),
     config,
-    costMultiplierBps: parsedMultiplier.ok
-      ? parsedMultiplier.value
-      : existing.costMultiplierBps,
+    costMultiplierBps: parsedMultiplier.value,
     apiKey:
       existing.providerKind === "antigravity"
         ? compileSecretFieldPatch(draft.apiKey)
@@ -148,8 +154,8 @@ export function isInstanceDraftDirty(
   return false;
 }
 
-// Persists unsaved draft changes before invoking an Antigravity host action (Sign In / Refresh Models);
-// returns false if persistence failed so callers never invoke backend actions with stale config.
+// Validates and persists unsaved draft changes before invoking a host action (Sign In / Refresh Models);
+// returns false if validation or persistence failed so callers never invoke actions with invalid or stale config.
 export async function persistDraftBeforeAction(params: {
   existing: ProviderInstanceConfig;
   draft: ProviderInstanceFormDraft;
@@ -158,6 +164,19 @@ export async function persistDraftBeforeAction(params: {
   ) => Promise<ProviderInstanceConfig | null>;
   onSaved?: (saved: ProviderInstanceConfig) => void;
 }): Promise<boolean> {
+  const acpSource =
+    params.existing.config.providerKind === "acp"
+      ? params.existing.config.source
+      : undefined;
+  const validationError = validateEditInstanceDraft(
+    params.existing.providerKind,
+    params.draft,
+    { acpSource },
+  );
+  if (validationError !== null) {
+    appToast.error(i18n.t(validationError));
+    return false;
+  }
   if (!isInstanceDraftDirty(params.existing, params.draft)) {
     return true;
   }

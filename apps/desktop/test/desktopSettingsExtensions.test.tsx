@@ -17,7 +17,6 @@ import { GeneralSettingsSection } from "@/features/settings/general";
 import {
   buildCustomCaCertSavePayload,
   buildOutboundProxySavePayload,
-  isValidCustomCaCertPath,
   isValidCustomProxyUrl,
 } from "@/features/settings/general/outboundProxySetting";
 import {
@@ -25,7 +24,7 @@ import {
   SettingsSidebar,
 } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
-import i18n from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
 import { appToast, useSettingsStore } from "@/state";
 import {
@@ -437,14 +436,7 @@ describe("desktop settings extensions", () => {
     });
   });
 
-  test("validates custom root CA paths, builds non-destructive patches, and rolls back on invalid PEM failure", async () => {
-    expect(isValidCustomCaCertPath("")).toBe(true);
-    expect(isValidCustomCaCertPath("/etc/ssl/certs/corp-root.pem")).toBe(true);
-    expect(isValidCustomCaCertPath(' "C:\\certs\\corp-root.pem" ')).toBe(true);
-    expect(isValidCustomCaCertPath("relative/corp-root.pem")).toBe(false);
-    expect(isValidCustomCaCertPath("/etc/ssl/bad\npath.pem")).toBe(false);
-    expect(isValidCustomCaCertPath(`/${"a".repeat(1025)}.pem`)).toBe(false);
-
+  test("builds non-destructive custom root CA patches, delegates path validation to Rust, and surfaces backend errors on rollback", async () => {
     const existingProxy = {
       mode: "custom" as const,
       customUrl: "http://127.0.0.1:7890",
@@ -499,24 +491,39 @@ describe("desktop settings extensions", () => {
     });
     expect(cleared.outboundProxy.customCaCertPath).toBeNull();
 
-    // Backend rejection of a corrupt PEM file rolls back the optimistic settings mirror.
+    // Backend rejection of a corrupt/missing PEM path rolls back and exposes the real backend error.
     installTestTransports({
       shell: {
         updateDesktopSettings: async () => {
-          throw createCommandFailure("invalid_settings");
+          throw createCommandFailure(
+            "invalid_settings",
+            "Custom CA certificate file does not exist",
+          );
         },
       },
     });
     const prevCa =
       useSettingsStore.getState().settings.outboundProxy.customCaCertPath;
+    let capturedError: unknown = null;
     expect(
-      await useSettingsStore.getState().setOutboundProxy({
-        mode: "system",
-        customCaCertPath: "/etc/ssl/corrupt.pem",
-      }),
+      await useSettingsStore.getState().setOutboundProxy(
+        {
+          mode: "system",
+          customCaCertPath: "relative/or/corrupt.pem",
+        },
+        {
+          suppressToast: true,
+          onError: (err) => {
+            capturedError = err;
+          },
+        },
+      ),
     ).toBe(false);
     expect(
       useSettingsStore.getState().settings.outboundProxy.customCaCertPath,
     ).toBe(prevCa);
+    expect(extractErrorMessage(capturedError)).toContain(
+      "Custom CA certificate file does not exist",
+    );
   });
 });

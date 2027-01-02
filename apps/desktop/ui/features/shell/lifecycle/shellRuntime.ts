@@ -319,7 +319,9 @@ export function subscribeCliWorkspaceLaunches(
             void openWorkspaceFromCli(pending.path, { queryClient });
           }
         })
-        .catch(() => {});
+        .catch((error: unknown) => {
+          appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
+        });
     }
     return unlisten;
   });

@@ -332,6 +332,8 @@ export function SkillUninstallDialog({
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
+  const showUnmanagedNotice = Boolean(skill && !skill.managedByPamu);
+  const hasConflicts = Boolean(skill && skill.syncConflicts.length > 0);
   return (
     <ConfirmDialog
       open={skill !== null}
@@ -376,8 +378,20 @@ export function SkillUninstallDialog({
         </>
       }
     >
-      {skill && skill.syncConflicts.length > 0 && (
-        <SkillConflictList conflicts={skill.syncConflicts} />
+      {(showUnmanagedNotice || hasConflicts) && (
+        <div className="space-y-3">
+          {showUnmanagedNotice && (
+            <p
+              data-testid="skill-uninstall-unmanaged-warning"
+              className="m-0 rounded-lg bg-surface-recessed px-3 py-2 text-sm text-muted-foreground"
+            >
+              {t("extensions.skills.uninstallDialog.unmanagedNotice")}
+            </p>
+          )}
+          {skill && skill.syncConflicts.length > 0 && (
+            <SkillConflictList conflicts={skill.syncConflicts} />
+          )}
+        </div>
       )}
     </ConfirmDialog>
   );

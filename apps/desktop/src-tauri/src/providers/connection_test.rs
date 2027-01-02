@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use pamu_adapters::api_endpoint::{
     ApiProtocol, ConfiguredApiEndpoint, GeminiApiEndpoint, build_gemini_models_url,
-    build_models_endpoint_url, probe_api_endpoint_connection, probe_gemini_api_connection,
-    validate_api_base_url,
+    build_models_endpoint_url, is_loopback_ollama_endpoint, probe_api_endpoint_connection,
+    probe_gemini_api_connection, validate_api_base_url,
 };
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
@@ -115,24 +115,20 @@ async fn resolve_dry_run_api_key(
 
 /// Executes a read-only zero-token dry-run `GET /models` probe against an unsaved draft config.
 /// Guarantees zero writes to `settings.json` and `secrets.enc` on both success and failure.
+/// Allows an empty API key strictly for loopback Ollama OpenAI-compatible endpoints.
 pub async fn test_provider_connection(
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     input: TestProviderConnectionInput,
 ) -> Result<TestProviderConnectionResult, ProviderInstanceStoreError> {
-    let Some(api_key) = resolve_dry_run_api_key(
+    let resolved_api_key = resolve_dry_run_api_key(
         &settings,
         &secrets,
         input.provider_kind,
         input.instance_id.as_deref(),
         input.credential,
     )
-    .await?
-    else {
-        return Ok(TestProviderConnectionResult::without_http(
-            ProviderConnectionTestStatus::MissingApiKey,
-        ));
-    };
+    .await?;
 
     let base_url_raw = input
         .base_url
@@ -142,13 +138,32 @@ pub async fn test_provider_connection(
         .unwrap_or_else(|| {
             default_base_url_for_dry_run(input.auth_mode, input.api_key_env.as_deref())
         });
-    let Ok(parsed_base) = validate_api_base_url(base_url_raw) else {
+    let parsed_base_res = validate_api_base_url(base_url_raw);
+    let allows_keyless = input.auth_mode == ProviderConnectionAuthMode::OpenAiBearer
+        && parsed_base_res
+            .as_ref()
+            .is_ok_and(is_loopback_ollama_endpoint);
+
+    let api_key = match resolved_api_key {
+        Some(key) => key,
+        None if allows_keyless => Zeroizing::new(String::new()),
+        None => {
+            return Ok(TestProviderConnectionResult::without_http(
+                ProviderConnectionTestStatus::MissingApiKey,
+            ));
+        }
+    };
+    let Ok(parsed_base) = parsed_base_res else {
         return Ok(TestProviderConnectionResult::without_http(
             ProviderConnectionTestStatus::InvalidBaseUrl,
         ));
     };
 
-    let secret_values = vec![(*api_key).clone()];
+    let secret_values = if api_key.is_empty() {
+        Vec::new()
+    } else {
+        vec![(*api_key).clone()]
+    };
     if input.auth_mode == ProviderConnectionAuthMode::GeminiApiKey {
         let models_url = build_gemini_models_url(&parsed_base);
         let endpoint = GeminiApiEndpoint {

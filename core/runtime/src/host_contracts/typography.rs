@@ -50,14 +50,38 @@ const CSS_GENERIC_FAMILIES: &[&str] = &[
     "ui-rounded",
 ];
 
-/// Returns whether a character is permitted inside a custom font-family preference.
-fn is_allowed_font_family_char(ch: char) -> bool {
-    ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.' | '+' | ',')
+/// Returns whether a character is permitted inside one unquoted font-family name.
+fn is_allowed_font_family_name_char(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.' | '+')
+}
+
+/// Strips at most one matching pair of outer `"` or `'` quotes from a trimmed segment,
+/// rejecting unmatched outer quotes or any remaining interior quote characters.
+fn strip_matching_outer_quotes(segment: &str) -> Result<&str, &'static str> {
+    let unquoted = if let Some(inner) = segment.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+    {
+        inner.trim()
+    } else if let Some(inner) = segment
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
+        inner.trim()
+    } else if segment.starts_with(['"', '\'']) || segment.ends_with(['"', '\'']) {
+        return Err("Font family contains unmatched quotes");
+    } else {
+        segment
+    };
+    if unquoted.contains(['"', '\'']) {
+        return Err("Font family contains disallowed interior quotes");
+    }
+    Ok(unquoted)
 }
 
 /// Normalizes and strictly validates an optional custom font-family list.
-/// Blank or whitespace-only inputs normalize to `Ok(None)`; rejects control characters, quotes,
-/// CSS/HTML delimiters, empty comma segments, and inputs exceeding `MAX_FONT_FAMILY_CHARS`.
+/// Blank or whitespace-only inputs normalize to `Ok(None)`; accepts standard CSS stacks with at
+/// most one matching outer quote pair per comma-separated family name while rejecting unmatched or
+/// interior quotes, control characters, CSS/HTML delimiters, empty segments, and inputs exceeding
+/// `MAX_FONT_FAMILY_CHARS`.
 pub fn normalize_and_validate_font_family(
     raw: Option<&str>,
 ) -> Result<Option<String>, &'static str> {
@@ -71,12 +95,13 @@ pub fn normalize_and_validate_font_family(
     if trimmed.chars().count() > MAX_FONT_FAMILY_CHARS {
         return Err("Font family exceeds maximum character length");
     }
-    if !trimmed.chars().all(is_allowed_font_family_char) {
-        return Err("Font family contains disallowed characters");
-    }
     let mut families = Vec::new();
     for segment in trimmed.split(',') {
-        let family = segment.trim();
+        let candidate = segment.trim();
+        let family = strip_matching_outer_quotes(candidate)?;
+        if !family.chars().all(is_allowed_font_family_name_char) {
+            return Err("Font family contains disallowed characters");
+        }
         if family.is_empty() || !family.chars().any(char::is_alphanumeric) {
             return Err("Font family contains an empty or non-alphanumeric entry");
         }

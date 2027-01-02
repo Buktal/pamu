@@ -1499,4 +1499,81 @@ mod connection_test_tests {
             CommandFailureCode::CredentialVaultUnreadable
         );
     }
+
+    /// Verifies dry-run connection testing allows an empty API key strictly for loopback Ollama
+    /// OpenAI-compatible endpoints (sending no Authorization header), while still requiring an
+    /// API key for non-Ollama loopback, LAN/remote Ollama, and non-OpenAI auth modes.
+    #[tokio::test]
+    async fn dry_run_allows_keyless_loopback_ollama_only_and_omits_auth_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+
+        let (ollama_base, ollama_req) =
+            spawn_one_shot_http("200 OK", r#"{"object":"list","data":[{"id":"llama3:8b"}]}"#).await;
+        let ok_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some(format!("{ollama_base}/ollama/v1")),
+                credential: DryRunApiCredential::Inline {
+                    api_key: String::new(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok_res.status, ProviderConnectionTestStatus::Connected);
+        assert_eq!(ok_res.model_count, Some(1));
+        let raw_req = ollama_req.await.unwrap().to_ascii_lowercase();
+        assert!(
+            !raw_req.contains("authorization:"),
+            "keyless loopback Ollama dry-run must omit Authorization header, got: {raw_req}"
+        );
+
+        // Non-Ollama loopback, LAN Ollama, and non-OpenAI auth mode still require an API key.
+        for (auth_mode, base_url) in [
+            (
+                ProviderConnectionAuthMode::OpenAiBearer,
+                "http://127.0.0.1:8080/v1",
+            ),
+            (
+                ProviderConnectionAuthMode::OpenAiBearer,
+                "http://192.168.1.10:11434/v1",
+            ),
+            (
+                ProviderConnectionAuthMode::AnthropicApiKey,
+                "http://127.0.0.1:11434/v1",
+            ),
+        ] {
+            let res = test_provider_connection(
+                Arc::clone(&settings),
+                Arc::clone(&secrets),
+                TestProviderConnectionInput {
+                    provider_kind: ProviderKind::Codex,
+                    instance_id: Some("codex".into()),
+                    auth_mode,
+                    api_key_env: Some("OPENAI_API_KEY".into()),
+                    base_url: Some(base_url.into()),
+                    credential: DryRunApiCredential::Inline {
+                        api_key: String::new(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                res.status,
+                ProviderConnectionTestStatus::MissingApiKey,
+                "expected MissingApiKey for ({auth_mode:?}, {base_url})"
+            );
+        }
+    }
 }

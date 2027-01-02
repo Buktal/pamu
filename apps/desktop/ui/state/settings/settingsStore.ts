@@ -87,6 +87,7 @@ export interface SettingsStoreState {
   ) => Promise<boolean>;
   setOutboundProxy: (
     outboundProxy: OutboundProxySettingsPatch,
+    options?: SettingsPatchOptions,
   ) => Promise<boolean>;
   setComposerSendKey: (composerSendKey: ComposerSendKey) => Promise<boolean>;
   setShortcutOverride: (
@@ -171,11 +172,17 @@ async function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+interface SettingsPatchOptions {
+  onError?: (error: unknown) => void;
+  suppressToast?: boolean;
+}
+
 // Applies a single settings patch optimistically inside an already-queued slot and restores prior state on error.
 async function runSettingsPatch(
   get: () => SettingsStoreState,
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
+  options?: SettingsPatchOptions,
 ): Promise<boolean> {
   const previous = get().settings;
   const optimistic = applySettingsPatch(previous, patch);
@@ -193,7 +200,10 @@ async function runSettingsPatch(
     applyThemePreference(previous.theme);
     applyTypographyPreferences(previous);
     set({ settings: previous });
-    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    options?.onError?.(error);
+    if (!options?.suppressToast) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    }
     return false;
   }
 }
@@ -203,8 +213,11 @@ function commitSettingsPatch(
   get: () => SettingsStoreState,
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
+  options?: SettingsPatchOptions,
 ): Promise<boolean> {
-  return enqueueSettingsMutation(() => runSettingsPatch(get, set, patch));
+  return enqueueSettingsMutation(() =>
+    runSettingsPatch(get, set, patch, options),
+  );
 }
 
 type SettingsStoreSet = StoreApi<SettingsStoreState>["setState"];
@@ -649,8 +662,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { launchAtLogin }),
   setStartMinimizedToTray: (startMinimizedToTray) =>
     commitSettingsPatch(get, set, { startMinimizedToTray }),
-  setOutboundProxy: (outboundProxy) =>
-    commitSettingsPatch(get, set, { outboundProxy }),
+  setOutboundProxy: (outboundProxy, options) =>
+    commitSettingsPatch(get, set, { outboundProxy }, options),
   setComposerSendKey: (composerSendKey) =>
     commitSettingsPatch(get, set, { composerSendKey }),
   setShortcutOverride: (shortcutId, binding) =>

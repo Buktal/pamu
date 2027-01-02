@@ -55,7 +55,6 @@ import {
   formatPullRequestSelectionTriggerLabel,
   type HomeWorktreeSelection,
   MAX_WORKTREE_BRANCH_NAME_CHARS,
-  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "./worktreeCreationModel";
 
@@ -652,11 +651,8 @@ export function HomeWorktreePicker({
   }, [currentBranchLabel, reusableWorktrees, selection, t]);
 
   const selectionInvalid =
-    (selection.mode === "new" &&
-      !validateWorktreeCustomBranchName(selection.branchName).ok) ||
-    (selection.mode === "pr" &&
-      selection.prReference.trim().length > 0 &&
-      !validatePullRequestReferenceInput(selection.prReference).ok);
+    selection.mode === "new" &&
+    !validateWorktreeCustomBranchName(selection.branchName).ok;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

@@ -83,7 +83,7 @@ export const DEFAULT_UI_FONT_STACK =
 export const DEFAULT_CODE_FONT_STACK =
   '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace';
 
-const ALLOWED_FONT_FAMILY_RE = /^[\p{L}\p{N} \-_.+,]+$/u;
+const ALLOWED_FONT_FAMILY_RE = /^[\p{L}\p{N} \-_.+]+$/u;
 const HAS_ALNUM_RE = /[\p{L}\p{N}]/u;
 const CSS_GENERIC_FAMILIES = new Set([
   "serif",
@@ -102,6 +102,18 @@ export type FontFamilyValidationResult =
   | { valid: true; value: string | null }
   | { valid: false; reason: "too_long" | "invalid_chars" };
 
+// Strips at most one matching outer pair of double or single quotes from a font-family segment.
+function unquoteFontFamilySegment(segment: string): string {
+  if (segment.length >= 2) {
+    const first = segment[0];
+    const last = segment[segment.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return segment.slice(1, -1).trim();
+    }
+  }
+  return segment;
+}
+
 // Normalizes and strictly validates a custom font-family input (mirroring `host_contracts/typography.rs`).
 export function normalizeFontFamilyInput(
   raw: string | null | undefined,
@@ -116,13 +128,14 @@ export function normalizeFontFamilyInput(
   if ([...trimmed].length > MAX_FONT_FAMILY_CHARS) {
     return { valid: false, reason: "too_long" };
   }
-  if (!ALLOWED_FONT_FAMILY_RE.test(trimmed)) {
-    return { valid: false, reason: "invalid_chars" };
-  }
   const segments: string[] = [];
   for (const part of trimmed.split(",")) {
-    const family = part.trim();
-    if (!family || !HAS_ALNUM_RE.test(family)) {
+    const family = unquoteFontFamilySegment(part.trim());
+    if (
+      !family ||
+      !ALLOWED_FONT_FAMILY_RE.test(family) ||
+      !HAS_ALNUM_RE.test(family)
+    ) {
       return { valid: false, reason: "invalid_chars" };
     }
     segments.push(family);

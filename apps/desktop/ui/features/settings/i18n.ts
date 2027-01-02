@@ -135,8 +135,6 @@ export const settingsLocale = defineLocaleBundle({
           caCertClearAction: "清除",
           caCertSavedNotice: "自定义根证书已保存并生效。",
           caCertClearedNotice: "已清除自定义根证书。",
-          errorInvalidCaCertPath:
-            "请输入有效的 .pem 证书绝对路径（不含控制字符，不超过 {{max}} 个字符）。",
           errorCaCertApplyFailed:
             "自定义根证书校验失败，请确认文件存在、不超过 2 MB 且为合法 PEM 格式。",
         },
@@ -451,8 +449,6 @@ export const settingsLocale = defineLocaleBundle({
           caCertClearAction: "Clear",
           caCertSavedNotice: "Custom root CA saved and applied.",
           caCertClearedNotice: "Custom root CA cleared.",
-          errorInvalidCaCertPath:
-            "Enter a valid absolute path to a .pem certificate (no control characters, at most {{max}} characters).",
           errorCaCertApplyFailed:
             "Could not load the custom root CA. Verify the file exists, is within 2 MB, and contains valid PEM certificates.",
         },

@@ -3203,4 +3203,175 @@ broken.example.com
         assert_eq!(split_host_port("[::1]"), ("::1", None));
         assert_eq!(split_host_port("[::1"), ("", None));
     }
+
+    /// Verifies GitLab pipeline expansion propagates server/auth errors on `/jobs` and `/bridges`,
+    /// allows 404 fallback on legacy `/bridges`, and emits the originating bridge job when a child
+    /// pipeline's `/jobs` returns 404 or an empty job list so failing children never vanish.
+    #[tokio::test]
+    async fn gitlab_pipeline_expansion_propagates_errors_and_preserves_empty_or_404_child_bridges()
+    {
+        use super::super::gitlab::{
+            cli::{GlabBinaryPolicy, GlabCliRunner, validate_gitlab_host},
+            mr_parse::GitLabPipelineRefJson,
+            pipelines::fetch_gitlab_pipeline_checks,
+        };
+        use crate::pull_requests::PullRequestCheckStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script_js = dir.path().join("fake_glab_pipelines.cjs");
+        let js_body = r#"
+const args = process.argv.slice(2);
+const endpoint = args[args.length - 1] || "";
+const match = endpoint.match(/^projects\/([^/]+)\/pipelines\/(\d+)\/(jobs|bridges)/);
+if (!match) {
+  process.stderr.write("unexpected endpoint: " + endpoint + "\n");
+  process.exit(1);
+}
+const pipeId = Number(match[2]);
+const kind = match[3];
+if (pipeId === 100 && kind === "jobs") {
+  process.stdout.write(JSON.stringify([
+    { id: 1, name: "root-build", stage: "build", status: "success", allow_failure: false }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 100 && kind === "bridges") {
+  process.stdout.write(JSON.stringify([
+    { id: 10, name: "child-404", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 201, project_id: 99 } },
+    { id: 11, name: "child-empty", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 202, project_id: 99 } }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 201 && kind === "jobs") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 202 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 202 && kind === "bridges") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 300 && kind === "jobs") {
+  process.stdout.write(JSON.stringify([
+    { id: 3, name: "legacy-job", stage: "test", status: "success", allow_failure: false }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 300 && kind === "bridges") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 400 && kind === "jobs") {
+  process.stderr.write("HTTP 500 Internal Server Error\n");
+  process.exit(1);
+}
+if (pipeId === 500 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 500 && kind === "bridges") {
+  process.stderr.write("HTTP 502 Bad Gateway\n");
+  process.exit(1);
+}
+if (pipeId === 600 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 600 && kind === "bridges") {
+  process.stdout.write(JSON.stringify([
+    { id: 60, name: "child-500", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 601, project_id: 99 } }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 601 && kind === "jobs") {
+  process.stderr.write("HTTP 500 Internal Server Error\n");
+  process.exit(1);
+}
+process.stderr.write("unhandled pipeline " + pipeId + " " + kind + "\n");
+process.exit(1);
+"#;
+        fs::write(&script_js, js_body).unwrap();
+
+        let js_runtime = pamu_platform::process::find_executable_in_path("node")
+            .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+            .expect("node or bun must be installed in PATH");
+
+        #[cfg(windows)]
+        let stub_bin = {
+            let bin = dir.path().join("glab.cmd");
+            fs::write(
+                &bin,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+                    js_runtime.display(),
+                    script_js.display()
+                ),
+            )
+            .unwrap();
+            bin
+        };
+        #[cfg(not(windows))]
+        let stub_bin = {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = dir.path().join("glab");
+            fs::write(
+                &bin,
+                format!(
+                    "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
+                    js_runtime.display(),
+                    script_js.display()
+                ),
+            )
+            .unwrap();
+            let mut perms = fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&bin, perms).unwrap();
+            bin
+        };
+
+        let runner = Arc::new(GlabCliRunner::new(GlabBinaryPolicy::Custom(stub_bin)));
+        let host = validate_gitlab_host("gitlab.com").unwrap();
+        let make_ref = |id: u64| GitLabPipelineRefJson {
+            id,
+            project_id: Some(42),
+            status: Some("failed".into()),
+            web_url: None,
+        };
+
+        // 1. Child bridge pipelines returning 404 or empty jobs emit their originating failed bridges.
+        let checks = fetch_gitlab_pipeline_checks(&runner, &host, "org%2Frepo", &make_ref(100))
+            .await
+            .unwrap();
+        let names_and_statuses: Vec<(&str, PullRequestCheckStatus)> =
+            checks.iter().map(|c| (c.name.as_str(), c.status)).collect();
+        assert!(names_and_statuses.contains(&("root-build", PullRequestCheckStatus::Success)));
+        assert!(names_and_statuses.contains(&("child-404", PullRequestCheckStatus::Failure)));
+        assert!(names_and_statuses.contains(&("child-empty", PullRequestCheckStatus::Failure)));
+
+        // 2. Legacy GitLab returning 404 on `/bridges` still succeeds with root jobs.
+        let legacy = fetch_gitlab_pipeline_checks(&runner, &host, "org%2Frepo", &make_ref(300))
+            .await
+            .unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].name, "legacy-job");
+
+        // 3. Server errors on root `/jobs`, root `/bridges`, or child `/jobs` propagate instead of swallowing.
+        for failing_pipeline in [400, 500, 600] {
+            let err = fetch_gitlab_pipeline_checks(
+                &runner,
+                &host,
+                "org%2Frepo",
+                &make_ref(failing_pipeline),
+            )
+            .await
+            .expect_err("5xx pipeline API error must propagate fail-fast");
+            assert!(matches!(
+                err,
+                RuntimeError::PullRequest(PullRequestError::CommandFailed(_))
+            ));
+        }
+    }
 }

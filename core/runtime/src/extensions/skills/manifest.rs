@@ -160,8 +160,8 @@ pub(crate) fn load_managed_skills_manifest(path: &Path) -> ManagedSkillsManifest
     }
 }
 
-/// Loads `managed-skills.json` before a mutating skill operation, strictly rejecting any higher
-/// schema version (`version > MANAGED_SKILLS_MANIFEST_VERSION`) without overwriting the file (ADR 0003).
+/// Loads `managed-skills.json` before a mutating skill operation, failing closed on any
+/// unreadable, malformed, or unsupported-version manifest without overwriting disk (ADR 0003).
 pub(crate) fn load_managed_skills_manifest_for_write(
     path: &Path,
 ) -> Result<ManagedSkillsManifest, ExtensionsError> {
@@ -203,7 +203,13 @@ pub(crate) fn load_managed_skills_manifest_for_write(
             }
             Ok(manifest)
         }
-        _ => Ok(ManagedSkillsManifest::default()),
+        Ok(manifest) => Err(ExtensionsError::InvalidConfig(format!(
+            "Unsupported managed skills manifest version {}; expected {}",
+            manifest.version, MANAGED_SKILLS_MANIFEST_VERSION
+        ))),
+        Err(err) => Err(ExtensionsError::InvalidConfig(format!(
+            "Managed skills manifest is malformed and will not be overwritten: {err}"
+        ))),
     }
 }
 

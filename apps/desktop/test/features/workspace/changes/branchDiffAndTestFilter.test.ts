@@ -26,7 +26,6 @@ import {
 import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
 import { GitDiffViewerPane } from "@/features/workspace/changes/GitDiffViewerPane";
 import {
-  createGitBranchDiffStore,
   type GitBranchDiffState,
   useGitBranchDiff,
 } from "@/features/workspace/changes/useGitBranchDiff";
@@ -655,12 +654,100 @@ describe("WorkspaceChangesToolbar compact 240px layout, filter toggle, and empty
   });
 });
 
-describe("createGitBranchDiffStore behavioral matrix", () => {
+// Runs an async callback inside a minimal DOM + React 19 `act` host for hook tests.
+async function withBranchDiffHookHost(
+  run: (root: Root) => Promise<void>,
+): Promise<void> {
+  const ownerDocument = {
+    nodeType: 9,
+    defaultView: null,
+    documentElement: {
+      classList: {
+        contains: () => false,
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const container = {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument,
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    textContent: "",
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLElement;
+
+  const originalActEnv = (globalThis as Record<string, unknown>)
+    .IS_REACT_ACT_ENVIRONMENT;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  let reactRoot: Root | null = null;
+  try {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(globalThis, "document", {
+      value: ownerDocument,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        HTMLIFrameElement: class {},
+        addEventListener() {},
+        removeEventListener() {},
+        document: ownerDocument,
+      },
+      configurable: true,
+      writable: true,
+    });
+    reactRoot = createRoot(container);
+    await run(reactRoot);
+  } finally {
+    try {
+      if (reactRoot) {
+        await act(async () => {
+          reactRoot?.unmount();
+        });
+      }
+    } finally {
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      if (originalDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      }
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT =
+        originalActEnv;
+    }
+  }
+}
+
+describe("useGitBranchDiff behavioral matrix", () => {
   afterEach(() => {
     resetTestTransports();
   });
 
-  test("loads branch_vs_base files, filters test files with selection reconciliation, caches diffs with LRU cap, and ignores stale late responses", async () => {
+  test("loads branch_vs_base files, filters test files with selection reconciliation, and ignores stale late responses", async () => {
     let resolveSlow!: (diff: GitDiffResult) => void;
     let diffCalls = 0;
 
@@ -718,78 +805,103 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
       workspaceId: "ws-branch",
       workspacePath: "/repo/branch",
     });
-    const store = createGitBranchDiffStore(2);
+    const latest: { current: GitBranchDiffState | null } = { current: null };
+    const onState = (state: GitBranchDiffState) => {
+      latest.current = state;
+    };
 
-    // 1. Load with hideTestFiles = false -> selects first entry (`src/app.test.ts`).
-    await store.getState().load(root, false);
-    expect(store.getState().selectedPath).toBe("src/app.test.ts");
-    expect(store.getState().activeDiff?.path).toBe("src/app.test.ts");
-
-    // 2. Toggle hideTestFiles = true -> reconciles selection away from hidden test file onto `src/core.ts`.
-    await store.getState().setHideTestFiles(true);
-    expect(store.getState().selectedPath).toBe("src/core.ts");
-    expect(store.getState().activeDiff?.path).toBe("src/core.ts");
-
-    // 3. Stale late diff response for `src/extra.ts` is discarded when user switches back to cached `src/core.ts`.
-    const slowPromise = store.getState().selectFile("src/extra.ts");
-    await store.getState().selectFile("src/core.ts");
-    resolveSlow({
-      ...SAMPLE_DIFF,
-      path: "src/extra.ts",
-      scope: "branch_vs_base",
-    });
-    await slowPromise;
-    expect(store.getState().selectedPath).toBe("src/core.ts");
-    expect(store.getState().activeDiff?.path).toBe("src/core.ts");
-
-    // 4. Bounded LRU capacity (max 2) never exceeds 2 cached entries.
-    expect(store.getState().diffCacheOrder.length).toBeLessThanOrEqual(2);
-
-    // 5. BranchDiffListSection renders summary bar + hidden test bar cleanly.
-    const sectionHtml = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(
-          TooltipProvider,
-          null,
-          createElement(BranchDiffListSection, {
-            branchDiff: {
-              root: store.getState().root,
-              result: store.getState().result,
-              files,
-              visibleFiles: files.slice(1),
-              hiddenTestCount: 1,
-              loading: false,
-              error: null,
-              selectedPath: "src/core.ts",
-              selectedEntry: files[1] ?? null,
-              activeDiff: store.getState().activeDiff,
-              diffLoading: false,
-              diffError: null,
-              selectFile: () => {},
-              clearSelection: () => {},
-              retryDiff: () => {},
-              refresh: () => {},
-            },
-            fallbackCurrentBranch: "feat/review",
-            commentCountByPath: { "src/core.ts": 1 },
-            onShowTestFiles: () => {},
-            onToggleStageEntry: () => {},
-            onRevealInTree: () => {},
-            onRevealInFileManager: () => {},
-            onCopyRelativePath: () => {},
-            onCopyAbsolutePath: () => {},
+    await withBranchDiffHookHost(async (reactRoot) => {
+      // 1. Load with hideTestFiles = false -> selects first entry (`src/app.test.ts`).
+      await act(async () => {
+        reactRoot.render(
+          createElement(BranchDiffHarness, {
+            root,
+            active: true,
+            hideTestFiles: false,
+            branchSignature: "feat/review:222:msg:main:2:0",
+            onState,
           }),
+        );
+      });
+      expect(latest.current?.selectedPath).toBe("src/app.test.ts");
+      expect(latest.current?.activeDiff?.path).toBe("src/app.test.ts");
+
+      // 2. Toggle hideTestFiles = true -> reconciles selection away from hidden test file onto `src/core.ts`.
+      await act(async () => {
+        reactRoot.render(
+          createElement(BranchDiffHarness, {
+            root,
+            active: true,
+            hideTestFiles: true,
+            branchSignature: "feat/review:222:msg:main:2:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.selectedPath).toBe("src/core.ts");
+      expect(latest.current?.activeDiff?.path).toBe("src/core.ts");
+      expect(latest.current?.hiddenTestCount).toBe(1);
+
+      // 3. Stale late diff response for `src/extra.ts` is discarded when user switches back to `src/core.ts`.
+      const coreEntry = files[1];
+      const extraEntry = files[2];
+      if (!coreEntry || !extraEntry) {
+        throw new Error("Expected core and extra branch-diff entries");
+      }
+      await act(async () => {
+        latest.current?.selectFile(extraEntry);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        latest.current?.selectFile(coreEntry);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      await act(async () => {
+        resolveSlow({
+          ...SAMPLE_DIFF,
+          path: "src/extra.ts",
+          scope: "branch_vs_base",
+        });
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      });
+      expect(latest.current?.selectedPath).toBe("src/core.ts");
+      expect(latest.current?.activeDiff?.path).toBe("src/core.ts");
+
+      // 4. BranchDiffListSection renders summary bar + hidden test bar cleanly.
+      const snapshot = latest.current;
+      if (!snapshot) throw new Error("Expected branchDiff snapshot");
+      const sectionHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(BranchDiffListSection, {
+              branchDiff: snapshot,
+              fallbackCurrentBranch: "feat/review",
+              commentCountByPath: { "src/core.ts": 1 },
+              onShowTestFiles: () => {},
+              onToggleStageEntry: () => {},
+              onRevealInTree: () => {},
+              onRevealInFileManager: () => {},
+              onCopyRelativePath: () => {},
+              onCopyAbsolutePath: () => {},
+            }),
+          ),
         ),
-      ),
-    );
-    expect(sectionHtml).toContain('data-testid="git-branch-diff-summary-bar"');
-    expect(sectionHtml).toContain('data-testid="git-changes-hidden-tests-bar"');
-    expect(sectionHtml).toContain('data-testid="git-change-row-src/core.ts"');
-    expect(sectionHtml).not.toContain(
-      'data-testid="git-row-stage-action-src/core.ts"',
-    );
+      );
+      expect(sectionHtml).toContain(
+        'data-testid="git-branch-diff-summary-bar"',
+      );
+      expect(sectionHtml).toContain(
+        'data-testid="git-changes-hidden-tests-bar"',
+      );
+      expect(sectionHtml).toContain('data-testid="git-change-row-src/core.ts"');
+      expect(sectionHtml).not.toContain(
+        'data-testid="git-row-stage-action-src/core.ts"',
+      );
+    });
   });
 
   test("skips diff fetches when branch diff is unavailable (detached HEAD)", async () => {
@@ -815,17 +927,28 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
       },
     });
 
-    const store = createGitBranchDiffStore();
-    await store.getState().load(
-      createExecutionRootTarget({
-        workspaceId: "ws-detached",
-        workspacePath: "/repo/detached",
-      }),
-      false,
-    );
-    expect(store.getState().result?.reason).toBe("detached_head");
-    expect(store.getState().selectedPath).toBeNull();
-    expect(store.getState().activeDiff).toBeNull();
+    const latest: { current: GitBranchDiffState | null } = { current: null };
+    await withBranchDiffHookHost(async (reactRoot) => {
+      await act(async () => {
+        reactRoot.render(
+          createElement(BranchDiffHarness, {
+            root: createExecutionRootTarget({
+              workspaceId: "ws-detached",
+              workspacePath: "/repo/detached",
+            }),
+            active: true,
+            branchSignature: "detached:000",
+            onState: (state) => {
+              latest.current = state;
+            },
+          }),
+        );
+      });
+    });
+
+    expect(latest.current?.result?.reason).toBe("detached_head");
+    expect(latest.current?.selectedPath).toBeNull();
+    expect(latest.current?.activeDiff).toBeNull();
     expect(diffCalls).toBe(0);
   });
 
@@ -890,61 +1013,15 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
       },
     });
 
-    const ownerDocument = {
-      nodeType: 9,
-      defaultView: null,
-      addEventListener() {},
-      removeEventListener() {},
-    };
-    const container = {
-      nodeType: 1,
-      tagName: "DIV",
-      nodeName: "DIV",
-      ownerDocument,
-      childNodes: [],
-      firstChild: null,
-      lastChild: null,
-      textContent: "",
-      appendChild() {},
-      removeChild() {},
-      insertBefore() {},
-      addEventListener() {},
-      removeEventListener() {},
-    } as unknown as HTMLElement;
-
     const latest: { current: GitBranchDiffState | null } = { current: null };
     const onState = (state: GitBranchDiffState) => {
       latest.current = state;
     };
 
-    const originalActEnv = (globalThis as Record<string, unknown>)
-      .IS_REACT_ACT_ENVIRONMENT;
-    const originalWindow = globalThis.window;
-    const originalDocument = globalThis.document;
-    let reactRoot: Root | null = null;
-    try {
-      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-      Object.defineProperty(globalThis, "document", {
-        value: ownerDocument,
-        configurable: true,
-        writable: true,
-      });
-      Object.defineProperty(globalThis, "window", {
-        value: {
-          event: undefined,
-          HTMLIFrameElement: class {},
-          addEventListener() {},
-          removeEventListener() {},
-          document: ownerDocument,
-        },
-        configurable: true,
-        writable: true,
-      });
-
-      reactRoot = createRoot(container);
+    await withBranchDiffHookHost(async (reactRoot) => {
       // 1. Activate Branch vs Base on rootA -> loads 3 files.
       await act(async () => {
-        reactRoot?.render(
+        reactRoot.render(
           createElement(BranchDiffHarness, {
             root: rootA,
             active: true,
@@ -958,7 +1035,7 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
 
       // 2. Deactivate on same root & branch -> keeps cached count cleanly.
       await act(async () => {
-        reactRoot?.render(
+        reactRoot.render(
           createElement(BranchDiffHarness, {
             root: rootA,
             active: false,
@@ -971,7 +1048,7 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
 
       // 3. Switch to rootB while STILL inactive -> resets immediately (no leaked count from rootA).
       await act(async () => {
-        reactRoot?.render(
+        reactRoot.render(
           createElement(BranchDiffHarness, {
             root: rootB,
             active: false,
@@ -986,7 +1063,7 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
 
       // 4. Activate on rootB -> loads 2 files; then switch branch while inactive -> resets immediately.
       await act(async () => {
-        reactRoot?.render(
+        reactRoot.render(
           createElement(BranchDiffHarness, {
             root: rootB,
             active: true,
@@ -999,7 +1076,7 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
       expect(latest.current?.files).toHaveLength(2);
 
       await act(async () => {
-        reactRoot?.render(
+        reactRoot.render(
           createElement(BranchDiffHarness, {
             root: rootB,
             active: false,
@@ -1011,50 +1088,23 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
       expect(latest.current?.root).toBeNull();
       expect(latest.current?.result).toBeNull();
       expect(latest.current?.files).toHaveLength(0);
-    } finally {
-      try {
-        if (reactRoot) {
-          await act(async () => {
-            reactRoot?.unmount();
-          });
-        }
-      } finally {
-        if (originalWindow === undefined) {
-          Reflect.deleteProperty(globalThis, "window");
-        } else {
-          Object.defineProperty(globalThis, "window", {
-            value: originalWindow,
-            configurable: true,
-            writable: true,
-          });
-        }
-        if (originalDocument === undefined) {
-          Reflect.deleteProperty(globalThis, "document");
-        } else {
-          Object.defineProperty(globalThis, "document", {
-            value: originalDocument,
-            configurable: true,
-            writable: true,
-          });
-        }
-        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT =
-          originalActEnv;
-      }
-    }
+    });
   });
 });
 
 function BranchDiffHarness(props: {
   root: ReturnType<typeof createExecutionRootTarget> | null;
   active: boolean;
+  hideTestFiles?: boolean;
+  refreshNonce?: number;
   branchSignature: string;
   onState: (state: GitBranchDiffState) => void;
 }) {
   const state = useGitBranchDiff(
     props.root,
     props.active,
-    false,
-    0,
+    props.hideTestFiles ?? false,
+    props.refreshNonce ?? 0,
     props.branchSignature,
   );
   props.onState(state);

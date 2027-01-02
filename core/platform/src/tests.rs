@@ -2094,6 +2094,21 @@ w7iyKU0=\n\
         let term_dirs: Vec<PathBuf> = std::env::split_paths(&term_merged).collect();
         assert_eq!(term_dirs[0], PathBuf::from("/tmp/custom-venv/bin"));
         assert_eq!(term_dirs[1], PathBuf::from("/opt/homebrew/bin"));
+
+        // Non-cert changes (PATH / SSH_AUTH_SOCK) do not trigger TLS HTTP pool rebuilds.
+        let base = LoginShellEnvSnapshot::default();
+        let path_only = LoginShellEnvSnapshot {
+            path: Some("/opt/homebrew/bin".into()),
+            ssh_auth_sock: Some("/tmp/agent.sock".into()),
+            ..LoginShellEnvSnapshot::default()
+        };
+        assert!(!base.tls_certs_differ(&path_only));
+        let with_cert = LoginShellEnvSnapshot {
+            ssl_cert_file: Some("/etc/ssl/corp.pem".into()),
+            ..path_only.clone()
+        };
+        assert!(path_only.tls_certs_differ(&with_cert));
+        assert!(!with_cert.tls_certs_differ(&with_cert));
     }
 
     /// Verifies bounded login-shell env capture handles banner noise, closes stdin to prevent

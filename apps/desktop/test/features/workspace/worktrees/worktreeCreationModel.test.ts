@@ -29,7 +29,6 @@ import {
   isThreadWorktreeMissing,
   isWorktreeToggleEligible,
   type PendingWorktreeCreationState,
-  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation/worktreeCreationModel";
 import { useWorkbenchSyncStore } from "@/state";
@@ -485,61 +484,41 @@ describe("worktree handoffs in workbenchSyncStore", () => {
     expect(creationCalls).toBe(2);
   });
 
-  test("validates and formats PR / MR shorthand and full GitHub/GitLab URLs and guards PR checkout submission", async () => {
-    expect(validatePullRequestReferenceInput("#123")).toEqual({
-      ok: true,
-      reference: "#123",
-      kind: "github",
-      number: 123,
-    });
-    expect(validatePullRequestReferenceInput("!45")).toEqual({
-      ok: true,
-      reference: "!45",
-      kind: "gitlab",
-      number: 45,
-    });
-    expect(validatePullRequestReferenceInput("77")).toEqual({
-      ok: true,
-      reference: "77",
-      kind: "number",
-      number: 77,
-    });
-    expect(
-      validatePullRequestReferenceInput(
-        "https://github.com/org/repo/pull/88/files#diff-1",
-      ),
-    ).toMatchObject({ ok: true, kind: "github", number: 88 });
-    expect(
-      validatePullRequestReferenceInput(
-        "https://gitlab.corp.internal:8443/team/sub/deep/repo/-/merge_requests/91/diffs",
-      ),
-    ).toMatchObject({ ok: true, kind: "gitlab", number: 91 });
-    expect(validatePullRequestReferenceInput("")).toEqual({
-      ok: false,
-      reason: "empty",
-    });
-    for (const invalid of [
-      "#0",
-      "!0",
-      "0",
-      "https://github.com/org/repo/issues/12",
-      "https://user:pass@github.com/org/repo/pull/12",
-      "ftp://github.com/org/repo/pull/12",
-      "not a pr ref",
-    ]) {
-      expect(validatePullRequestReferenceInput(invalid)).toEqual({
-        ok: false,
-        reason: "invalid",
-      });
-    }
-
+  test("formats PR / MR trigger badges without blocking submission and leaves reference parsing to Rust", async () => {
     expect(formatPullRequestSelectionTriggerLabel("#123")).toBe("PR #123");
     expect(formatPullRequestSelectionTriggerLabel("!45")).toBe("MR !45");
+    expect(formatPullRequestSelectionTriggerLabel("77")).toBe("#77");
     expect(
       formatPullRequestSelectionTriggerLabel(
-        "https://gitlab.com/team/sub/repo/-/merge_requests/9",
+        "https://github.com/org/repo/pull/88/files#diff-1",
+      ),
+    ).toBe("PR #88");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://github.com/pull/repo/pull/42",
+      ),
+    ).toBe("PR #42");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://github.com/org/pull/pull/99",
+      ),
+    ).toBe("PR #99");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://gitlab.corp.internal:8443/team/sub/deep/repo/-/merge_requests/91/diffs",
+      ),
+    ).toBe("MR !91");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://gitlab.com/team/sub/repo/merge_requests/9",
       ),
     ).toBe("MR !9");
+    expect(formatPullRequestSelectionTriggerLabel("#9007199254740993")).toBe(
+      "PR #9007199254740993",
+    );
+    expect(formatPullRequestSelectionTriggerLabel("custom-ref-text")).toBe(
+      "custom-ref-text",
+    );
     expect(formatPullRequestSelectionTriggerLabel("   ")).toBeNull();
     expect(
       buildThreadWorktreeStrategy({
@@ -555,7 +534,8 @@ describe("worktree handoffs in workbenchSyncStore", () => {
     const errors: Array<string | null> = [];
     const workspace = makeWorkspace();
 
-    const invalidOk = await executeHomePrCheckoutSubmission({
+    // Blank PR reference is blocked locally with required message.
+    const emptyOk = await executeHomePrCheckoutSubmission({
       activeWorkspace: workspace,
       hasDraft: false,
       draft: "",
@@ -564,7 +544,7 @@ describe("worktree handoffs in workbenchSyncStore", () => {
       permissionMode: "ask",
       modelId: null,
       reasoningEffort: null,
-      prReference: "bad-ref",
+      prReference: "   ",
       guard,
       editorHandle: null,
       onStartNewWorktreeCreation: (req) => launched.push(req),
@@ -572,13 +552,15 @@ describe("worktree handoffs in workbenchSyncStore", () => {
       setIsSubmitting: () => {},
       messages: {
         prReferenceRequired: "required",
-        prReferenceInvalid: "invalid",
       },
     });
-    expect(invalidOk).toBe(false);
-    expect(errors).toEqual(["invalid"]);
+    expect(emptyOk).toBe(false);
+    expect(errors).toEqual(["required"]);
     expect(launched).toHaveLength(0);
 
+    // Non-empty references (including >512-char URLs or unparsed strings) pass trimmed straight to Rust.
+    const longUrl = `https://gitlab.corp.internal/${"sub/".repeat(160)}repo/-/merge_requests/45`;
+    expect(longUrl.length).toBeGreaterThan(512);
     const validOk = await executeHomePrCheckoutSubmission({
       activeWorkspace: workspace,
       hasDraft: false,
@@ -588,7 +570,7 @@ describe("worktree handoffs in workbenchSyncStore", () => {
       permissionMode: "ask",
       modelId: null,
       reasoningEffort: null,
-      prReference: " !45 ",
+      prReference: ` ${longUrl} `,
       guard,
       editorHandle: null,
       onStartNewWorktreeCreation: (req) => launched.push(req),
@@ -596,13 +578,12 @@ describe("worktree handoffs in workbenchSyncStore", () => {
       setIsSubmitting: () => {},
       messages: {
         prReferenceRequired: "required",
-        prReferenceInvalid: "invalid",
       },
     });
     expect(validOk).toBe(true);
     expect(launched).toEqual([
       expect.objectContaining({
-        prReference: "!45",
+        prReference: longUrl,
         hasDraft: false,
         promptText: "",
       }),

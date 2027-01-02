@@ -103,31 +103,41 @@ fn classify_porcelain_v2_z_carry_blockers(raw: &[u8]) -> Option<CarryStatusBlock
     dirty_submodule.then_some(CarryStatusBlocker::DirtySubmodule)
 }
 
-/// Copies `source_index` to `temp_index` preserving mtime for racy-git detection.
-fn copy_index_preserving_mtime(source_index: &Path, temp_index: &Path) -> bool {
-    let Ok(meta) = fs::metadata(source_index) else {
-        return false;
+/// Copies `source_index` to `temp_index` with best-effort mtime preservation for racy-git
+/// detection. Returns `Ok(false)` only when `source_index` does not exist; propagates real I/O
+/// errors fail-fast instead of silently discarding staged changes.
+pub(super) fn copy_index_preserving_mtime(
+    source_index: &Path,
+    temp_index: &Path,
+) -> Result<bool, RuntimeError> {
+    let meta = match fs::metadata(source_index) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => {
+            return Err(RuntimeError::Git(GitError::CommandFailed(format!(
+                "failed to inspect source git index: {err}"
+            ))));
+        }
     };
     if !meta.is_file() {
-        return false;
+        return Err(RuntimeError::Git(GitError::CommandFailed(
+            "source git index is not a regular file".into(),
+        )));
     }
-    let Ok(mtime) = meta.modified() else {
-        return false;
-    };
-    if fs::copy(source_index, temp_index).is_err() {
+    let mtime = meta.modified().ok();
+    if let Err(err) = fs::copy(source_index, temp_index) {
         let _ = fs::remove_file(temp_index);
-        return false;
+        return Err(RuntimeError::Git(GitError::CommandFailed(format!(
+            "failed to copy source git index: {err}"
+        ))));
     }
-    let mtime_ok = fs::OpenOptions::new()
-        .write(true)
-        .open(temp_index)
-        .and_then(|file| file.set_modified(mtime))
-        .is_ok();
-    if !mtime_ok {
-        let _ = fs::remove_file(temp_index);
-        return false;
+    if let Some(mtime) = mtime {
+        let _ = fs::OpenOptions::new()
+            .write(true)
+            .open(temp_index)
+            .and_then(|file| file.set_modified(mtime));
     }
-    true
+    Ok(true)
 }
 
 /// Checks whether sparse checkout is enabled in `source` without spawning when absent.
@@ -306,9 +316,9 @@ fn capture_carry_plan_blocking(
         ("GIT_INDEX_FILE", temp_index_str.as_str()),
     ];
 
-    // Step 1: copy source `.git/index` preserving mtime (or seed from HEAD) and write `staged_tree`.
+    // Step 1: copy source `.git/index` preserving mtime (or seed from HEAD when index is absent) and write `staged_tree`.
     let source_index = source.git_dir.join("index");
-    if !copy_index_preserving_mtime(&source_index, &temp_index) {
+    if !copy_index_preserving_mtime(&source_index, &temp_index)? {
         let mut seed_args = INDEX_ISOLATION_ARGS.to_vec();
         seed_args.extend(["read-tree", &head_oid]);
         let seeded = cli.run(

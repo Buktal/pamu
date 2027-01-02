@@ -9,9 +9,7 @@ use std::{
 };
 
 use pamu_platform::{
-    fs_atomic::{
-        BoundedFileReadError, TempDir, create_ephemeral_temp_dir, read_bounded_regular_file,
-    },
+    fs_atomic::{TempDir, create_ephemeral_temp_dir},
     paths::{
         LocalPathError, is_symlink_or_name_surrogate, is_within_canonical_root,
         resolve_local_canonical_path,
@@ -25,10 +23,8 @@ use super::{
     hash::hash_skill_directory, parse_skill_frontmatter,
 };
 
-/// Maximum `SKILL.md` bytes read during frontmatter validation (64 KiB).
-pub(crate) const MAX_SKILL_MD_VALIDATE_BYTES: u64 = 64 * 1024;
-/// Maximum character length allowed for a canonical skill folder slug.
-const MAX_SKILL_SLUG_CHARS: usize = 64;
+/// Maximum OS filename UTF-8 byte length allowed for a canonical skill folder slug.
+const MAX_SKILL_SLUG_BYTES: usize = 255;
 /// Maximum central-directory entries inspected in a single `.zip` archive to prevent zip-entry DoS.
 const MAX_ZIP_CENTRAL_DIR_ENTRIES: usize = 10_000;
 
@@ -97,30 +93,40 @@ pub(crate) fn validate_skill_slug(raw: &str) -> Result<String, ExtensionsError> 
         || trimmed == "."
         || trimmed == ".."
         || trimmed.starts_with('.')
-        || trimmed.len() > MAX_SKILL_SLUG_CHARS
+        || trimmed.len() > MAX_SKILL_SLUG_BYTES
         || trimmed.contains(['/', '\\', '\0'])
         || trimmed.chars().any(char::is_control)
+        || is_windows_reserved_slug(trimmed)
     {
         return Err(ExtensionsError::SkillUnsafePath(
             "Skill folder slug contains invalid path characters".into(),
         ));
     }
-    let sanitized = sanitize_filename::sanitize(trimmed);
-    if sanitized != trimmed || is_windows_reserved_slug(&sanitized) {
-        return Err(ExtensionsError::SkillUnsafePath(
-            "Skill folder slug is not a safe directory name".into(),
-        ));
+    Ok(trimmed.to_string())
+}
+
+/// Truncates `text` to at most `max_bytes` UTF-8 bytes without splitting a multi-byte scalar.
+fn truncate_utf8_bytes(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
     }
-    Ok(sanitized)
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// Derives a safe canonical directory slug from a skill's parsed frontmatter name or source stem.
-fn derive_skill_slug(raw_name: &str, fallback_stem: &str) -> Result<String, ExtensionsError> {
+pub(crate) fn derive_skill_slug(
+    raw_name: &str,
+    fallback_stem: &str,
+) -> Result<String, ExtensionsError> {
     for candidate in [raw_name, fallback_stem] {
         let collapsed = candidate.split_whitespace().collect::<Vec<_>>().join("-");
         let cleaned = sanitize_filename::sanitize(&collapsed);
         let stripped = cleaned.trim_start_matches('.').trim();
-        let bounded: String = stripped.chars().take(MAX_SKILL_SLUG_CHARS).collect();
+        let bounded = truncate_utf8_bytes(stripped, MAX_SKILL_SLUG_BYTES);
         let trimmed = bounded.trim_end_matches(['.', ' ']);
         if !trimmed.is_empty()
             && trimmed != "."
@@ -343,6 +349,7 @@ pub(crate) struct ValidatedZipEntry {
     pub(crate) segments: Vec<String>,
     pub(crate) is_dir: bool,
     pub(crate) is_symlink: bool,
+    pub(crate) enclosed_ok: bool,
     pub(crate) declared_size: u64,
 }
 
@@ -443,7 +450,9 @@ fn preflight_zip_entries(
         let raw_name = entry.name().map_err(|err| {
             ExtensionsError::SkillPackageInvalid(format!("Invalid UTF-8 .zip entry name: {err}"))
         })?;
-        let segments = parse_safe_zip_segments(raw_name.as_ref(), entry.enclosed_name().is_some())?;
+        let enclosed_ok = entry.enclosed_name().is_some();
+        let segments =
+            parse_safe_zip_segments(raw_name.as_ref(), !reject_symlinks_globally || enclosed_ok)?;
         if segments.is_empty() {
             continue;
         }
@@ -452,13 +461,14 @@ fn preflight_zip_entries(
             segments,
             is_dir: entry.is_dir(),
             is_symlink,
+            enclosed_ok,
             declared_size: entry.size(),
         });
     }
     Ok(entries)
 }
 
-/// Splits and validates a zip entry path, rejecting absolute paths, drive letters, `..`, and NUL.
+/// Splits and validates a zip entry path, rejecting absolute paths, `..` traversal, and NUL.
 fn parse_safe_zip_segments(
     raw_name: &str,
     enclosed_ok: bool,
@@ -477,9 +487,9 @@ fn parse_safe_zip_segments(
         if part.is_empty() || part == "." {
             continue;
         }
-        if part == ".." || part.contains(':') || part.chars().any(char::is_control) {
+        if part == ".." {
             return Err(ExtensionsError::SkillUnsafePath(format!(
-                "Path traversal or unsafe segment in skill archive: {raw_name}"
+                "Path traversal segment in skill archive: {raw_name}"
             )));
         }
         segments.push(part.to_string());
@@ -522,6 +532,15 @@ fn validate_zip_tree_bounds(
         };
         if rel.is_empty() {
             continue;
+        }
+        if !entry.enclosed_ok
+            || rel
+                .iter()
+                .any(|seg| seg.contains(':') || seg.chars().any(char::is_control))
+        {
+            return Err(ExtensionsError::SkillUnsafePath(
+                "Skill archive contains an unsafe filename character".into(),
+            ));
         }
         if entry.is_symlink {
             return Err(ExtensionsError::SkillUnsafePath(
@@ -624,34 +643,33 @@ pub(crate) fn is_skill_md_name(name: &str) -> bool {
     }
 }
 
-/// Reads and parses `SKILL.md` inside `skill_dir` without following symlinks or exceeding the
-/// bounded 64 KiB validation cap, returning the parsed frontmatter display name.
+/// Reads a bounded 64 KiB UTF-8-safe prefix from a regular non-symlink `SKILL.md` inside
+/// `skill_dir`, returning the parsed frontmatter display name.
 pub(crate) fn read_validated_skill_name(
     skill_dir: &Path,
     fallback_name: &str,
 ) -> Result<String, ExtensionsError> {
     let skill_md_path = skill_dir.join("SKILL.md");
-    let raw =
-        read_bounded_regular_file(&skill_md_path, MAX_SKILL_MD_VALIDATE_BYTES).map_err(|err| {
-            match err {
-                BoundedFileReadError::NotRegularFile => ExtensionsError::SkillUnsafePath(
-                    "SKILL.md must be a regular non-symlink file".into(),
-                ),
-                BoundedFileReadError::TooLarge => ExtensionsError::SkillPackageInvalid(
-                    "SKILL.md exceeds the 64 KiB metadata validation cap".into(),
-                ),
-                BoundedFileReadError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
-                    ExtensionsError::SkillPackageInvalid(
-                        "Skill package is missing a root SKILL.md".into(),
-                    )
-                }
-                BoundedFileReadError::Io(io_err) => {
-                    ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {io_err}"))
-                }
-            }
-        })?;
-    let content = String::from_utf8(raw).map_err(|_| {
-        ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
+    let meta = fs::symlink_metadata(&skill_md_path).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            ExtensionsError::SkillPackageInvalid("Skill package is missing a root SKILL.md".into())
+        } else {
+            ExtensionsError::SkillPackageInvalid(format!("Cannot inspect SKILL.md: {err}"))
+        }
+    })?;
+    if is_symlink_or_name_surrogate(&skill_md_path, &meta).unwrap_or(true) || !meta.is_file() {
+        return Err(ExtensionsError::SkillUnsafePath(
+            "SKILL.md must be a regular non-symlink file".into(),
+        ));
+    }
+    let content = super::frontmatter::read_skill_file(&skill_md_path).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            ExtensionsError::SkillPackageInvalid("Skill package is missing a root SKILL.md".into())
+        } else if err.kind() == io::ErrorKind::InvalidData {
+            ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
+        } else {
+            ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {err}"))
+        }
     })?;
     let parsed = parse_skill_frontmatter(&content, fallback_name)
         .map_err(ExtensionsError::SkillPackageInvalid)?;

@@ -337,7 +337,7 @@ export function RemoteSkillInstallDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !busy) onClose();
+        if (!nextOpen) onClose();
       }}
     >
       <AppDialogContent
@@ -405,7 +405,6 @@ export function RemoteSkillInstallDialog({
               type="button"
               variant="outline"
               size="lg"
-              disabled={busy}
               data-testid="remote-skill-repo-cancel"
               onClick={onClose}
             >

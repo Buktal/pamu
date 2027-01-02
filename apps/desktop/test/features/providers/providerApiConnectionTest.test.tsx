@@ -29,6 +29,7 @@ import {
   type EnvVarDraftRow,
 } from "@/features/providers/config/providerFieldSchema";
 import {
+  isLoopbackOllamaBaseUrl,
   isValidApiBaseUrl,
   validateApiCredentialsDraft,
 } from "@/features/providers/config/providerPresets";
@@ -146,6 +147,77 @@ describe("API credential validation and endpoint URL checks", () => {
       }),
     ];
     expect(validateApiCredentialsDraft("claude", validStoredKey)).toBeNull();
+  });
+
+  test("allows keyless save and dry-run test for local loopback Ollama URLs while requiring keys elsewhere", () => {
+    for (const localOllamaUrl of [
+      "http://127.0.0.1:11434/v1",
+      "http://localhost:11434/v1",
+      "http://[::1]:11434/v1",
+      "http://127.0.0.1:11434",
+    ]) {
+      expect(isLoopbackOllamaBaseUrl(localOllamaUrl)).toBe(true);
+      const rows = [
+        makeRow({
+          rowId: "ollama-url",
+          name: "OPENAI_BASE_URL",
+          sensitive: false,
+          value: localOllamaUrl,
+        }),
+      ];
+      expect(validateApiCredentialsDraft("codex", rows)).toBeNull();
+      expect(validateApiCredentialsDraft("opencode", rows)).toBeNull();
+
+      const codexInstance: ProviderInstanceConfig = {
+        ...makeClaudeInstance(),
+        id: "codex-ollama",
+        providerKind: "codex",
+        displayName: "Codex Local",
+        config: {
+          providerKind: "codex",
+          binaryPath: null,
+          homePath: null,
+          shadowHomePath: null,
+          customModels: [],
+        },
+      };
+      expect(
+        buildDryRunConnectionTestInput({ instance: codexInstance, rows }),
+      ).toEqual({
+        ok: true,
+        input: {
+          providerKind: "codex",
+          instanceId: "codex-ollama",
+          authMode: "openai_bearer",
+          apiKeyEnv: "OPENAI_API_KEY",
+          baseUrl: localOllamaUrl,
+          credential: {
+            kind: "inline",
+            apiKey: "",
+          },
+        },
+      });
+    }
+
+    for (const nonKeylessUrl of [
+      "http://127.0.0.1:8080/v1",
+      "http://192.168.1.50:11434/v1",
+      "http://127.example.com:11434/v1",
+      "https://api.openai.com/v1",
+    ]) {
+      expect(isLoopbackOllamaBaseUrl(nonKeylessUrl)).toBe(false);
+      const rows = [
+        makeRow({
+          rowId: "remote-url",
+          name: "OPENAI_BASE_URL",
+          sensitive: false,
+          value: nonKeylessUrl,
+        }),
+      ];
+      expect(validateApiCredentialsDraft("codex", rows)).toBe(
+        "missing_api_key",
+      );
+    }
   });
 });
 

@@ -11,6 +11,8 @@ import type {
   SyncSkillRequest,
   UninstallSkillRequest,
 } from "@pamu/contracts";
+import { act, createElement, type ReactElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
@@ -31,8 +33,127 @@ import {
   executeSkillSync,
   executeSkillUninstall,
   resolveSkillMutationTarget,
+  useSkillManagement,
 } from "@/features/extensions/skills/useSkillManagement";
 import i18n from "@/i18n";
+
+// Runs an async callback inside a minimal DOM + React 19 `act` host for hook tests.
+async function withHookHost(run: (root: Root) => Promise<void>): Promise<void> {
+  const ownerDocument = {
+    nodeType: 9,
+    defaultView: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const container = {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument,
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    textContent: "",
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLElement;
+  const originalActEnv = (globalThis as Record<string, unknown>)
+    .IS_REACT_ACT_ENVIRONMENT;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  let root: Root | null = null;
+  try {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    Object.defineProperty(globalThis, "document", {
+      value: ownerDocument,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        HTMLIFrameElement: class {},
+        addEventListener() {},
+        removeEventListener() {},
+        document: ownerDocument,
+      },
+      configurable: true,
+      writable: true,
+    });
+    root = createRoot(container);
+    await run(root);
+  } finally {
+    try {
+      if (root) {
+        await act(async () => {
+          root?.unmount();
+        });
+      }
+    } finally {
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      if (originalDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      }
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT =
+        originalActEnv;
+    }
+  }
+}
+
+function SkillManagementHarness(props: {
+  selectedWorkspaceId: string | null;
+  refresh: () => Promise<unknown>;
+  onChange: (value: ReturnType<typeof useSkillManagement>) => void;
+}) {
+  const state = useSkillManagement({
+    selectedWorkspaceId: props.selectedWorkspaceId,
+    refresh: props.refresh,
+  });
+  props.onChange(state);
+  return null;
+}
+
+// Finds the first React element in a tree matching `data-testid`.
+function findElementByTestId(
+  node: ReactNode,
+  testId: string,
+): ReactElement<Record<string, unknown>> | null {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElementByTestId(child, testId);
+      if (found) return found;
+    }
+    return null;
+  }
+  if ("props" in node && node.props && typeof node.props === "object") {
+    const props = node.props as Record<string, unknown>;
+    if (props["data-testid"] === testId) {
+      return node as ReactElement<Record<string, unknown>>;
+    }
+    if ("children" in props) {
+      return findElementByTestId(props.children as ReactNode, testId);
+    }
+  }
+  return null;
+}
 
 afterEach(async () => {
   resetAppStateForTests();
@@ -489,4 +610,288 @@ describe("canonical skill management flows", () => {
     );
     expect(closedDialogHtml).toBe("");
   });
+
+  test("allows dismissing RemoteSkillInstallDialog while busy and keeps Cancel enabled while disabling Submit", () => {
+    let closeCalls = 0;
+    const captured: {
+      current: ReactElement<Record<string, unknown>> | null;
+    } = { current: null };
+    const dialogProps: Parameters<typeof RemoteSkillInstallDialog>[0] = {
+      mode: "repository",
+      onModeChange: () => {},
+      targetScopeLabel: "Global",
+      busy: true,
+      onClose: () => {
+        closeCalls += 1;
+      },
+      onInstallDirectoryItem: () => {},
+      onInstallRepository: () => {},
+    };
+    renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CaptureRemoteDialog dialogProps={dialogProps} captured={captured} />
+      </I18nextProvider>,
+    );
+    expect(captured.current).not.toBeNull();
+    const onOpenChange = captured.current?.props.onOpenChange as
+      | ((open: boolean) => void)
+      | undefined;
+    onOpenChange?.(false);
+    expect(closeCalls).toBe(1);
+
+    const cancelButton = findElementByTestId(
+      captured.current,
+      "remote-skill-repo-cancel",
+    );
+    const submitButton = findElementByTestId(
+      captured.current,
+      "remote-skill-repo-submit",
+    );
+    expect(cancelButton).not.toBeNull();
+    expect(cancelButton?.props.disabled).toBeUndefined();
+    expect(submitButton?.props.disabled).toBe(true);
+  });
+
+  test("renders unmanaged-canonical warning alongside sync conflicts in SkillUninstallDialog", async () => {
+    await i18n.changeLanguage("en-US");
+    const unmanagedSkill = makeCanonicalSkill({
+      managedByPamu: false,
+      syncConflicts: [
+        {
+          providerId: "claude",
+          displayPath: ".claude/skills/deploy",
+          reason: "locally_modified",
+        },
+      ],
+    });
+    const captured: {
+      current: ReactElement<Record<string, unknown>> | null;
+    } = { current: null };
+    renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CaptureUninstallDialog skill={unmanagedSkill} captured={captured} />
+      </I18nextProvider>,
+    );
+    const bodyHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        {captured.current?.props.children as ReactNode}
+      </I18nextProvider>,
+    );
+    expect(bodyHtml).toContain(
+      'data-testid="skill-uninstall-unmanaged-warning"',
+    );
+    expect(bodyHtml).toContain('data-testid="skill-conflict-list"');
+    expect(bodyHtml).toContain(".claude/skills/deploy");
+
+    renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CaptureUninstallDialog
+          skill={makeCanonicalSkill({ managedByPamu: true })}
+          captured={captured}
+        />
+      </I18nextProvider>,
+    );
+    const managedCleanBodyHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        {captured.current?.props.children as ReactNode}
+      </I18nextProvider>,
+    );
+    expect(managedCleanBodyHtml).toBe("");
+  });
+
+  test("does not hold busy across OS file pickers and uses single-confirmation force for known unmanaged/conflicting uninstalls", async () => {
+    let resolvePicker!: (path: string | null) => void;
+    let resolveImport!: () => void;
+    const uninstallCalls: UninstallSkillRequest[] = [];
+    let forceConflictOnNextClean = false;
+
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: () =>
+          new Promise<string | null>((resolve) => {
+            resolvePicker = resolve;
+          }),
+        pickSkillArchive: async () => {
+          throw new Error("picker unavailable");
+        },
+      },
+      agent: {
+        importLocalSkill: async (req) => {
+          await new Promise<void>((resolve) => {
+            resolveImport = resolve;
+          });
+          return {
+            status: "applied",
+            skillSlug: "picked-skill",
+            skillName: "picked-skill",
+            scope: req.scope,
+            canonicalPath: ".agents/skills/picked-skill",
+            syncedTargets: [],
+            conflicts: [],
+          };
+        },
+        uninstallSkill: async (req) => {
+          uninstallCalls.push(req);
+          if (!req.force && forceConflictOnNextClean) {
+            return {
+              status: "conflict",
+              skillSlug: req.skillSlug,
+              scope: req.scope,
+              trashedPath: null,
+              removedTargets: [],
+              skippedTargets: [],
+              conflicts: [
+                {
+                  providerId: null,
+                  displayPath: ".agents/skills/deploy",
+                  reason: "locally_modified",
+                },
+              ],
+            };
+          }
+          return {
+            status: "applied",
+            skillSlug: req.skillSlug,
+            scope: req.scope,
+            trashedPath: ".agents/skills/deploy",
+            removedTargets: [],
+            skippedTargets: [],
+            conflicts: [],
+          };
+        },
+      },
+    });
+
+    const toast = createToastCapture();
+    const latest: { current: ReturnType<typeof useSkillManagement> | null } = {
+      current: null,
+    };
+    const refresh = async () => {};
+
+    try {
+      await withHookHost(async (root) => {
+        await act(async () => {
+          root.render(
+            createElement(
+              I18nextProvider,
+              { i18n },
+              createElement(SkillManagementHarness, {
+                selectedWorkspaceId: "ws-1",
+                refresh,
+                onChange: (value) => {
+                  latest.current = value;
+                },
+              }),
+            ),
+          );
+        });
+
+        // 1. OS folder picker stays outside `runExclusive`, so `busy` remains false while picker is open.
+        await act(async () => {
+          latest.current?.importFromFolder();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(latest.current?.busy).toBe(false);
+
+        await act(async () => {
+          resolvePicker("/tmp/picked-skill");
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(latest.current?.busy).toBe(true);
+
+        await act(async () => {
+          resolveImport();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(latest.current?.busy).toBe(false);
+
+        // 2. Archive picker rejection surfaces toast and never leaves `busy` stuck.
+        await act(async () => {
+          latest.current?.importFromArchive();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(latest.current?.busy).toBe(false);
+        expect(toast.latestError()).toContain("picker unavailable");
+
+        // 3. Unmanaged skill uninstall sends force=true in one confirmation (no second conflict dialog).
+        await act(async () => {
+          latest.current?.requestUninstall(
+            makeCanonicalSkill({ managedByPamu: false, syncConflicts: [] }),
+          );
+        });
+        await act(async () => {
+          latest.current?.confirmPendingUninstall();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(uninstallCalls.at(-1)?.force).toBe(true);
+        expect(latest.current?.pendingConflict).toBeNull();
+
+        // 4. Managed skill with known syncConflicts also sends force=true in one confirmation.
+        await act(async () => {
+          latest.current?.requestUninstall(
+            makeCanonicalSkill({
+              managedByPamu: true,
+              syncConflicts: [
+                {
+                  providerId: "claude",
+                  displayPath: ".claude/skills/deploy",
+                  reason: "locally_modified",
+                },
+              ],
+            }),
+          );
+        });
+        await act(async () => {
+          latest.current?.confirmPendingUninstall();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(uninstallCalls.at(-1)?.force).toBe(true);
+        expect(latest.current?.pendingConflict).toBeNull();
+
+        // 5. Clean managed skill sends force=false and still escalates genuine TOCTOU disk edits.
+        forceConflictOnNextClean = true;
+        await act(async () => {
+          latest.current?.requestUninstall(
+            makeCanonicalSkill({ managedByPamu: true, syncConflicts: [] }),
+          );
+        });
+        await act(async () => {
+          latest.current?.confirmPendingUninstall();
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        });
+        expect(uninstallCalls.at(-1)?.force).toBe(false);
+        expect(latest.current?.pendingConflict?.kind).toBe("uninstall");
+      });
+    } finally {
+      toast.dispose();
+    }
+  });
 });
+
+function CaptureRemoteDialog({
+  dialogProps,
+  captured,
+}: {
+  dialogProps: Parameters<typeof RemoteSkillInstallDialog>[0];
+  captured: { current: ReactElement<Record<string, unknown>> | null };
+}) {
+  captured.current = RemoteSkillInstallDialog(dialogProps) as ReactElement<
+    Record<string, unknown>
+  >;
+  return null;
+}
+
+function CaptureUninstallDialog({
+  skill,
+  captured,
+}: {
+  skill: SkillEntry;
+  captured: { current: ReactElement<Record<string, unknown>> | null };
+}) {
+  captured.current = SkillUninstallDialog({
+    skill,
+    onClose: () => {},
+    onConfirm: () => {},
+  }) as ReactElement<Record<string, unknown>>;
+  return null;
+}

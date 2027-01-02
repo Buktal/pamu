@@ -4,7 +4,6 @@
  * validation feedback, and clearing without disrupting active proxy settings.
  */
 
-import { MAX_CUSTOM_CA_CERT_PATH_CHARS } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle, Check, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -22,13 +21,11 @@ import {
 } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { extractErrorMessage } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
 import { appToast, useNavigationStore, useSettingsStore } from "@/state";
 import { normalizePathInput } from "@/state/settings/desktopSettingsModel";
-import {
-  buildCustomCaCertSavePayload,
-  isValidCustomCaCertPath,
-} from "./outboundProxySetting";
+import { buildCustomCaCertSavePayload } from "./outboundProxySetting";
 
 type CaCertNotice = "saved" | "cleared" | null;
 
@@ -111,23 +108,32 @@ export function OutboundProxyCaCertRow() {
   const commitPath = async (nextRaw: string | null) => {
     setError(null);
     setNotice(null);
-    if (nextRaw !== null && !isValidCustomCaCertPath(nextRaw)) {
-      setError(
-        t("settings.general.outboundProxy.errorInvalidCaCertPath", {
-          max: MAX_CUSTOM_CA_CERT_PATH_CHARS,
-        }),
-      );
+    const normalized = nextRaw !== null ? normalizePathInput(nextRaw) : null;
+    const currentProxy = useSettingsStore.getState().settings.outboundProxy;
+    if (
+      normalized === null &&
+      (currentProxy.customCaCertPath ?? null) === null
+    ) {
+      setDraft("");
       return;
     }
     setSaving(true);
-    const currentProxy = useSettingsStore.getState().settings.outboundProxy;
-    const payload = buildCustomCaCertSavePayload(currentProxy, nextRaw);
-    const ok = await setOutboundProxy(payload);
+    const payload = buildCustomCaCertSavePayload(currentProxy, normalized);
+    let saveError: unknown = null;
+    const ok = await setOutboundProxy(payload, {
+      suppressToast: true,
+      onError: (err) => {
+        saveError = err;
+      },
+    });
     setSaving(false);
     if (ok) {
       setNotice(payload.customCaCertPath ? "saved" : "cleared");
     } else {
-      setError(t("settings.general.outboundProxy.errorCaCertApplyFailed"));
+      setError(
+        extractErrorMessage(saveError) ??
+          t("settings.general.outboundProxy.errorCaCertApplyFailed"),
+      );
     }
   };
 

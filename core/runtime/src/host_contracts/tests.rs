@@ -150,9 +150,23 @@ fn validates_font_families_and_formats_css_stacks_safely() {
         normalize_and_validate_font_family(Some("Inter,  微软雅黑,  M+ 1m")),
         Ok(Some("Inter, 微软雅黑, M+ 1m".to_string()))
     );
+    assert_eq!(
+        normalize_and_validate_font_family(Some("'JetBrains Mono', 'PingFang SC', monospace")),
+        Ok(Some("JetBrains Mono, PingFang SC, monospace".to_string()))
+    );
+    assert_eq!(
+        normalize_and_validate_font_family(Some(r#""霞鹜文楷", "PingFang SC", sans-serif"#)),
+        Ok(Some("霞鹜文楷, PingFang SC, sans-serif".to_string()))
+    );
     assert!(is_valid_font_family("MesloLGS NF"));
     assert!(is_valid_font_family("SF Pro Display"));
     assert!(is_valid_font_family("霞鹜文楷等宽"));
+    assert!(is_valid_font_family(
+        "'JetBrains Mono', 'PingFang SC', monospace"
+    ));
+    assert!(is_valid_font_family(
+        r#""霞鹜文楷", "PingFang SC", sans-serif"#
+    ));
 
     // Boundary check: exact 128 chars passes, 129 chars fails.
     let exact_cap = "A".repeat(MAX_FONT_FAMILY_CHARS);
@@ -163,10 +177,18 @@ fn validates_font_families_and_formats_css_stacks_safely() {
     let over_cap = "A".repeat(MAX_FONT_FAMILY_CHARS + 1);
     assert!(normalize_and_validate_font_family(Some(&over_cap)).is_err());
 
-    // Rejects quotes, semicolons, script close tags, newlines, backslashes, CSS functions, and empty entries.
+    // Rejects unmatched/interior quotes, semicolons, script close tags, newlines, backslashes, CSS functions, and empty entries.
     for malicious in [
         "Inter'; alert(1); //",
         "Inter\"; color: red",
+        "\"Inter\"; alert(1)",
+        "\"Inter; alert(1)\"",
+        "'Inter",
+        "Inter'",
+        "'Inter\"",
+        "Inter\"foo",
+        "\"\"",
+        "\"\"Inter\"\"",
         "Mono</script><script>alert(1)</script>",
         "Font\nwindow.pwn=1",
         "Font\r\nBad",
@@ -191,6 +213,12 @@ fn validates_font_families_and_formats_css_stacks_safely() {
     assert!(ui_stack.starts_with("\"Inter\", sans-serif, ui-sans-serif"));
     let term_stack = format_css_font_stack("MesloLGS NF", DEFAULT_CODE_FONT_STACK).unwrap();
     assert!(term_stack.starts_with("\"MesloLGS NF\", \"JetBrains Mono Variable\""));
+    let quoted_stack = format_css_font_stack(
+        "'JetBrains Mono', 'PingFang SC', monospace",
+        DEFAULT_CODE_FONT_STACK,
+    )
+    .unwrap();
+    assert!(quoted_stack.starts_with("\"JetBrains Mono\", \"PingFang SC\", monospace, "));
 }
 
 /// Verifies OS deep-link parsing accepts all 3 explicit routes, enforces dev/release scheme

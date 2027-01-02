@@ -37,13 +37,9 @@ import {
 async function fetchAndCacheWorkspaces(
   queryClient: QueryClient,
 ): Promise<readonly Workspace[]> {
-  try {
-    const fresh = await listWorkspaces();
-    queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, fresh);
-    return fresh;
-  } catch {
-    return [];
-  }
+  const fresh = await listWorkspaces();
+  queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, fresh);
+  return fresh;
 }
 
 // Loads known registered workspaces from React Query cache, falling back to a single host query.
@@ -107,7 +103,16 @@ async function handleWorkspaceOpenDeepLink(
   queryClient: QueryClient,
   isActive: () => boolean,
 ): Promise<boolean> {
-  const workspaces = await loadKnownWorkspaces(queryClient);
+  let workspaces: readonly Workspace[];
+  try {
+    workspaces = await loadKnownWorkspaces(queryClient);
+  } catch (error) {
+    if (!isActive()) return false;
+    appToast.error(
+      extractErrorMessage(error) ?? i18n.t("sidebar.workspacesLoadFailed"),
+    );
+    return false;
+  }
   if (!isActive()) return false;
   const existing = findWorkspaceByPath(workspaces, path);
   const store = useDeepLinkStore.getState();
@@ -194,11 +199,20 @@ async function handleNewThreadDeepLink(
   queryClient: QueryClient,
   isActive: () => boolean,
 ): Promise<boolean> {
-  const target = await resolveNewThreadWorkspace(
-    route.workspace,
-    queryClient,
-    isActive,
-  );
+  let target: Awaited<ReturnType<typeof resolveNewThreadWorkspace>>;
+  try {
+    target = await resolveNewThreadWorkspace(
+      route.workspace,
+      queryClient,
+      isActive,
+    );
+  } catch (error) {
+    if (!isActive()) return false;
+    appToast.error(
+      extractErrorMessage(error) ?? i18n.t("sidebar.workspacesLoadFailed"),
+    );
+    return false;
+  }
   if (target.status === "aborted") return false;
   if (target.status === "missing") {
     appToast.info(i18n.t("deepLink.workspaceNotFound"));
@@ -292,7 +306,7 @@ export function subscribeDeepLinks(queryClient: QueryClient): () => void {
       while (active) {
         if (current === undefined) {
           drainRequested = false;
-          current = await peekPendingDeepLink().catch(() => null);
+          current = await peekPendingDeepLink();
         }
         if (!active) break;
         if (!current) {
@@ -303,7 +317,7 @@ export function subscribeDeepLinks(queryClient: QueryClient): () => void {
           break;
         }
         if (current.seq <= lastAckedSeq) {
-          current = await ackPendingDeepLink(current.seq).catch(() => null);
+          current = await ackPendingDeepLink(current.seq);
           continue;
         }
         const shouldAck = await processDeepLinkEvent(
@@ -312,12 +326,17 @@ export function subscribeDeepLinks(queryClient: QueryClient): () => void {
           isActive,
         );
         if (!active || !shouldAck) break;
+        const next = await ackPendingDeepLink(current.seq);
         lastAckedSeq = current.seq;
-        const next = await ackPendingDeepLink(current.seq).catch(() => null);
         current = next;
       }
       if (active) {
         useDeepLinkStore.getState().clearPending();
+      }
+    } catch (error) {
+      if (active) {
+        useDeepLinkStore.getState().clearPending();
+        appToast.errorFromUnknown(error, "errors.codes.host_command_failed");
       }
     } finally {
       draining = false;

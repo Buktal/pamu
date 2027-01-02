@@ -3263,13 +3263,14 @@ if (args[0] === "api") {
     process.stdout.write(JSON.stringify({ approved: true, approved_by: [{ user: { username: "reviewer" } }] }));
     process.exit(0);
   }
-  if (endpoint.includes("/pipelines/") && endpoint.endsWith("/jobs")) {
+  const endpointPath = endpoint.split("?")[0];
+  if (endpointPath.includes("/pipelines/") && endpointPath.endsWith("/jobs")) {
     process.stdout.write(JSON.stringify([
       { id: 101, name: "unit-tests", stage: "test", status: "success", allow_failure: false, web_url: "https://gitlab.example.com/team/sub/service/-/jobs/101" }
     ]));
     process.exit(0);
   }
-  if (endpoint.includes("/pipelines/") && endpoint.endsWith("/bridges")) {
+  if (endpointPath.includes("/pipelines/") && endpointPath.endsWith("/bridges")) {
     process.stdout.write("[]");
     process.exit(0);
   }

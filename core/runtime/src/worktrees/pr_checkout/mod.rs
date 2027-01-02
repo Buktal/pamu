@@ -392,7 +392,7 @@ impl ManagedWorktreeService {
         merge_base: &str,
         cancel: &CancellationToken,
     ) -> Result<(String, bool, VerifiedLinkedWorktree), RuntimeError> {
-        let (add_res, allocated_branch, renamed, branch_may_exist) = self
+        let (branch_name, renamed) = match self
             .run_locked_pr_worktree_add(
                 source,
                 spec,
@@ -401,24 +401,22 @@ impl ManagedWorktreeService {
                 start_commit,
                 cancel,
             )
-            .await;
+            .await
+        {
+            Ok(pair) => pair,
+            Err((err, created_branch)) => {
+                self.rollback_pr_checkout_with_write_lock(
+                    source,
+                    bucket_dir,
+                    worktree_path,
+                    created_branch.as_deref(),
+                    &spec.temp_fetch_ref,
+                )
+                .await;
+                return Err(err);
+            }
+        };
 
-        if let Err(err) = add_res {
-            let rollback_branch = branch_may_exist
-                .then_some(allocated_branch.as_deref())
-                .flatten();
-            self.rollback_pr_checkout_with_write_lock(
-                source,
-                bucket_dir,
-                worktree_path,
-                rollback_branch,
-                &spec.temp_fetch_ref,
-            )
-            .await;
-            return Err(err);
-        }
-
-        let branch_name = allocated_branch.unwrap_or_default();
         let _write_guard = self.write_common_dir(&source.git_common_dir_key).await;
         match self
             .configure_pr_worktree_blocking(source, spec, worktree_path, &branch_name, merge_base)
@@ -446,7 +444,8 @@ impl ManagedWorktreeService {
     }
 
     /// Acquires `read_common_dir -> worktree_add -> branch`, chooses a collision-free branch name,
-    /// and runs cancellable `git worktree add` for the fetched PR commit.
+    /// and runs cancellable `git worktree add` for the fetched PR commit, carrying `Some(branch)`
+    /// on error only once branch creation has been attempted.
     async fn run_locked_pr_worktree_add(
         &self,
         source: &SourceRepo,
@@ -455,7 +454,7 @@ impl ManagedWorktreeService {
         execution_path: &Path,
         start_commit: &str,
         cancel: &CancellationToken,
-    ) -> (Result<(), RuntimeError>, Option<String>, bool, bool) {
+    ) -> Result<(String, bool), (RuntimeError, Option<String>)> {
         let common_read = self.read_common_dir(&source.git_common_dir_key).await;
         let worktree_add_guard = self
             .inner
@@ -473,7 +472,7 @@ impl ManagedWorktreeService {
             .await
         {
             Ok(pair) => pair,
-            Err(err) => return (Err(err), None, false, false),
+            Err(err) => return Err((err, None)),
         };
 
         self.inner.creations.set_allocated(
@@ -504,7 +503,10 @@ impl ManagedWorktreeService {
         drop(worktree_add_guard);
         drop(common_read);
 
-        (add_result, Some(branch_name), renamed, true)
+        match add_result {
+            Ok(()) => Ok((branch_name, renamed)),
+            Err(err) => Err((err, Some(branch_name))),
+        }
     }
 
     /// Writes `pamu-merge-base` and `pamu-pr-ref`, unlocks the worktree, removes `temp_fetch_ref`,

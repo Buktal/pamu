@@ -64,6 +64,14 @@ impl LoginShellEnvSnapshot {
             && self.node_extra_ca_certs.is_none()
             && self.ssh_auth_sock.is_none()
     }
+
+    /// Returns whether TLS certificate fields (`SSL_CERT_FILE`, `SSL_CERT_DIR`,
+    /// `NODE_EXTRA_CA_CERTS`) differ from `other`.
+    pub(crate) fn tls_certs_differ(&self, other: &Self) -> bool {
+        self.ssl_cert_file != other.ssl_cert_file
+            || self.ssl_cert_dir != other.ssl_cert_dir
+            || self.node_extra_ca_certs != other.node_extra_ca_certs
+    }
 }
 
 /// Login shell syntax classification governing invocation flags and sentinel-framed command format.
@@ -98,10 +106,14 @@ pub fn current_login_shell_env() -> LoginShellEnvSnapshot {
 }
 
 /// Replaces the process-wide login-shell environment snapshot atomically without touching `environ`,
-/// refreshing the shared HTTP client pool if it has already been initialized.
+/// refreshing the shared HTTP client pool only when TLS certificate fields changed and the pool
+/// has already been initialized.
 pub fn install_login_shell_env(snapshot: LoginShellEnvSnapshot) {
-    snapshot_slot().store(Arc::new(snapshot));
-    crate::http::refresh_after_login_shell_hydration();
+    let next = Arc::new(snapshot);
+    let prev = snapshot_slot().swap(Arc::clone(&next));
+    if prev.tls_certs_differ(&next) {
+        crate::http::refresh_after_login_shell_hydration();
+    }
 }
 
 /// Classifies a shell executable path into its supported login invocation syntax family.

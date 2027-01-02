@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import { compileSecretFieldPatch } from "@/components/secret-field";
 import {
   formatCostMultiplierBpsInput,
@@ -21,6 +22,7 @@ import {
 import {
   compileEnvVarPatches,
   compileUpdateInstanceInput,
+  persistDraftBeforeAction,
 } from "@/features/providers/config/providerFormModel";
 import { MAX_PROVIDER_INSTANCES } from "@/features/providers/providerDescriptorUi";
 
@@ -458,11 +460,58 @@ describe("Provider instance fixed-point billing multiplier validation and compil
       compileUpdateInstanceInput(relayInstance, halfDraft).costMultiplierBps,
     ).toBe(5_000);
 
-    // Out-of-range value marks dirty and reports `provider.invalidCostMultiplier`.
+    // Out-of-range value marks dirty, reports `provider.invalidCostMultiplier`, and throws instead of silently reverting.
     const badDraft = { ...draft, costMultiplier: "0.005" };
     expect(isInstanceDraftDirty(relayInstance, badDraft)).toBe(true);
     expect(validateEditInstanceDraft("claude", badDraft)).toBe(
       "provider.invalidCostMultiplier",
     );
+    expect(() => compileUpdateInstanceInput(relayInstance, badDraft)).toThrow();
+  });
+
+  test("persistDraftBeforeAction validates draft and surfaces error toast instead of saving invalid costMultiplier", async () => {
+    const relayInstance: ProviderInstanceConfig = {
+      id: "claude-relay",
+      providerKind: "claude",
+      displayName: "Claude Relay",
+      accentColor: "orange",
+      enabled: true,
+      builtinDefault: false,
+      environment: [],
+      config: {
+        providerKind: "claude",
+        binaryPath: null,
+        homePath: null,
+        customModels: [],
+      },
+      hiddenModels: [],
+      favoriteModels: [],
+      costMultiplierBps: 2_000,
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+    };
+
+    const invalidDraft = {
+      ...createInstanceFormDraft(relayInstance),
+      costMultiplier: "not-a-number",
+    };
+    let updateCalls = 0;
+    const toasts = createToastCapture();
+    try {
+      const ok = await persistDraftBeforeAction({
+        existing: relayInstance,
+        draft: invalidDraft,
+        onUpdate: async () => {
+          updateCalls += 1;
+          return relayInstance;
+        },
+      });
+      expect(ok).toBe(false);
+      expect(updateCalls).toBe(0);
+      expect(toasts.latestError()).toBeTruthy();
+    } finally {
+      toasts.dispose();
+    }
   });
 });

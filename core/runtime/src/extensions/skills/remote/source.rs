@@ -21,7 +21,7 @@ const MAX_SUBPATH_LEN: usize = 256;
 /// Maximum character length permitted for a `skills.sh` skill identifier hint.
 const MAX_SKILL_ID_LEN: usize = 128;
 /// Maximum nested GitLab namespace group segments permitted before the repository name.
-const MAX_GITLAB_NAMESPACE_SEGMENTS: usize = 5;
+const MAX_GITLAB_NAMESPACE_SEGMENTS: usize = 20;
 
 /// Supported public Git hosting platforms for archive downloads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub fn parse_remote_skill_source(
     explicit_skill_id: Option<&str>,
 ) -> Result<ParsedRemoteSkillSource, ExtensionsError> {
     let trimmed = raw_source.trim();
-    reject_unsafe_raw_input("repository source", trimmed, MAX_REMOTE_SOURCE_LEN)?;
+    reject_unsafe_raw_input("repository source", trimmed, MAX_REMOTE_SOURCE_LEN, false)?;
 
     let mut parsed = if trimmed.contains("://") {
         parse_repository_url(trimmed)?
@@ -119,11 +119,7 @@ pub fn parse_remote_skill_source(
 
 /// Parses `owner/repo` shorthand targeting `github.com`.
 fn parse_github_shorthand(raw: &str) -> Result<ParsedRemoteSkillSource, ExtensionsError> {
-    if raw.starts_with('/')
-        || raw.ends_with('/')
-        || raw.contains([':', '?', '#', '@'])
-        || raw.contains("..")
-    {
+    if raw.starts_with('/') || raw.ends_with('/') || raw.contains([':', '?', '#', '@']) {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(
             "Use 'owner/repo' or a full https://github.com or https://gitlab.com URL".into(),
         ));
@@ -154,11 +150,6 @@ fn parse_repository_url(raw: &str) -> Result<ParsedRemoteSkillSource, Extensions
     if !url.username().is_empty() || url.password().is_some() {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(
             "Repository URL must not embed credentials".into(),
-        ));
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err(ExtensionsError::SkillRemoteSourceInvalid(
-            "Repository URL must not include query parameters or fragments".into(),
         ));
     }
     if let Some(ip) = extract_literal_ip(&url)
@@ -211,7 +202,7 @@ fn extract_raw_url_path_segments(url: &Url) -> Result<Vec<String>, ExtensionsErr
     }
     let mut segments = Vec::new();
     for seg in trimmed.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." || seg.contains("..") {
+        if seg.is_empty() || seg == "." || seg == ".." {
             return Err(ExtensionsError::SkillRemoteSourceInvalid(
                 "Repository URL path contains invalid or traversal segments".into(),
             ));
@@ -314,17 +305,22 @@ fn parse_tree_or_blob_tail(
     }
 }
 
+/// Returns whether `seg` is a valid GitHub/GitLab owner, group, or repository segment.
+fn is_valid_repo_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && !seg.starts_with('-')
+        && !seg.ends_with('.')
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 /// Validates a GitHub owner or GitLab namespace segment (`[A-Za-z0-9._-]`, no traversal).
 pub fn validate_namespace_segment(raw: &str) -> Result<String, ExtensionsError> {
-    reject_unsafe_raw_input("repository owner", raw, MAX_REPO_SEGMENT_LEN)?;
-    let bytes = raw.as_bytes();
-    let valid = !raw.contains("..")
-        && bytes[0].is_ascii_alphanumeric()
-        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if !valid {
+    reject_unsafe_raw_input("repository owner", raw, MAX_REPO_SEGMENT_LEN, false)?;
+    if !is_valid_repo_segment(raw) {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(
             "Repository owner contains invalid characters".into(),
         ));
@@ -335,15 +331,8 @@ pub fn validate_namespace_segment(raw: &str) -> Result<String, ExtensionsError> 
 /// Validates a repository name (stripping one optional trailing `.git` suffix).
 pub fn validate_repo_name(raw: &str) -> Result<String, ExtensionsError> {
     let trimmed = raw.strip_suffix(".git").unwrap_or(raw);
-    reject_unsafe_raw_input("repository name", trimmed, MAX_REPO_SEGMENT_LEN)?;
-    let bytes = trimmed.as_bytes();
-    let valid = !trimmed.contains("..")
-        && !trimmed.ends_with('.')
-        && bytes[0].is_ascii_alphanumeric()
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if !valid {
+    reject_unsafe_raw_input("repository name", trimmed, MAX_REPO_SEGMENT_LEN, false)?;
+    if !is_valid_repo_segment(trimmed) {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(
             "Repository name contains invalid characters".into(),
         ));
@@ -354,7 +343,7 @@ pub fn validate_repo_name(raw: &str) -> Result<String, ExtensionsError> {
 /// Validates an optional Git branch, tag, or commit ref while blocking traversal and ref injection.
 pub fn validate_git_ref(raw: &str) -> Result<String, ExtensionsError> {
     let trimmed = raw.trim();
-    reject_unsafe_raw_input("git ref", trimmed, MAX_GIT_REF_LEN)?;
+    reject_unsafe_raw_input("git ref", trimmed, MAX_GIT_REF_LEN, false)?;
     if trimmed.contains("..")
         || trimmed.contains("//")
         || trimmed.contains("@{")
@@ -393,9 +382,8 @@ pub fn validate_subpath(raw: &str) -> Result<Option<Vec<String>>, ExtensionsErro
     if trimmed.is_empty() {
         return Ok(None);
     }
-    reject_unsafe_raw_input("subpath", trimmed, MAX_SUBPATH_LEN)?;
-    if trimmed.starts_with('/') || trimmed.contains(['\\', ':', '?', '#']) || trimmed.contains("..")
-    {
+    reject_unsafe_raw_input("subpath", trimmed, MAX_SUBPATH_LEN, true)?;
+    if trimmed.starts_with('/') || trimmed.contains(['\\', ':', '?', '#']) {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(
             "Skill subpath must be a safe relative path without '..' or drive prefixes".into(),
         ));
@@ -406,12 +394,7 @@ pub fn validate_subpath(raw: &str) -> Result<Option<Vec<String>>, ExtensionsErro
     }
     let mut parts: Vec<String> = Vec::new();
     for seg in normalized.split('/') {
-        if seg.is_empty()
-            || seg == "."
-            || seg == ".."
-            || seg.contains("..")
-            || seg.chars().any(char::is_control)
-        {
+        if seg.trim().is_empty() || seg == "." || seg == ".." || seg.chars().any(char::is_control) {
             return Err(ExtensionsError::SkillRemoteSourceInvalid(
                 "Skill subpath contains an unsafe or traversal segment".into(),
             ));
@@ -438,7 +421,7 @@ pub fn validate_subpath(raw: &str) -> Result<Option<Vec<String>>, ExtensionsErro
 /// Validates a `skills.sh` skill identifier hint as a single traversal-free identifier.
 pub fn validate_skill_id_hint(raw: &str) -> Result<String, ExtensionsError> {
     let trimmed = raw.trim();
-    reject_unsafe_raw_input("skill identifier", trimmed, MAX_SKILL_ID_LEN)?;
+    reject_unsafe_raw_input("skill identifier", trimmed, MAX_SKILL_ID_LEN, false)?;
     if trimmed == "."
         || trimmed == ".."
         || trimmed.contains("..")
@@ -451,22 +434,22 @@ pub fn validate_skill_id_hint(raw: &str) -> Result<String, ExtensionsError> {
     Ok(trimmed.to_string())
 }
 
-/// Rejects empty strings, oversized inputs, control characters, whitespace, backslashes, and
-/// percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`).
+/// Rejects empty strings, oversized inputs, control characters, disallowed whitespace,
+/// backslashes, and percent-encoded traversal sequences (`%2e`, `%2f`, `%5c`, `%00`).
 fn reject_unsafe_raw_input(
     field: &str,
     value: &str,
     max_len: usize,
+    allow_spaces: bool,
 ) -> Result<(), ExtensionsError> {
     if value.is_empty() || value.len() > max_len {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(format!(
             "Invalid {field} length"
         )));
     }
-    if value
-        .chars()
-        .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '\\')
-    {
+    if value.chars().any(|ch| {
+        ch.is_control() || ch == '\\' || (ch.is_whitespace() && !(allow_spaces && ch == ' '))
+    }) {
         return Err(ExtensionsError::SkillRemoteSourceInvalid(format!(
             "Invalid characters in {field}"
         )));

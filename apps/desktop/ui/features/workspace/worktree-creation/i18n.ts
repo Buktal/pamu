@@ -18,8 +18,6 @@ export const worktreeFlowLocale = defineLocaleBundle({
       prReferenceLabel: "PR / MR 编号或链接",
       prReferencePlaceholder: "#123、!45 或 GitHub / GitLab 链接",
       prReferenceRequiredError: "请输入 PR / MR 编号或完整链接。",
-      prReferenceInvalidError:
-        "格式无效，请输入 #123、!45、纯数字或完整 GitHub PR / GitLab MR 链接。",
       prCheckoutNote:
         "受控拉取目标 PR / MR 至全新独立工作副本并自动关联对话，若本地分支名冲突将自动分配无冲突分支名。",
       prCheckoutNowAction: "立即检出并打开对话",
@@ -130,8 +128,6 @@ export const worktreeFlowLocale = defineLocaleBundle({
       prReferenceLabel: "PR / MR number or URL",
       prReferencePlaceholder: "#123, !45, or GitHub / GitLab URL",
       prReferenceRequiredError: "Enter a PR / MR number or full URL.",
-      prReferenceInvalidError:
-        "Enter #123, !45, a number, or a full GitHub PR / GitLab MR URL.",
       prCheckoutNote:
         "Fetches the PR / MR into an isolated worktree and links the chat automatically, renaming locally on branch collision.",
       prCheckoutNowAction: "Checkout & open chat",

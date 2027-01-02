@@ -703,6 +703,9 @@ describe("effective capabilities & status guidance helpers", () => {
       await act(async () => {
         await expect(recheckAll()).resolves.toBeUndefined();
       });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
 
       expect([...refreshCalls].sort()).toEqual(["claude", "codex"]);
       expect(invalidateSpy).toHaveBeenCalledWith({

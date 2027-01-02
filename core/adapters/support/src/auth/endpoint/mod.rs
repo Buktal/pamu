@@ -24,7 +24,7 @@ pub use probe::{
 };
 pub use resolve::{
     ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint, build_models_candidate_urls,
-    build_models_endpoint_url, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
-    resolve_multi_provider_api_endpoint,
+    build_models_endpoint_url, is_loopback_ollama_endpoint, resolve_claude_api_endpoint,
+    resolve_codex_api_endpoint, resolve_multi_provider_api_endpoint,
 };
 pub use security::validate_api_base_url;

@@ -1,21 +1,16 @@
 /**
  * Flat PR / MR checkout tab section inside `HomeWorktreePickerPanel`.
- * Accepts `#123`, `!45`, plain numbers, or full GitHub PR / GitLab MR URLs, validates inline,
- * and exposes an immediate secondary CTA to fetch, check out, and open a linked chat.
+ * Accepts `#123`, `!45`, plain numbers, or full GitHub PR / GitLab MR URLs and exposes an
+ * immediate secondary CTA to fetch, check out, and open a linked chat (validated by Rust).
  */
 
-import { cn } from "cn";
 import { GitPullRequest } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { FormFieldLabel } from "@/components/FormField";
 import { Input } from "@/components/ui/input";
 import { isImeComposing } from "@/lib/shortcuts";
-import {
-  type HomeWorktreeSelection,
-  MAX_PR_REFERENCE_CHARS,
-  validatePullRequestReferenceInput,
-} from "./worktreeCreationModel";
+import type { HomeWorktreeSelection } from "./worktreeCreationModel";
 
 type EnabledWorktreeSelection = Extract<
   HomeWorktreeSelection,
@@ -28,16 +23,14 @@ export interface HomeWorktreePrSectionProps {
   onCheckoutNow?: () => void;
 }
 
-// Renders the flat PR / MR reference input, inline validation, note, and quick checkout action.
+// Renders the flat PR / MR reference input, note, and quick checkout action.
 export function HomeWorktreePrSection({
   selection,
   onChangeSelection,
   onCheckoutNow,
 }: HomeWorktreePrSectionProps) {
   const { t } = useTranslation();
-  const validation = validatePullRequestReferenceInput(selection.prReference);
-  const showInvalidError =
-    selection.prReference.trim().length > 0 && !validation.ok;
+  const hasReference = selection.prReference.trim().length > 0;
 
   return (
     <div className="flex flex-col gap-2 px-3 py-2.5">
@@ -53,11 +46,9 @@ export function HomeWorktreePrSection({
         data-testid="worktree-pr-reference-input"
         type="text"
         value={selection.prReference}
-        maxLength={MAX_PR_REFERENCE_CHARS}
         spellCheck={false}
         autoComplete="off"
         placeholder={t("worktreeFlow.prReferencePlaceholder")}
-        aria-invalid={showInvalidError}
         onChange={(event) =>
           onChangeSelection({
             enabled: true,
@@ -69,29 +60,15 @@ export function HomeWorktreePrSection({
           if (
             event.key === "Enter" &&
             !isImeComposing(event.nativeEvent) &&
-            validation.ok &&
+            hasReference &&
             onCheckoutNow
           ) {
             event.preventDefault();
             onCheckoutNow();
           }
         }}
-        className={cn(
-          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-sm text-foreground placeholder:text-subtle-foreground md:text-sm focus-visible:ring-1",
-          showInvalidError
-            ? "border-destructive focus-visible:ring-destructive"
-            : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
-        )}
+        className="h-7 w-full min-w-0 rounded-md border border-input-border bg-input px-2 font-mono text-sm text-foreground placeholder:text-subtle-foreground md:text-sm focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring"
       />
-
-      {showInvalidError && (
-        <span
-          data-testid="worktree-pr-reference-error"
-          className="text-xs text-destructive-surface-foreground"
-        >
-          {t("worktreeFlow.prReferenceInvalidError")}
-        </span>
-      )}
 
       <p className="text-xs leading-relaxed text-subtle-foreground">
         {t("worktreeFlow.prCheckoutNote")}
@@ -104,7 +81,7 @@ export function HomeWorktreePrSection({
             variant="outline"
             size="xs"
             data-testid="worktree-pr-checkout-now"
-            disabled={!validation.ok}
+            disabled={!hasReference}
             onClick={onCheckoutNow}
             className="gap-1.5"
           >

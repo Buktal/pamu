@@ -57,7 +57,8 @@ export type NoticeErrorKey =
   | "errors.previewDeleteFailed"
   | "errors.deleteThreadFailed"
   | "errors.openDocsFailed"
-  | "errors.openExternalUrlFailed";
+  | "errors.openExternalUrlFailed"
+  | "errors.codes.host_command_failed";
 
 /** Localized static informational keys owned by `ui/i18n/errors.ts` without importing `@/i18n`. */
 export type NoticeInfoKey =

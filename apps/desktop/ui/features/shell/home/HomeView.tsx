@@ -19,10 +19,7 @@ import {
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
 } from "@/features/workspace/workspaceCommands";
-import {
-  validatePullRequestReferenceInput,
-  WorktreeCreationStage,
-} from "@/features/workspace/worktree-creation";
+import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
 import { useSelectionQuoteStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeStarterChips } from "./HomeStarterChips";
@@ -77,9 +74,7 @@ export function HomeView() {
   const isPrCheckoutReady =
     worktreeState.worktreeSelection.enabled &&
     worktreeState.worktreeSelection.mode === "pr" &&
-    validatePullRequestReferenceInput(
-      worktreeState.worktreeSelection.prReference,
-    ).ok;
+    worktreeState.worktreeSelection.prReference.trim().length > 0;
 
   if (worktreeState.pendingCreation) {
     return (

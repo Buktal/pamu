@@ -33,7 +33,6 @@ import {
 import {
   type HomeWorktreeSelection,
   type StartNewWorktreeCreationRequest,
-  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation";
 import { serializePromptWithQuotes } from "@/lib/selection-quotes";
@@ -137,7 +136,7 @@ async function collectHomeLaunchDraftPayload(params: {
   };
 }
 
-// Guards and validates a PR / MR checkout Home submission across async `@` reference checks.
+// Guards a PR / MR checkout Home submission across async `@` reference checks; Rust validates the reference.
 export async function executeHomePrCheckoutSubmission(params: {
   activeWorkspace: Workspace;
   hasDraft: boolean;
@@ -155,19 +154,15 @@ export async function executeHomePrCheckoutSubmission(params: {
   ) => void;
   setComposerError: (error: string | null) => void;
   setIsSubmitting: (submitting: boolean) => void;
-  messages: { prReferenceRequired: string; prReferenceInvalid: string };
+  messages: { prReferenceRequired: string };
   validateReferences?: typeof annotateReferencesBeforeSubmit;
 }): Promise<boolean> {
   if (!params.guard.tryEnterPreparation()) return false;
   params.setIsSubmitting(true);
   try {
-    const validated = validatePullRequestReferenceInput(params.prReference);
-    if (!validated.ok) {
-      params.setComposerError(
-        validated.reason === "empty"
-          ? params.messages.prReferenceRequired
-          : params.messages.prReferenceInvalid,
-      );
+    const trimmedReference = params.prReference.trim();
+    if (trimmedReference.length === 0) {
+      params.setComposerError(params.messages.prReferenceRequired);
       return false;
     }
     params.setComposerError(null);
@@ -184,7 +179,7 @@ export async function executeHomePrCheckoutSubmission(params: {
       workspace: params.activeWorkspace,
       startRef: null,
       branchName: null,
-      prReference: validated.reference,
+      prReference: trimmedReference,
       ...payload,
       hasDraft: params.hasDraft,
       execution: {
@@ -460,7 +455,6 @@ async function executeHomeSubmission(
       setIsSubmitting,
       messages: {
         prReferenceRequired: t("worktreeFlow.prReferenceRequiredError"),
-        prReferenceInvalid: t("worktreeFlow.prReferenceInvalidError"),
       },
     });
     return;

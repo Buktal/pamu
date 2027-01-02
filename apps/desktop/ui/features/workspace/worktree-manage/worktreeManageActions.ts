@@ -27,10 +27,7 @@ import {
 } from "@/features/workspace/delivery/gitConflictAgentActions";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import { WORKSPACES_QUERY_KEY } from "@/features/workspace/workspaceCommands";
-import {
-  runWorktreeBootstrap,
-  validatePullRequestReferenceInput,
-} from "@/features/workspace/worktree-creation";
+import { runWorktreeBootstrap } from "@/features/workspace/worktree-creation";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import {
   buildInstanceProviderSettings,
@@ -489,16 +486,10 @@ export async function executeSubmitPrCheckout(
     return false;
   }
 
-  const validation = validatePullRequestReferenceInput(state.prCheckoutInput);
-  if (!validation.ok) {
+  const trimmedReference = state.prCheckoutInput.trim();
+  if (trimmedReference.length === 0) {
     set({
-      prCheckoutError: String(
-        i18n.t(
-          validation.reason === "empty"
-            ? "worktreeFlow.prReferenceRequiredError"
-            : "worktreeFlow.prReferenceInvalidError",
-        ),
-      ),
+      prCheckoutError: String(i18n.t("worktreeFlow.prReferenceRequiredError")),
     });
     return false;
   }
@@ -516,7 +507,7 @@ export async function executeSubmitPrCheckout(
   try {
     const result = await checkoutPullRequestWorktree({
       workspaceId,
-      reference: validation.reference,
+      reference: trimmedReference,
       operationId,
       thread,
     });
@@ -577,15 +568,17 @@ export function executeCancelPrCheckout(
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
 ): void {
   const state = get();
-  if (
-    !state.prCheckingOut ||
-    !state.prCheckoutOperationId ||
-    state.prCancelling
-  ) {
+  const opId = state.prCheckoutOperationId;
+  if (!state.prCheckingOut || !opId || state.prCancelling) {
     return;
   }
   set({ prCancelling: true });
-  void cancelWorktreeCreation(state.prCheckoutOperationId).catch(() => {});
+  void cancelWorktreeCreation(opId).catch((error: unknown) => {
+    if (get().prCheckoutOperationId === opId) {
+      set({ prCancelling: false });
+    }
+    appToast.errorFromUnknown(error, "errors.codes.host_command_failed");
+  });
 }
 
 // Builds the Zustand action slice for inline local merge-back, PR/MR checkout, and safe bulk cleanup.

@@ -106,6 +106,27 @@ describe("independent UI, code, and terminal typography helpers", () => {
       valid: true,
       value: "Inter, 微软雅黑, M+ 1m",
     });
+    expect(
+      normalizeFontFamilyInput("'JetBrains Mono', 'PingFang SC', monospace"),
+    ).toEqual({
+      valid: true,
+      value: "JetBrains Mono, PingFang SC, monospace",
+    });
+    expect(normalizeFontFamilyInput('"霞鹜文楷", sans-serif')).toEqual({
+      valid: true,
+      value: "霞鹜文楷, sans-serif",
+    });
+    expect(
+      buildCssFontStack(
+        "'JetBrains Mono', 'PingFang SC', monospace",
+        DEFAULT_CODE_FONT_STACK,
+      ),
+    ).toBe(
+      `"JetBrains Mono", "PingFang SC", monospace, ${DEFAULT_CODE_FONT_STACK}`,
+    );
+    expect(
+      buildCssFontStack('"霞鹜文楷", sans-serif', DEFAULT_UI_FONT_STACK),
+    ).toBe(`"霞鹜文楷", sans-serif, ${DEFAULT_UI_FONT_STACK}`);
     expect(normalizeFontFamilyInput("A".repeat(MAX_FONT_FAMILY_CHARS))).toEqual(
       {
         valid: true,
@@ -122,6 +143,16 @@ describe("independent UI, code, and terminal typography helpers", () => {
     for (const hostile of [
       "Inter'; alert(1);",
       'Fira"; color: red',
+      '"Inter\'; alert(1);"',
+      "'Inter",
+      'Inter"',
+      "\"Inter'",
+      "'Inter\"",
+      "\"'Inter'\"",
+      "Jet'Brains Mono",
+      '"Jet"Brains"',
+      '""',
+      "''",
       "Mono</script>",
       "Font\nBad",
       "url(https://evil.example)",

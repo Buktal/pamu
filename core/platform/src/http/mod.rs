@@ -566,13 +566,16 @@ fn configure_outbound_proxy_locked(
     Ok(())
 }
 
-/// Best-effort rebuilds the shared HTTP pool after macOS/Linux login-shell env hydration completes
-/// so newly discovered shell `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` take effect without disruption.
+/// Best-effort rebuilds an already-initialized shared HTTP pool after macOS/Linux login-shell env
+/// hydration changes TLS certificate variables; skips eager pool construction when uninitialized.
 pub(crate) fn refresh_after_login_shell_hydration() {
     let _guard = pool_reconfigure_lock()
         .lock()
         .expect("HTTP pool reconfigure lock poisoned");
-    let current = shared_pool_slot().load();
+    let Some(slot) = SHARED_HTTP_POOL.get() else {
+        return;
+    };
+    let current = slot.load();
     let _ =
         configure_outbound_proxy_locked(current.config.clone(), current.credentials.clone(), None);
 }

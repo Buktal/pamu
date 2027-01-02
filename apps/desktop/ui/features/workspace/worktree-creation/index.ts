@@ -24,6 +24,5 @@ export {
   buildThreadWorktreeStrategy,
   type HomeWorktreeSelection,
   isWorktreeToggleEligible,
-  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "./worktreeCreationModel";
