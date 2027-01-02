@@ -110,9 +110,12 @@ export const commands = {
 	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
 	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
-	/** Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView. */
+	/**
+	 * Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView,
+	 * returning `false` when the host no longer retains a live WebView for `tab_id`.
+	 */
 	shellBrowserSyncBounds: (tabId: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
 	/** Reloads the current page inside the browser preview child WebView for `tab_id`. */
 	shellBrowserReload: (tabId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_reload", { tabId }, options)),
@@ -1063,7 +1066,7 @@ export type BrowserMoreMenuItem = {
 };
 
 /**  Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab. */
-export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction };
+export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction } | { type: "new_window_requested"; tabId: string; url: string } | { type: "evicted"; tabId: string };
 
 /**  Typed backend push event for `pamu://browser-preview-event`. */
 export type BrowserPreviewPushEvent = BrowserPreviewEventPayload;

@@ -431,7 +431,7 @@ export const navigateBrowserPreview = bindCommand(
 export const syncBrowserPreviewBounds = bindCommand(
   "syncBrowserPreviewBounds",
   (params: { tabId: string; bounds: BrowserViewportBounds }) =>
-    unwrapVoidCommand(() =>
+    unwrapCommand(() =>
       ipcCommands.shellBrowserSyncBounds(params.tabId, params.bounds),
     ),
 );
