@@ -135,6 +135,7 @@
 | `CONPTY_INITIAL_DSR_TIMEOUT`（`core/runtime/src/terminal/live_pty.rs`）           | `1 s`（Windows ConPTY 初始 DSR 过滤器自动解除窗口）    |
 | `TERMINAL_DEFAULT_COLS` × `TERMINAL_DEFAULT_ROWS`                                 | `80 × 24`                                              |
 | `TERMINAL_MIN_COLS` × `TERMINAL_MIN_ROWS`                                         | `2 × 1`                                                |
+| `TERMINAL_MAX_COLS` × `TERMINAL_MAX_ROWS`                                         | `1,000 × 500`                                          |
 
 ### 会话进阶操作与子 Agent
 
