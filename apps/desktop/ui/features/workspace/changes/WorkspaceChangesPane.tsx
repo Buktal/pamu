@@ -25,7 +25,9 @@ import {
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { workspaceGitStore } from "@/features/workspace/git";
 import { isCompletableGitOperation } from "@/features/workspace/git-workflow/gitWorkflowModel";
+import type { DiffLineComment } from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import {
   countDiffCommentsByFile,
   selectRootDiffComments,
@@ -48,7 +50,12 @@ import { WorkspaceChangesToolbar } from "./WorkspaceChangesToolbar";
 export interface WorkspaceChangesPaneProps {
   executionRoot: ExecutionRootContext | null;
   submittingDiffReview?: boolean;
+  canSendDiffReviewNow?: boolean;
   onSubmitDiffReview?: () => void;
+  onAddDiffReviewToDraft?: () => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
 }
 
 // Renders horizontal split, vertical stack, or list-only layout based on pane width and selection.
@@ -256,7 +263,12 @@ function ChangesConflictBanner({
 export function WorkspaceChangesPane({
   executionRoot,
   submittingDiffReview = false,
+  canSendDiffReviewNow = true,
   onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
 }: WorkspaceChangesPaneProps) {
   const { t } = useTranslation();
   const vm = useWorkspaceChangesPane(executionRoot);
@@ -385,7 +397,12 @@ export function WorkspaceChangesPane({
       wrapLines={vm.wrapLines}
       mutating={vm.mutating}
       submittingDiffReview={submittingDiffReview}
+      canSendDiffReviewNow={canSendDiffReviewNow}
       onSubmitDiffReview={onSubmitDiffReview}
+      onAddDiffReviewToDraft={onAddDiffReviewToDraft}
+      onQuoteLineSelection={onQuoteLineSelection}
+      onAddSingleCommentToDraft={onAddSingleCommentToDraft}
+      onSendSingleCommentNow={onSendSingleCommentNow}
       onDiffStyleChange={(next) =>
         workspaceGitStore.getState().setDiffStyle(next)
       }

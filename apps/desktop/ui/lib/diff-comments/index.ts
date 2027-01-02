@@ -1,10 +1,11 @@
 /**
- * Public entry point for pure inline diff comment models, anchor catalog extraction,
- * refresh reconciliation, and `pamu-quote` serialization helpers.
+ * Public entry point for pure inline file and diff comment models, anchor catalog extraction,
+ * content-aware line relocation, scope matching, and `pamu-quote` serialization helpers.
  */
 export {
   buildCheckpointDiffCommentScopeKey,
   buildDiffReviewSubmissionPayload,
+  buildLineRangeSelectionQuote,
   createDiffCommentId,
   type DiffCommentSide,
   type DiffLineCatalog,
@@ -14,12 +15,19 @@ export {
   diffCommentToSelectionQuote,
   extractDiffCodeExcerpt,
   extractDiffLineCatalog,
+  extractFileCodeExcerpt,
+  extractFileLineCatalog,
   formatDiffLineRangeLabel,
   MAX_DIFF_COMMENT_BODY_CHARS,
   MAX_DIFF_COMMENT_EXCERPT_CHARS,
   MAX_DIFF_COMMENT_ROOTS,
   MAX_DIFF_COMMENTS_PER_ROOT,
+  matchesCheckpointCommentScope,
+  matchesExecutionRootCommentScope,
+  matchesThreadCheckpointCommentScope,
+  matchesWorkspaceCommentScope,
   normalizeDiffLineRange,
+  normalizeFileLineRange,
   reconcileDiffCommentsWithCatalog,
   totalDiffCommentsQuoteChars,
 } from "./diffCommentModel";

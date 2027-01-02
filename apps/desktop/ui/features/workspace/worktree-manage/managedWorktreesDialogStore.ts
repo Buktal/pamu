@@ -33,7 +33,7 @@ import { applyWorktreeProbeUpdate } from "@/features/workspace/worktreeShared";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
-import { appToast, useWorkbenchSyncStore } from "@/state";
+import { appToast, useDiffCommentStore, useWorkbenchSyncStore } from "@/state";
 import {
   type BulkCleanupConfirmState,
   createMergeAndBulkActions,
@@ -310,9 +310,9 @@ function notifyRemovedWorktreeEffects(
   workspaceId: string,
   worktreePath: string,
 ): void {
-  useWorkspaceFilePreviewStore
-    .getState()
-    .closeExecutionRootTabs(buildExecutionRootKey(workspaceId, worktreePath));
+  const rootKey = buildExecutionRootKey(workspaceId, worktreePath);
+  useWorkspaceFilePreviewStore.getState().closeExecutionRootTabs(rootKey);
+  useDiffCommentStore.getState().clearExecutionRootComments(rootKey);
   useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
     workspaceId,
     worktreePath,

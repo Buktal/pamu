@@ -47,10 +47,12 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { extractErrorMessage } from "@/i18n";
 import { isHtmlWorkspacePath } from "@/lib/browser-preview";
 import { writeClipboardText } from "@/lib/clipboard";
+import type { DiffLineComment } from "@/lib/diff-comments";
 import {
   type ExecutionRootContext,
   resolveRevealInFileManagerKey,
 } from "@/lib/executionRoot";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import { appToast, type DiffSidePaneTab, useSettingsStore } from "@/state";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import {
@@ -90,7 +92,12 @@ export interface CheckpointDiffPaneProps {
   tab: DiffSidePaneTab;
   executionRoot?: ExecutionRootContext | null;
   submittingDiffReview?: boolean;
+  canSendDiffReviewNow?: boolean;
   onSubmitDiffReview?: (commentScopeKey?: string) => void;
+  onAddDiffReviewToDraft?: (commentScopeKey?: string) => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
   onOpenSource?: (relativePath: string) => void;
 }
 
@@ -317,7 +324,12 @@ export function CheckpointDiffPane({
   tab,
   executionRoot = null,
   submittingDiffReview = false,
+  canSendDiffReviewNow = true,
   onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
   onOpenSource,
 }: CheckpointDiffPaneProps) {
   const { t } = useTranslation();
@@ -466,6 +478,7 @@ export function CheckpointDiffPane({
   const {
     lineCommentsEnabled,
     handleSubmitReview,
+    handleAddToDraft,
     diffComments,
     renderAnnotation,
   } = useCheckpointDiffComments({
@@ -476,7 +489,12 @@ export function CheckpointDiffPane({
     fileDiffs: activeFileDiffs,
     paneRef,
     submittingDiffReview,
+    canSendDiffReviewNow,
     onSubmitDiffReview,
+    onAddDiffReviewToDraft,
+    onQuoteLineSelection,
+    onAddSingleCommentToDraft,
+    onSendSingleCommentNow,
   });
 
   return (
@@ -499,14 +517,16 @@ export function CheckpointDiffPane({
       enableLineComments={lineCommentsEnabled}
       onDiffLineCommentTrigger={diffComments.handleLineCommentTrigger}
       reviewBar={
-        handleSubmitReview ? (
+        handleSubmitReview || handleAddToDraft ? (
           <DiffReviewBar
             totalCount={diffComments.totalCommentCount}
             fileCount={diffComments.fileCount}
             outdatedCount={diffComments.outdatedCount}
             submitting={submittingDiffReview}
+            canSendNow={Boolean(handleSubmitReview) && canSendDiffReviewNow}
             onClear={diffComments.handleClearAll}
-            onSubmit={handleSubmitReview}
+            onAddToDraft={handleAddToDraft}
+            onSubmit={handleSubmitReview ?? (() => {})}
           />
         ) : undefined
       }

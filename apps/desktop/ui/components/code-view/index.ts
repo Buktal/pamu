@@ -6,7 +6,7 @@
 export { CodeView } from "./CodeView";
 export {
   type CodeViewDiffAnnotation,
-  type CodeViewReviewAnnotation,
+  type CodeViewFileAnnotation,
   codeCommentPriorityBadgeClass,
 } from "./codeViewModel";
 export {

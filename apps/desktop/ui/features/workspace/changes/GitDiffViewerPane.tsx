@@ -42,6 +42,8 @@ import {
   splitChangePath,
 } from "@/features/workspace/git";
 import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
+import type { DiffLineComment } from "@/lib/diff-comments";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import { GitDiffViewerHeader } from "./GitDiffViewerHeader";
 
 export interface GitDiffViewerPaneProps {
@@ -57,7 +59,12 @@ export interface GitDiffViewerPaneProps {
   readOnly?: boolean;
   commitShortOid?: string | null;
   submittingDiffReview?: boolean;
+  canSendDiffReviewNow?: boolean;
   onSubmitDiffReview?: () => void;
+  onAddDiffReviewToDraft?: () => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -304,7 +311,12 @@ export function GitDiffViewerPane({
   readOnly = false,
   commitShortOid = null,
   submittingDiffReview = false,
+  canSendDiffReviewNow = true,
   onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -348,6 +360,9 @@ export function GitDiffViewerPane({
     paneRef,
     submitting: submittingDiffReview,
     onSubmitReview: onSubmitDiffReview,
+    onQuoteSelection: onQuoteLineSelection,
+    onAddCommentToDraft: onAddSingleCommentToDraft,
+    onSendCommentNow: onSendSingleCommentNow,
   });
   const renderAnnotation = useCallback(
     (annotation: DiffLineAnnotation<CodeViewDiffAnnotation>) =>
@@ -356,12 +371,20 @@ export function GitDiffViewerPane({
         onCancel: diffComments.handleCancelComposer,
         onEdit: diffComments.handleEditComment,
         onDelete: diffComments.handleDeleteComment,
+        onQuoteSelection: diffComments.handleQuoteSelection,
+        onAddToDraft: diffComments.handleAddCommentToDraft,
+        onSendNow: diffComments.handleSendCommentNow,
+        canSendNow: canSendDiffReviewNow,
       }),
     [
+      canSendDiffReviewNow,
+      diffComments.handleAddCommentToDraft,
       diffComments.handleCancelComposer,
       diffComments.handleDeleteComment,
       diffComments.handleEditComment,
+      diffComments.handleQuoteSelection,
       diffComments.handleSaveComment,
+      diffComments.handleSendCommentNow,
     ],
   );
 
@@ -386,14 +409,16 @@ export function GitDiffViewerPane({
           )}
           className="min-h-0 flex-1"
         />
-        {!readOnly && onSubmitDiffReview && (
+        {!readOnly && (onSubmitDiffReview || onAddDiffReviewToDraft) && (
           <DiffReviewBar
             totalCount={diffComments.totalCommentCount}
             fileCount={diffComments.fileCount}
             outdatedCount={diffComments.outdatedCount}
             submitting={submittingDiffReview}
+            canSendNow={Boolean(onSubmitDiffReview) && canSendDiffReviewNow}
             onClear={diffComments.handleClearAll}
-            onSubmit={onSubmitDiffReview}
+            onAddToDraft={onAddDiffReviewToDraft}
+            onSubmit={onSubmitDiffReview ?? (() => {})}
           />
         )}
       </section>
@@ -461,14 +486,16 @@ export function GitDiffViewerPane({
           onRetryDiff={onRetryDiff}
         />
       </div>
-      {!readOnly && onSubmitDiffReview && (
+      {!readOnly && (onSubmitDiffReview || onAddDiffReviewToDraft) && (
         <DiffReviewBar
           totalCount={diffComments.totalCommentCount}
           fileCount={diffComments.fileCount}
           outdatedCount={diffComments.outdatedCount}
           submitting={submittingDiffReview}
+          canSendNow={Boolean(onSubmitDiffReview) && canSendDiffReviewNow}
           onClear={diffComments.handleClearAll}
-          onSubmit={onSubmitDiffReview}
+          onAddToDraft={onAddDiffReviewToDraft}
+          onSubmit={onSubmitDiffReview ?? (() => {})}
         />
       )}
     </section>

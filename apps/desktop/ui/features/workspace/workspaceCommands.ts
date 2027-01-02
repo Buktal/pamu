@@ -49,6 +49,7 @@ import {
   resolveWorkspaceExecutionPreset,
   SCHEDULED_TASKS_QUERY_KEY,
   THREADS_QUERY_KEY,
+  useDiffCommentStore,
   useDraftStore,
   useNavigationStore,
   useSettingsStore,
@@ -320,6 +321,7 @@ export async function removeWorkspaceFromList(
         await purgeThreadRendererState(threadId);
       }
       useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs(workspaceId);
+      useDiffCommentStore.getState().clearWorkspaceComments(workspaceId);
       useWorkbenchSyncStore
         .getState()
         .notifyExecutionRootRemoved({ workspaceId, worktreePath: null });
@@ -498,11 +500,16 @@ export async function deleteWorkspaceThread(
     if (result.worktreeRemoval) {
       if (result.worktreeRemoval.status === "removed") {
         if (thread.workspaceId && thread.worktreePath) {
+          const removedRootKey = buildExecutionRootKey(
+            thread.workspaceId,
+            thread.worktreePath,
+          );
           useWorkspaceFilePreviewStore
             .getState()
-            .closeExecutionRootTabs(
-              buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
-            );
+            .closeExecutionRootTabs(removedRootKey);
+          useDiffCommentStore
+            .getState()
+            .clearExecutionRootComments(removedRootKey);
           useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
             workspaceId: thread.workspaceId,
             worktreePath: thread.worktreePath,
@@ -512,6 +519,7 @@ export async function deleteWorkspaceThread(
         notifyKeptWorktreeAfterDelete(result.worktreeRemoval);
       }
     }
+    useDiffCommentStore.getState().clearThreadCheckpointComments(thread.id);
     await purgeThreadAndSelectFallback(thread, queryClient);
     await invalidateWorkspaceThreadQueries(queryClient);
     return result;
@@ -528,6 +536,7 @@ export async function deleteArchivedWorkspaceThreads(
     const result = await deleteArchivedThreads(threadIds);
     const deletedSet = new Set(result.deletedThreadIds);
     for (const id of result.deletedThreadIds) {
+      useDiffCommentStore.getState().clearThreadCheckpointComments(id);
       await purgeThreadRendererState(id);
     }
     const nav = useNavigationStore.getState();
