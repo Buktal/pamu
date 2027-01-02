@@ -71,27 +71,20 @@ impl StatusCheckpointInput {
 }
 
 impl CheckpointService {
-    /// Captures the pre-turn `before` baseline snapshot under the configured 5-second budget.
-    pub(super) async fn handle_capture_before(
+    /// Persists a `SkippedTimeout` checkpoint and returns `true` when `root_key` is in timeout backoff.
+    async fn skip_before_if_in_timeout_backoff(
         &self,
         thread_id: Uuid,
         turn_id: Uuid,
-        execution_root: PathBuf,
-    ) {
-        self.wait_for_in_flight_after(thread_id).await;
-        let exec_str = execution_root.to_string_lossy().into_owned();
-        let root_key = normalize_identity_key(&exec_str);
-        let now_ms = now_epoch_millis();
-
-        if self
-            .inner
-            .timeout_backoff
-            .is_cooling_down(&root_key, now_ms)
-        {
+        exec_str: &str,
+        root_key: &str,
+        now_ms: i64,
+    ) -> bool {
+        if self.inner.timeout_backoff.is_cooling_down(root_key, now_ms) {
             self.persist_status_checkpoint(StatusCheckpointInput {
                 thread_id,
                 turn_id,
-                execution_root: exec_str,
+                execution_root: exec_str.to_string(),
                 status: CheckpointStatus::SkippedTimeout,
                 error_code: Some("checkpoint_baseline_timeout_backoff".into()),
                 error_message: Some(
@@ -101,20 +94,20 @@ impl CheckpointService {
                 now_ms,
             })
             .await;
-            return;
+            return true;
         }
-        if self.is_in_timeout_backoff(&root_key) {
+        if self.is_in_timeout_backoff(root_key) {
             spawn_due_recovery_probe(
                 self,
-                exec_str.clone(),
-                root_key.clone(),
+                exec_str.to_string(),
+                root_key.to_string(),
                 thread_id,
                 self.inner.policy.baseline_timeout,
             );
             self.persist_status_checkpoint(StatusCheckpointInput {
                 thread_id,
                 turn_id,
-                execution_root: exec_str,
+                execution_root: exec_str.to_string(),
                 status: CheckpointStatus::SkippedTimeout,
                 error_code: Some("checkpoint_baseline_timeout_backoff".into()),
                 error_message: Some(
@@ -124,6 +117,34 @@ impl CheckpointService {
                 now_ms,
             })
             .await;
+            return true;
+        }
+        false
+    }
+
+    /// Captures the pre-turn `before` baseline snapshot under the configured 5-second budget.
+    pub(super) async fn handle_capture_before(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        execution_root: PathBuf,
+        cancel: tokio_util::sync::CancellationToken,
+    ) {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return,
+            _ = self.wait_for_in_flight_after(thread_id) => {}
+        }
+        if cancel.is_cancelled() {
+            return;
+        }
+        let exec_str = execution_root.to_string_lossy().into_owned();
+        let root_key = normalize_identity_key(&exec_str);
+        let now_ms = now_epoch_millis();
+        if self
+            .skip_before_if_in_timeout_backoff(thread_id, turn_id, &exec_str, &root_key, now_ms)
+            .await
+        {
             return;
         }
 
@@ -133,13 +154,29 @@ impl CheckpointService {
             .inspect_thread_checkpoint_guards(thread_id)
             .await
             .is_ok_and(|guards| guards.other_active_thread_count > 0);
+        if cancel.is_cancelled() {
+            return;
+        }
         let request = CaptureSnapshotRequest {
             cwd: execution_root,
             checkpoint_ref: before_ref_name(thread_id, turn_id),
             timeout: self.inner.policy.baseline_timeout,
-            cancel: None,
+            cancel: Some(cancel.clone()),
         };
-        let capture_result = self.run_bounded_before_capture(&root_key, request).await;
+        let capture_result = self
+            .run_bounded_before_capture(&root_key, request, &cancel)
+            .await;
+        if cancel.is_cancelled() {
+            if let Ok(CaptureOutcome::Captured(snap)) = capture_result {
+                self.cleanup_orphan_checkpoint_refs(
+                    &snap.repo_root.to_string_lossy(),
+                    vec![snap.ref_name],
+                    "checkpoint before cancel cleanup",
+                )
+                .await;
+            }
+            return;
+        }
 
         self.record_before_capture_outcome(
             BeforeCaptureContext {
@@ -160,27 +197,43 @@ impl CheckpointService {
         &self,
         root_key: &str,
         mut request: CaptureSnapshotRequest,
+        cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<CaptureOutcome, RuntimeError> {
         let deadline = tokio::time::Instant::now() + self.inner.policy.baseline_timeout;
-        let git_dir_key = tokio::time::timeout_at(
-            deadline,
-            self.inner.cli.resolve_repository_async(&request.cwd),
-        )
-        .await
-        .map_err(|_| {
-            RuntimeError::Checkpoint(CheckpointError::Timeout(
-                "checkpoint baseline repository resolution timed out".into(),
-            ))
-        })?
-        .map(|repo| normalize_identity_key(&repo.git_dir.to_string_lossy()))
-        .unwrap_or_else(|_| root_key.to_string());
+        let repo_res = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                    "checkpoint capture cancelled".into(),
+                )));
+            }
+            res = tokio::time::timeout_at(
+                deadline,
+                self.inner.cli.resolve_repository_async(&request.cwd),
+            ) => res,
+        };
+        let git_dir_key = repo_res
+            .map_err(|_| {
+                RuntimeError::Checkpoint(CheckpointError::Timeout(
+                    "checkpoint baseline repository resolution timed out".into(),
+                ))
+            })?
+            .map(|repo| normalize_identity_key(&repo.git_dir.to_string_lossy()))
+            .unwrap_or_else(|_| root_key.to_string());
         let cli = Arc::clone(&self.inner.cli);
-        match tokio::time::timeout_at(
-            deadline,
-            self.inner.locks.lock_checkpoint_capture(&git_dir_key),
-        )
-        .await
-        {
+        let lock_res = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                    "checkpoint capture cancelled".into(),
+                )));
+            }
+            res = tokio::time::timeout_at(
+                deadline,
+                self.inner.locks.lock_checkpoint_capture(&git_dir_key),
+            ) => res,
+        };
+        match lock_res {
             Err(_) => Err(RuntimeError::Checkpoint(CheckpointError::Timeout(
                 "checkpoint baseline lock wait timed out".into(),
             ))),

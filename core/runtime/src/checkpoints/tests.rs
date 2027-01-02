@@ -2513,7 +2513,12 @@ mod service_tests {
         let turn_1 = Uuid::new_v4();
         services
             .checkpoints
-            .handle_capture_before(thread_id, turn_1, repo_dir.path().to_path_buf())
+            .handle_capture_before(
+                thread_id,
+                turn_1,
+                repo_dir.path().to_path_buf(),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await;
         assert!(
             services
@@ -2534,7 +2539,12 @@ mod service_tests {
         exec_test_sqlite_ddl(&db_path, "DROP TRIGGER abort_cp_insert;");
         services
             .checkpoints
-            .handle_capture_before(thread_id, turn_1, repo_dir.path().to_path_buf())
+            .handle_capture_before(
+                thread_id,
+                turn_1,
+                repo_dir.path().to_path_buf(),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await;
         fs::write(repo_dir.path().join("base.txt"), "mutated in turn 1\n").unwrap();
         exec_test_sqlite_ddl(
@@ -2601,7 +2611,12 @@ mod service_tests {
         }
         services
             .checkpoints
-            .handle_capture_before(thread_id, turn_id, repo_dir.path().to_path_buf())
+            .handle_capture_before(
+                thread_id,
+                turn_id,
+                repo_dir.path().to_path_buf(),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await;
         let before_row = services
             .runtime

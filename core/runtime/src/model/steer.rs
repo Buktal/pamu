@@ -4,6 +4,8 @@ use pamu_provider_api::{PermissionMode, TurnAttachmentMeta, WorkspaceReference};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::Turn;
+
 /// Maximum number of mid-turn user steer injections permitted during one active turn.
 pub const MAX_STEERS_PER_TURN: usize = 16;
 
@@ -46,7 +48,7 @@ pub struct SteerTurnResult {
     pub turn_id: Uuid,
 }
 
-/// Request to regenerate the latest settled standard turn in a thread using current execution settings.
+/// Request to regenerate or retry the latest settled standard turn in a thread using current execution settings.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RegenerateTurnInput {
@@ -57,4 +59,13 @@ pub struct RegenerateTurnInput {
     pub model_id: Option<String>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+}
+
+/// Outcome returned after replaying or regenerating a settled standard turn, including how many
+/// original claimed attachments could not be cloned from disk.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegenerateTurnResult {
+    pub turn: Turn,
+    pub skipped_attachment_count: u32,
 }

@@ -89,7 +89,7 @@ impl AgentRuntime {
     }
 
     /// Broadcasts updated follow-up queue state and persists its monotonic sequence watermark.
-    async fn publish_followup_queue_update(
+    pub(in crate::runtime) async fn publish_followup_queue_update(
         &self,
         thread_id: Uuid,
         items: Vec<QueuedFollowupItem>,
@@ -602,15 +602,16 @@ impl AgentRuntime {
             .await)
     }
 
-    /// Releases transient follow-up edit pause when the last live subscriber for `thread_id` exits.
+    /// Releases transient follow-up edit pause when the last live subscriber for `thread_id` exits
+    /// and auto-advances the idle follow-up queue if edit mode was active.
     pub async fn on_stream_subscription_closed(&self, thread_id: Uuid) {
         let mut state = self.inner.state.lock().await;
         let has_receivers = state
             .subscriptions
             .get(&thread_id)
             .is_some_and(|tx| tx.receiver_count() > 0);
-        if !has_receivers {
-            state.followups.stop_editing(thread_id);
+        if !has_receivers && state.followups.stop_editing(thread_id) {
+            state.try_promote_followup_when_idle(thread_id);
         }
     }
 }
