@@ -6,7 +6,6 @@ import type {
   GitBranchMutationKind,
   GitBranchMutationResult,
   GitChangeKind,
-  GitDiffScope,
   GitLocalBranch,
   GitOperationInProgress,
   GitStatusSnapshot,
@@ -29,7 +28,7 @@ export interface CombinedGitChangeEntry {
   isBinary: boolean;
   hasStaged: boolean;
   hasUnstaged: boolean;
-  preferredScope: GitDiffScope;
+  preferredScope: "unstaged" | "staged";
 }
 
 export type SwitchAssistOverwriteKind =

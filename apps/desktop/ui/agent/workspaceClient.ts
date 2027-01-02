@@ -220,6 +220,14 @@ export const getGitStatus = bindCommand(
     ),
 );
 
+export const getGitBranchDiffFiles = bindCommand(
+  "getGitBranchDiffFiles",
+  (workspaceId, worktreePath) =>
+    unwrapCommand(() =>
+      ipcCommands.agentGitBranchDiffFiles(workspaceId, worktreePath ?? null),
+    ),
+);
+
 export const getGitDiff = bindCommand("getGitDiff", (params) =>
   unwrapCommand(() =>
     ipcCommands.agentGitDiff(

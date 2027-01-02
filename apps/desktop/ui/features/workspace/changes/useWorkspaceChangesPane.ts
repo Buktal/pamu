@@ -25,8 +25,15 @@ import {
 } from "@/features/workspace/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, useLayoutStore, useWorkbenchSyncStore } from "@/state";
+import {
+  filterChangeEntries,
+  useWorkspaceChangesPrefsStore,
+} from "./changesFilter";
+import { useGitBranchDiff } from "./useGitBranchDiff";
 import { useGitHistory } from "./useGitHistory";
 import type { ChangesPaneSource } from "./WorkspaceChangesToolbar";
+
+type ChangesPaneMode = "working" | "branch_vs_base" | "history";
 
 // Reads workspace Git and branch PR selectors for the active execution root.
 function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
@@ -58,14 +65,12 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
       ? (prSlice.status?.pullRequest ?? null)
       : null;
 
+  const activeWorkingSource: "unstaged" | "staged" =
+    activeSource === "staged" ? "staged" : "unstaged";
   const unstagedEntries = status?.unstaged ?? [];
   const stagedEntries = status?.staged ?? [];
-  const visibleEntries =
-    activeSource === "staged" ? stagedEntries : unstagedEntries;
-  const selectedEntry = useMemo<GitChangeEntry | null>(
-    () => visibleEntries.find((entry) => entry.path === selectedPath) ?? null,
-    [selectedPath, visibleEntries],
-  );
+  const rawWorkingEntries =
+    activeWorkingSource === "staged" ? stagedEntries : unstagedEntries;
 
   return {
     status,
@@ -76,7 +81,7 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
     cancellingRemoteSync,
     error,
     mutationError,
-    activeSource,
+    activeSource: activeWorkingSource,
     selectedPath,
     diffStyle,
     wrapLines,
@@ -86,8 +91,7 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
     branchPullRequest,
     unstagedEntries,
     stagedEntries,
-    visibleEntries,
-    selectedEntry,
+    rawWorkingEntries,
   };
 }
 
@@ -135,14 +139,14 @@ function useChangesGitActions(
   activeSource: GitDiffScope,
   selectedPath: string | null,
   onSelectPaneSource: (next: ChangesPaneSource) => void,
-  onRefreshHistory: () => void,
+  onRefreshAuxViews: () => void,
 ) {
   const { t } = useTranslation();
 
   const handleSourceChange = useCallback(
     (next: ChangesPaneSource) => {
       onSelectPaneSource(next);
-      if (next !== "history") {
+      if (next === "unstaged" || next === "staged") {
         void workspaceGitStore.getState().setActiveSource(next);
       }
     },
@@ -234,8 +238,8 @@ function useChangesGitActions(
     void pullRequestStore
       .getState()
       .refreshBranchStatus({ forceRefresh: true });
-    onRefreshHistory();
-  }, [onRefreshHistory]);
+    onRefreshAuxViews();
+  }, [onRefreshAuxViews]);
 
   const handleRetryDiff = useCallback(() => {
     if (!selectedPath) return;
@@ -430,23 +434,16 @@ function useConflictAgentHandoff(
   };
 }
 
-// Composes all reactive state, layout measurements, and action handlers for `WorkspaceChangesPane`.
-export function useWorkspaceChangesPane(
-  executionRoot: ExecutionRootContext | null,
+// Tracks auto-refresh nonces for History and Branch vs Base views when HEAD/base metadata changes.
+function useAuxViewRefreshNonces(
+  status: ReturnType<typeof useChangesStoreState>["status"],
+  historyMode: boolean,
+  branchVsBaseMode: boolean,
 ) {
-  const storeState = useChangesStoreState(executionRoot);
-  const conflictHandoff = useConflictAgentHandoff(
-    storeState.status,
-    executionRoot?.workspaceId ?? null,
-  );
-  const { containerRef, isWideLayout } = useWideSplitPane();
-  const [historyMode, setHistoryMode] = useState(false);
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
-  const showWorkingChanges = useCallback(() => setHistoryMode(false), []);
-  usePendingChangesFileOpen(executionRoot, storeState, showWorkingChanges);
+  const [branchRefreshNonce, setBranchRefreshNonce] = useState(0);
 
-  // Refresh history automatically when Git status metadata updates (e.g., commit, amend, branch switch).
-  const headSignature = `${storeState.status?.summary.currentBranch ?? ""}:${storeState.status?.summary.headOid ?? ""}:${storeState.status?.summary.headCommitMessage ?? ""}`;
+  const headSignature = `${status?.summary.currentBranch ?? ""}:${status?.summary.headOid ?? ""}:${status?.summary.headCommitMessage ?? ""}`;
   const prevHeadSigRef = useRef(headSignature);
   useEffect(() => {
     if (!historyMode || prevHeadSigRef.current === headSignature) return;
@@ -454,16 +451,129 @@ export function useWorkspaceChangesPane(
     setHistoryRefreshNonce((n) => n + 1);
   }, [historyMode, headSignature]);
 
+  const branchSignature = `${headSignature}:${status?.summary.defaultBranch ?? ""}:${status?.summary.aheadCount ?? 0}:${status?.summary.behindCount ?? 0}`;
+  const prevBranchSigRef = useRef(branchSignature);
+  useEffect(() => {
+    if (!branchVsBaseMode || prevBranchSigRef.current === branchSignature) {
+      return;
+    }
+    prevBranchSigRef.current = branchSignature;
+    setBranchRefreshNonce((n) => n + 1);
+  }, [branchVsBaseMode, branchSignature]);
+
+  const refreshAuxViews = useCallback(() => {
+    setHistoryRefreshNonce((n) => n + 1);
+    setBranchRefreshNonce((n) => n + 1);
+  }, []);
+
+  return { historyRefreshNonce, branchRefreshNonce, refreshAuxViews };
+}
+
+// Filters working-tree entries by `hideTestFiles` and reconciles selection when visibility changes.
+function useWorkingTreeFilteredSelection(params: {
+  active: boolean;
+  activeSource: "unstaged" | "staged";
+  rawWorkingEntries: readonly GitChangeEntry[];
+  selectedPath: string | null;
+  hideTestFiles: boolean;
+}) {
+  const {
+    active,
+    activeSource,
+    rawWorkingEntries,
+    selectedPath,
+    hideTestFiles,
+  } = params;
+  const filtered = useMemo(
+    () => filterChangeEntries(rawWorkingEntries, hideTestFiles),
+    [rawWorkingEntries, hideTestFiles],
+  );
+  const selectedEntry = useMemo<GitChangeEntry | null>(
+    () => filtered.visible.find((entry) => entry.path === selectedPath) ?? null,
+    [selectedPath, filtered.visible],
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    if (filtered.visible.length === 0) {
+      if (selectedPath !== null) {
+        void workspaceGitStore.getState().selectChange(null, activeSource);
+      }
+      return;
+    }
+    if (
+      !selectedPath ||
+      !filtered.visible.some((entry) => entry.path === selectedPath)
+    ) {
+      const fallback = filtered.visible[0]?.path ?? null;
+      if (fallback !== selectedPath) {
+        void workspaceGitStore.getState().selectChange(fallback, activeSource);
+      }
+    }
+  }, [active, activeSource, filtered.visible, selectedPath]);
+
+  return {
+    visibleEntries: filtered.visible,
+    hiddenTestCount: filtered.hiddenCount,
+    selectedEntry,
+  };
+}
+
+// Composes all reactive state, layout measurements, and action handlers for `WorkspaceChangesPane`.
+export function useWorkspaceChangesPane(
+  executionRoot: ExecutionRootContext | null,
+) {
+  const storeState = useChangesStoreState(executionRoot);
+  const hideTestFiles = useWorkspaceChangesPrefsStore(
+    (state) => state.hideTestFiles,
+  );
+  const conflictHandoff = useConflictAgentHandoff(
+    storeState.status,
+    executionRoot?.workspaceId ?? null,
+  );
+  const { containerRef, isWideLayout } = useWideSplitPane();
+  const [paneMode, setPaneMode] = useState<ChangesPaneMode>("working");
+  const showWorkingChanges = useCallback(() => setPaneMode("working"), []);
+  usePendingChangesFileOpen(executionRoot, storeState, showWorkingChanges);
+
+  const historyMode = paneMode === "history";
+  const branchVsBaseMode = paneMode === "branch_vs_base";
+  const { historyRefreshNonce, branchRefreshNonce, refreshAuxViews } =
+    useAuxViewRefreshNonces(storeState.status, historyMode, branchVsBaseMode);
+  const workingSelection = useWorkingTreeFilteredSelection({
+    active: paneMode === "working",
+    activeSource: storeState.activeSource,
+    rawWorkingEntries: storeState.rawWorkingEntries,
+    selectedPath: storeState.selectedPath,
+    hideTestFiles,
+  });
+
   const history = useGitHistory(
     executionRoot,
     historyMode,
     historyRefreshNonce,
   );
+  const branchDiff = useGitBranchDiff(
+    executionRoot,
+    branchVsBaseMode,
+    hideTestFiles,
+    branchRefreshNonce,
+  );
+
   const handleSelectPaneSource = useCallback((next: ChangesPaneSource) => {
-    setHistoryMode(next === "history");
+    setPaneMode(
+      next === "history"
+        ? "history"
+        : next === "branch_vs_base"
+          ? "branch_vs_base"
+          : "working",
+    );
   }, []);
-  const handleRefreshHistory = useCallback(() => {
-    setHistoryRefreshNonce((n) => n + 1);
+  const handleToggleHideTestFiles = useCallback(() => {
+    useWorkspaceChangesPrefsStore.getState().toggleHideTestFiles();
+  }, []);
+  const handleShowTestFiles = useCallback(() => {
+    useWorkspaceChangesPrefsStore.getState().setHideTestFiles(false);
   }, []);
 
   const discard = useDiscardConfirmation();
@@ -471,7 +581,7 @@ export function useWorkspaceChangesPane(
     storeState.activeSource,
     storeState.selectedPath,
     handleSelectPaneSource,
-    handleRefreshHistory,
+    refreshAuxViews,
   );
   const pathHandlers = useChangesPathHandlers(
     executionRoot,
@@ -480,16 +590,24 @@ export function useWorkspaceChangesPane(
 
   const paneSource: ChangesPaneSource = historyMode
     ? "history"
-    : storeState.activeSource;
+    : branchVsBaseMode
+      ? "branch_vs_base"
+      : storeState.activeSource;
 
   return {
     ...storeState,
     ...conflictHandoff,
+    hideTestFiles,
+    ...workingSelection,
     paneSource,
     historyMode,
+    branchVsBaseMode,
     history,
+    branchDiff,
     containerRef,
     isWideLayout,
+    handleToggleHideTestFiles,
+    handleShowTestFiles,
     ...discard,
     ...gitActions,
     ...pathHandlers,

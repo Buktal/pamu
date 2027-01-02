@@ -51,6 +51,7 @@ import {
   fetchThreadSnapshot,
   getBranchPullRequestStatus,
   getCheckpointDiff,
+  getGitBranchDiffFiles,
   getGitCommitDiff,
   getGitCommitFiles,
   getGitDiff,
@@ -348,6 +349,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       relativeDirs: ["src"],
     });
     await getGitStatus("ws-1");
+    await getGitBranchDiffFiles("ws-1");
     await getGitDiff({
       workspaceId: "ws-1",
       path: "src/main.rs",
@@ -435,6 +437,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_list_workspace_directory",
       "agent_watch_workspace_directories",
       "agent_git_status",
+      "agent_git_branch_diff_files",
       "agent_git_diff",
       "agent_git_stage_files",
       "agent_git_unstage_files",

@@ -27,6 +27,7 @@ import { clearEditAndResendValidation } from "@/features/threads/submission/edit
 import { threadSubmitRegistry } from "@/features/threads/submission/turnSubmitGuard";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
+import { useWorkspaceChangesPrefsStore } from "@/features/workspace/changes/changesFilter";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
@@ -194,6 +195,7 @@ export function resetAppStateForTests(): void {
   useSessionImportDialogStore.getState().reset();
   checkpointRestoreDialogStore.getState().reset();
   workspaceGitStore.getState().reset();
+  useWorkspaceChangesPrefsStore.getState().reset();
   gitWorkflowStore.getState().reset();
   useManagedWorktreesDialogStore.getState().reset();
 

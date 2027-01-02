@@ -332,6 +332,9 @@ export const commands = {
 	/** Returns an aggregated local Git status snapshot (summary, unstaged, staged) for `(workspace_id, worktree_path?)`. */
 	agentGitStatus: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_status", { workspaceId, worktreePath }, options)),
+	/** Returns cumulative committed file changes (`merge-base(base, HEAD)..HEAD`) for `(workspace_id, worktree_path?)`. */
+	agentGitBranchDiffFiles: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitBranchDiffFilesResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_branch_diff_files", { workspaceId, worktreePath }, options)),
 	/** Returns a bounded 8 MiB single-file unified diff for `path` in `scope`. */
 	agentGitDiff: (workspaceId: string, path: string, scope: GitDiffScope, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitDiffResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_diff", { workspaceId, path, scope, worktreePath }, options)),
@@ -1794,6 +1797,23 @@ export type GetWorkspaceExtensionsRequest = {
 	forceRefresh?: boolean,
 };
 
+/**  Cumulative committed file changes for `merge-base(base, HEAD)..HEAD` on the current branch. */
+export type GitBranchDiffFilesResult = {
+	available: boolean,
+	reason: GitBranchDiffUnavailableReason | null,
+	currentBranch: string | null,
+	baseRef: string | null,
+	mergeBaseOid: string | null,
+	headOid: string | null,
+	commitCount: number,
+	totalAdditions: number,
+	totalDeletions: number,
+	files: GitChangeEntry[],
+};
+
+/**  Structured reason explaining why a cumulative branch-vs-base diff is unavailable. */
+export type GitBranchDiffUnavailableReason = "git_unavailable" | "not_repository" | "workspace_unavailable" | "no_commits" | "detached_head" | "no_base_ref" | "no_merge_base";
+
 /**  Sorted list of local branches for a workspace alongside current HEAD orientation. */
 export type GitBranchListResult = {
 	available: boolean,
@@ -1923,8 +1943,11 @@ export type GitDiffResult = {
 	limitBytes: number,
 };
 
-/**  Selects whether a single-file diff inspects unstaged working-tree edits or staged index changes. */
-export type GitDiffScope = "unstaged" | "staged";
+/**
+ *  Selects whether a single-file diff inspects unstaged working-tree edits, staged index changes,
+ *  or cumulative committed changes on the current branch relative to its merge-base.
+ */
+export type GitDiffScope = "unstaged" | "staged" | "branch_vs_base";
 
 /**  Metadata for one local Git branch returned by `GitService::list_branches`. */
 export type GitLocalBranch = {
