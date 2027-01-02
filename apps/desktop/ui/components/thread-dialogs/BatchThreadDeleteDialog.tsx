@@ -43,7 +43,7 @@ export function isBatchThreadDeleteConfirmDisabled(params: {
   return params.deleting || params.loadingPreview || params.sessionCount === 0;
 }
 
-// Pure dialog body shared between BatchThreadDeleteDialog and static-markup unit tests.
+// Renders the summary, preview status, and warning body for batch thread deletion.
 export function BatchThreadDeleteDialogBody({
   target,
   preview,

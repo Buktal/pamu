@@ -33,7 +33,6 @@ import {
   useTerminalSearch,
 } from "./collaboration";
 import {
-  attachTerminalKeyboardPolicy,
   readTerminalClipboardText,
   type TerminalHostBindings,
   terminalHostRegistry,
@@ -43,8 +42,6 @@ import type {
   TerminalConnectionState,
   TerminalViewportController,
 } from "./terminalViewportController";
-
-export { attachTerminalKeyboardPolicy };
 
 export interface TerminalViewportProps {
   terminalId: string;

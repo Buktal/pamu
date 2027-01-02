@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { HostPlatform, TerminalSessionInfo } from "@pamu/contracts";
 import { resetTestTransports } from "#test/support/transportHarness";
-import { attachTerminalKeyboardPolicy } from "@/features/terminal/TerminalViewport";
 import {
+  attachTerminalKeyboardPolicy,
   createTerminalHostRegistry,
   MAX_TERMINAL_HOST_ENTRIES,
   resolveWindowsPtyOptions,

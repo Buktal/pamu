@@ -12,7 +12,7 @@ import { GeneralSettingsSection } from "@/features/settings/general";
 import {
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
-} from "@/features/settings/general/OutboundProxySettingRow";
+} from "@/features/settings/general/outboundProxySetting";
 import {
   filterSettingsNavItems,
   SettingsSidebar,

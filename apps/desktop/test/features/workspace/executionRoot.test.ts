@@ -11,6 +11,7 @@ import {
 import {
   deriveCommandTargetExecutionRoot,
   resolveWorkspaceMainExecutionRoot,
+  stripWindowsVerbatimPrefix,
   truncatePathMiddle,
 } from "@/lib/executionRoot";
 import {
@@ -90,6 +91,36 @@ describe("executionRoot", () => {
     expect(normalizeExecutionRootPathKey("D:\\")).toBe("d:/");
     expect(normalizeExecutionRootPathKey("/Repos/Alpha/")).not.toBe(
       normalizeExecutionRootPathKey("/repos/alpha/"),
+    );
+    // Align WSL2 UNC and Windows verbatim paths with Rust `normalize_identity_key`.
+    expect(
+      normalizeExecutionRootPathKey(
+        "\\\\wsl.localhost\\Ubuntu\\home\\Dev\\Pamu\\",
+      ),
+    ).toBe("//wsl.localhost/ubuntu/home/dev/pamu");
+    expect(
+      normalizeExecutionRootPathKey("\\\\wsl$\\Ubuntu\\home\\Dev\\Pamu"),
+    ).toBe("//wsl$/ubuntu/home/dev/pamu");
+    expect(
+      normalizeExecutionRootPathKey(
+        "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\Dev\\Pamu\\",
+      ),
+    ).toBe("//wsl.localhost/ubuntu/home/dev/pamu");
+    expect(
+      normalizeExecutionRootPathKey(
+        "//?/unc/WSL.LOCALHOST/Ubuntu/home/Dev/Pamu",
+      ),
+    ).toBe("//wsl.localhost/ubuntu/home/dev/pamu");
+    expect(normalizeExecutionRootPathKey("\\\\?\\C:\\Worktrees\\Demo\\")).toBe(
+      "c:/worktrees/demo",
+    );
+    expect(
+      stripWindowsVerbatimPrefix(
+        "\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\dev\\pamu",
+      ),
+    ).toBe("\\\\wsl.localhost\\Ubuntu\\home\\dev\\pamu");
+    expect(stripWindowsVerbatimPrefix("\\\\?\\C:\\Repos\\Pamu")).toBe(
+      "C:\\Repos\\Pamu",
     );
 
     const updated = applySettingsPatch(

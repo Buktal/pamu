@@ -570,13 +570,12 @@ export function TerminalDrawer({
   const worktreePath = executionRoot?.worktreePath ?? null;
   const rootKey = executionRoot?.rootKey ?? null;
   const activeRootKeyRef = useRef<string | null>(rootKey);
-  activeRootKeyRef.current = rootKey;
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    activeRootKeyRef.current = rootKey;
+    return () => {
       activeRootKeyRef.current = null;
-    },
-    [],
-  );
+    };
+  }, [rootKey]);
   const slice = getExecutionRootTerminalState(byRoot, rootKey);
   const splitLayout = reconcileSplitLayout(slice.tabs, slice.splitLayout);
   const visiblePanes = getVisibleTerminalPanes(slice);
