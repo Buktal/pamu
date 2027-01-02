@@ -12,11 +12,10 @@ use crate::{
     ExecutionRoot, RuntimeError,
     extensions::{
         ExtensionProviderPolicy, ExternalMcpProber, GetWorkspaceExtensionsRequest,
-        ImportNativeMcpServerRequest, McpProbeResult, PreparedSessionMcps, ProbeExternalMcpRequest,
+        ImportNativeMcpServerRequest, McpProbeResult, ProbeExternalMcpRequest,
         SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
         WorkspaceExtensionsSnapshot,
     },
-    model::Thread,
 };
 
 use crate::runtime::AgentRuntime;
@@ -141,26 +140,6 @@ impl AgentRuntime {
             ))
             .await?;
         Ok(resolved.workspace_id)
-    }
-
-    /// Resolves enabled external MCP servers for native session pass-through via `ExtensionsCoordinator`.
-    pub(in crate::runtime) async fn prepare_session_mcp_servers(
-        &self,
-        record: &Thread,
-    ) -> PreparedSessionMcps {
-        let requires_strict_mcp_schema = self
-            .inner
-            .providers
-            .get(record.provider.provider.as_str())
-            .is_some_and(|provider| provider.requires_strict_mcp_tool_schema());
-        self.inner
-            .extensions
-            .prepare_session_mcp_servers(
-                record,
-                self.inner.internal_mcp_bridge.get(),
-                requires_strict_mcp_schema,
-            )
-            .await
     }
 
     /// Resolves extension capabilities and launch spec for `provider_instance_id`, using descriptor metadata when disabled or invalid.

@@ -286,13 +286,15 @@ impl McpCore {
         reclaimed
     }
 
-    /// Spawns a tracked watcher that auto-reclaims an untouched ephemeral worktree once `turn_id` settles.
+    /// Spawns the single tracked watcher that auto-reclaims an untouched ephemeral worktree once
+    /// `turn_id` settles, notifying `handle_delegate` via a oneshot channel.
     pub(crate) fn spawn_ephemeral_worktree_reclaimer(
         self: &Arc<Self>,
         thread_id: Uuid,
         turn_id: Uuid,
         mut events: tokio::sync::broadcast::Receiver<crate::model::ThreadEvent>,
-    ) {
+    ) -> tokio::sync::oneshot::Receiver<bool> {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let weak_core = Arc::downgrade(self);
         let shutdown = self.services.runtime.shutdown_token();
         self.services.runtime.spawn_mcp_background(async move {
@@ -305,12 +307,17 @@ impl McpCore {
             )
             .await;
             if !settled || shutdown.is_cancelled() {
+                let _ = done_tx.send(false);
                 return;
             }
-            if let Some(core) = weak_core.upgrade() {
-                let _ = core.maybe_reclaim_ephemeral_for_thread(thread_id).await;
-            }
+            let reclaimed = if let Some(core) = weak_core.upgrade() {
+                core.maybe_reclaim_ephemeral_for_thread(thread_id).await
+            } else {
+                false
+            };
+            let _ = done_tx.send(reclaimed);
         });
+        done_rx
     }
 
     /// Spawns the single tracked watcher that auto-archives a single-shot `pamu_ask` thread once

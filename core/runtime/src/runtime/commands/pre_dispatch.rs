@@ -235,8 +235,10 @@ async fn apply_internal_mcp_session_policy(
     permission_mode: PermissionMode,
     session_mcp: &mut SessionMcpPolicy,
 ) {
-    let is_subagent =
-        record.origin == ThreadOrigin::McpInternal || record.mcp_parent_thread_id.is_some();
+    let is_subagent = matches!(
+        record.origin,
+        ThreadOrigin::McpInternal | ThreadOrigin::McpExternal
+    ) || record.mcp_parent_thread_id.is_some();
     session_mcp.is_subagent = is_subagent;
     let bridge = inner.internal_mcp_bridge.get();
 

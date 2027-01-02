@@ -459,7 +459,9 @@ export function buildFormElicitationResult(
   const content: Record<string, string | number | boolean | string[]> =
     Object.create(null);
   for (const field of fields) {
-    const answer = reply.answers[field.id];
+    const answer = Object.hasOwn(reply.answers, field.id)
+      ? reply.answers[field.id]
+      : undefined;
     const isEmpty =
       !answer ||
       (answer.type === "text" && answer.text.trim().length === 0) ||

@@ -13,10 +13,13 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::mcp::{
-    config::{MCP_INSPECT_MAX_BYTES, MCP_MAX_IDEMPOTENCY_KEY_CHARS, MCP_WAIT_MAX_MS},
+    config::{
+        MCP_INSPECT_MAX_BYTES, MCP_MAX_IDEMPOTENCY_KEY_CHARS, MCP_POST_TURN_CLEANUP_WAIT,
+        MCP_WAIT_MAX_MS,
+    },
     delegate_dispatch::{
         DelegateDispatchOutcome, check_dispatch_entry_policy, dispatch_delegate_under_lock,
-        prepare_delegate_plan, reclaim_orphan_worktree, trim_non_empty,
+        prepare_delegate_plan, trim_non_empty,
     },
     payload::{ToolResult, fit_json_object_to_budget, tool_err, tool_ok_json},
     schema::{object_schema, string_enum_prop},
@@ -322,11 +325,9 @@ pub(crate) async fn handle_delegate(
     {
         Ok(DelegateDispatchOutcome::Dispatched(outcome)) => outcome,
         Ok(DelegateDispatchOutcome::Deduplicated(record)) => {
-            reclaim_orphan_worktree(session, &plan).await;
             return Ok(build_deduplicated_receipt(session, &record).await);
         }
         Err(resp) => {
-            reclaim_orphan_worktree(session, &plan).await;
             return Ok(*resp);
         }
     };
@@ -351,10 +352,14 @@ pub(crate) async fn handle_delegate(
     )
     .await;
     let worktree_reclaimed = if wait_outcome.is_terminal {
-        session
-            .core
-            .maybe_reclaim_ephemeral_for_thread(dispatched.record.thread_id)
-            .await
+        match dispatched.worktree_reclaimed_rx {
+            Some(rx) => tokio::time::timeout(MCP_POST_TURN_CLEANUP_WAIT, rx)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(false),
+            None => false,
+        }
     } else {
         false
     };

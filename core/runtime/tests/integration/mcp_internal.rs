@@ -1546,3 +1546,95 @@ async fn round1_runtime_mcp_security_ceiling_unc_and_idempotency_regressions() {
     srv.abort();
     let _ = services.runtime.shutdown().await;
 }
+
+/// Regression test verifying external MCP threads (`pamu_ask` and `pamu_delegate` invoked from
+/// `McpInvocationScope::ExternalClient`) NEVER receive Listener A internal bridge tokens and always
+/// strip Pamu self-MCP entries even when `internal_agent_bridge_enabled` is true.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_mcp_threads_never_receive_internal_bridge_tokens_or_self_mcps() {
+    let (_dir, services, _policy, core, _claude, codex, bridge, _toolkit, ws) =
+        build_internal_harness().await;
+
+    let (ext_client, ext_srv) = connect_scope_client(
+        &core,
+        McpInvocationScope::external(Some("ExternalIDE".to_string())),
+    )
+    .await;
+
+    // 1. `pamu_ask` (no workspace -> scratch dir, `ThreadOrigin::McpExternal`)
+    let (ask_err, _ask_body, ask_raw) = call_tool_json(
+        &ext_client,
+        "pamu_ask",
+        json!({
+            "prompt": "Summarize this snippet",
+            "agent": "codex"
+        }),
+    )
+    .await;
+    assert!(!ask_err, "external pamu_ask failed: {ask_raw}");
+
+    // 2. `pamu_delegate` (registered workspace, `ThreadOrigin::McpExternal`)
+    let (del_err, _del_body, del_raw) = call_tool_json(
+        &ext_client,
+        "pamu_delegate",
+        json!({
+            "prompt": "Inspect repository layout",
+            "workspace": ws.id.to_string(),
+            "agent": "codex",
+            "permission_mode": "read_only",
+            "use_worktree": false,
+            "wait_ms": 5000
+        }),
+    )
+    .await;
+    assert!(!del_err, "external pamu_delegate failed: {del_raw}");
+
+    let sessions = codex.captured_sessions.lock().await.clone();
+    assert_eq!(
+        sessions.len(),
+        2,
+        "expected both external pamu_ask and pamu_delegate to open provider sessions"
+    );
+    for captured in &sessions {
+        assert!(
+            captured.policy.is_subagent,
+            "external MCP threads must run with is_subagent = true"
+        );
+        assert!(
+            !captured
+                .policy
+                .external_mcp_servers
+                .iter()
+                .any(|s| s.id == INTERNAL_PAMU_MCP_SERVER_ID),
+            "external MCP threads must never receive internal:pamu bridge tokens"
+        );
+        assert!(
+            !captured
+                .policy
+                .external_mcp_servers
+                .iter()
+                .any(|s| s.id == "ext-self-loop"),
+            "external MCP threads must strip spoofed Pamu self-MCP entries"
+        );
+        assert!(
+            captured
+                .policy
+                .external_mcp_servers
+                .iter()
+                .any(|s| s.id == "ext-github"),
+            "non-Pamu user external MCP servers remain available"
+        );
+    }
+    assert!(
+        bridge
+            .provisioned_threads
+            .lock()
+            .expect("lock poisoned")
+            .is_empty(),
+        "Listener A internal bridge must never mint tokens for external MCP threads"
+    );
+
+    let _ = ext_client.cancel().await;
+    ext_srv.abort();
+    let _ = services.runtime.shutdown().await;
+}
