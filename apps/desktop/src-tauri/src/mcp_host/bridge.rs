@@ -215,11 +215,11 @@ where
     let mut client_reader = BufReader::new(reader);
     let mut client_buf = Vec::new();
     let mut state = BridgeState::default();
-    let mut stream = connect_with_autostart(&endpoint, config, &mut launch_background).await?;
+    let initial_stream = connect_with_autostart(&endpoint, config, &mut launch_background).await?;
+    let (initial_read, mut pipe_writer) = tokio::io::split(initial_stream);
+    let mut pipe_reader = BufReader::new(initial_read);
 
     loop {
-        let (pipe_read_half, mut pipe_writer) = tokio::io::split(stream);
-        let mut pipe_reader = BufReader::new(pipe_read_half);
         let mut pipe_buf = Vec::new();
 
         let client_eof = pump_connected_session(
@@ -240,19 +240,26 @@ where
         fail_pending_requests(&mut state, &mut writer).await?;
         eprintln!("pamu mcp: desktop host pipe disconnected; reconnecting");
 
-        stream = reconnect_and_replay_handshake(&endpoint, config, &state, &mut launch_background)
-            .await?;
+        (pipe_reader, pipe_writer) =
+            reconnect_and_replay_handshake(&endpoint, config, &state, &mut launch_background)
+                .await?;
     }
 }
 
+/// Split buffered reader and writer halves for an active local IPC stream.
+type ReconnectedPipe = (
+    BufReader<tokio::io::ReadHalf<LocalIpcStream>>,
+    tokio::io::WriteHalf<LocalIpcStream>,
+);
+
 /// Reconnects to `endpoint` and replays the cached handshake within `config.connect_timeout`,
-/// retrying if a dying pre-created pipe instance closes mid-handshake during host restart.
+/// returning the live buffered reader/writer halves without discarding buffered unread bytes.
 async fn reconnect_and_replay_handshake<F>(
     endpoint: &LocalIpcEndpoint,
     config: BridgeConnectConfig,
     state: &BridgeState,
     launch_background: &mut F,
-) -> io::Result<LocalIpcStream>
+) -> io::Result<ReconnectedPipe>
 where
     F: FnMut() -> io::Result<()>,
 {
@@ -278,10 +285,7 @@ where
         let (replay_read, mut replay_write) = tokio::io::split(stream);
         let mut replay_reader = BufReader::new(replay_read);
         match replay_handshake(state, &mut replay_reader, &mut replay_write, deadline).await {
-            Ok(()) => {
-                let replay_read = replay_reader.into_inner();
-                return Ok(replay_read.unsplit(replay_write));
-            }
+            Ok(()) => return Ok((replay_reader, replay_write)),
             Err(err) => {
                 last_err = Some(err);
                 let Some(rem) = deadline.checked_duration_since(tokio::time::Instant::now()) else {

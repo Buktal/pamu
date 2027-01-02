@@ -21,7 +21,7 @@ use tokio::{
 use crate::mcp_host::{
     bridge::JSONRPC_DISCONNECTED_CODE,
     framing::{
-        BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
+        BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
         MAX_INFLIGHT_PROXY_REQUESTS, format_scrubbed_http_error, read_bounded_http_text,
         read_bounded_ndjson_line, write_ndjson_line,
     },
@@ -133,7 +133,10 @@ where
                         continue;
                     }
                 };
-                let is_initialize = parsed.get("method").and_then(Value::as_str) == Some("initialize");
+                let is_handshake_barrier = matches!(
+                    parsed.get("method").and_then(Value::as_str),
+                    Some("initialize" | "notifications/initialized")
+                );
                 let request_id = parsed
                     .as_object()
                     .and_then(|map| map.get("id"))
@@ -146,12 +149,13 @@ where
                     session_id: Arc::clone(&session_id),
                     out_tx: out_tx.clone(),
                 };
-                if is_initialize {
-                    // Run `initialize` inline so `Mcp-Session-Id` is established before subsequent calls.
+                if is_handshake_barrier {
+                    // Run `initialize` and `notifications/initialized` inline so session creation
+                    // and handshake completion finish strictly before subsequent calls dispatch.
                     let _permit =
                         acquire_permit_draining(&permits, &mut out_rx, &mut writer).await?;
-                    let init_fut = forward_single_frame(ctx, trimmed.to_string(), request_id);
-                    tokio::pin!(init_fut);
+                    let barrier_fut = forward_single_frame(ctx, trimmed.to_string(), request_id);
+                    tokio::pin!(barrier_fut);
                     loop {
                         tokio::select! {
                             biased;
@@ -160,7 +164,7 @@ where
                                     write_ndjson_line(&mut writer, &frame).await?;
                                 }
                             }
-                            () = &mut init_fut => break,
+                            () = &mut barrier_fut => break,
                         }
                     }
                     while let Ok(frame) = out_rx.try_recv() {
@@ -253,7 +257,7 @@ async fn stream_jsonrpc_http_post(ctx: &ProxyForwardContext, body: &str) -> Resu
     if let Some(sid) = current_sid.as_deref() {
         req = req.header("Mcp-Session-Id", sid);
     }
-    let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
+    let resp = tokio::time::timeout(BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, req.send())
         .await
         .map_err(|_| "Timed out waiting for loopback MCP HTTP headers".to_string())?
         .map_err(|err| err.to_string())?;

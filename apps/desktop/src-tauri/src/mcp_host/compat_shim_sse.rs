@@ -2,7 +2,7 @@
 //! same-origin `event: endpoint` discovery, forwarding client JSON-RPC requests over `POST`,
 //! and normalizing `tools/list` responses arriving via SSE `event: message` or inline POST bodies.
 
-use std::{collections::HashSet, io, time::Duration};
+use std::{io, time::Duration};
 
 use futures_util::StreamExt;
 use pamu_agent_runtime::extensions::is_same_origin;
@@ -18,12 +18,12 @@ use tokio::{
 use crate::mcp_host::{
     bridge::JSONRPC_DISCONNECTED_CODE,
     compat_shim::{
-        MAX_SHIM_SAME_ORIGIN_REDIRECTS, MAX_TRACKED_TOOLS_LIST_IDS, extract_tools_list_request_id,
-        normalize_ndjson_response_line, post_shim_http_frame,
+        MAX_SHIM_SAME_ORIGIN_REDIRECTS, normalize_json_string_for_antigravity, post_shim_http_frame,
     },
     framing::{
-        BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES, SameOriginRequestError, SseEvent,
-        read_bounded_ndjson_line, send_same_origin_request, write_ndjson_line,
+        BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
+        SameOriginRequestError, SseEvent, read_bounded_ndjson_line, send_same_origin_request,
+        write_ndjson_line,
     },
 };
 
@@ -48,6 +48,7 @@ async fn open_sse_stream_same_origin(
         reqwest::Method::GET,
         initial_url,
         MAX_SHIM_SAME_ORIGIN_REDIRECTS,
+        BRIDGE_UPSTREAM_HEADER_TIMEOUT,
         |mut req| {
             req = req.header("Accept", "text/event-stream");
             for (name, value) in headers {
@@ -149,18 +150,11 @@ async fn handle_sse_inbound_line<W: AsyncWrite + Unpin>(
     client: &reqwest::Client,
     post_url: &reqwest::Url,
     headers: &[(String, String)],
-    pending_tools_list_ids: &mut HashSet<String>,
     writer: &mut W,
 ) -> io::Result<()> {
     let Ok(parsed) = serde_json::from_str::<Value>(trimmed) else {
         return Ok(());
     };
-    if let Some(id_key) = extract_tools_list_request_id(&parsed) {
-        if pending_tools_list_ids.len() >= MAX_TRACKED_TOOLS_LIST_IDS {
-            pending_tools_list_ids.clear();
-        }
-        pending_tools_list_ids.insert(id_key);
-    }
     let request_id = parsed
         .as_object()
         .and_then(|map| map.get("id"))
@@ -169,7 +163,7 @@ async fn handle_sse_inbound_line<W: AsyncWrite + Unpin>(
     match post_shim_http_frame(client, post_url, headers, None, trimmed).await {
         Ok((_, frames)) => {
             for frame in frames {
-                let out = normalize_ndjson_response_line(&frame, pending_tools_list_ids);
+                let out = normalize_json_string_for_antigravity(&frame);
                 write_ndjson_line(writer, &out).await?;
             }
         }
@@ -243,7 +237,6 @@ where
 
     let mut buf_reader = BufReader::new(reader);
     let mut scratch = Vec::new();
-    let mut pending_tools_list_ids: HashSet<String> = HashSet::new();
 
     let result = loop {
         tokio::select! {
@@ -260,7 +253,6 @@ where
                     &client,
                     &post_url,
                     headers,
-                    &mut pending_tools_list_ids,
                     &mut writer,
                 )
                 .await
@@ -270,7 +262,7 @@ where
             }
             sse_event = rx.recv() => match sse_event {
                 Some(SseStreamEvent::Message(frame)) => {
-                    let out = normalize_ndjson_response_line(&frame, &mut pending_tools_list_ids);
+                    let out = normalize_json_string_for_antigravity(&frame);
                     if let Err(err) = write_ndjson_line(&mut writer, &out).await {
                         break Err(err);
                     }

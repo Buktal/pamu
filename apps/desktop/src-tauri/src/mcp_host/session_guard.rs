@@ -225,69 +225,76 @@ where
     }
 
     /// Synchronously revokes all stateful sessions and cancels all in-flight stateless calls
-    /// bound to `credential_id`, returning revoked session IDs for async worker cleanup.
+    /// bound to `credential_id`, spawning background worker cleanup for closed sessions.
     pub fn revoke_credential_sync(&self, credential_id: &str) -> Vec<SessionId> {
-        let revoked_ids = {
-            let mut guard = self.state.lock().expect("lock poisoned");
-            let matching: Vec<SessionId> = guard
-                .sessions
-                .iter()
-                .filter(|(_, session)| session.credential_id == credential_id)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in &matching {
-                if let Some(session) = guard.sessions.remove(id) {
-                    guard.retired_owners.put(id.clone(), session.credential_id);
-                    session.cancel.cancel();
-                }
-            }
-            if let Some(stateless) = guard.stateless_inflight.remove(credential_id) {
-                for (_, ct) in stateless {
-                    ct.cancel();
-                }
-            }
-            matching
-        };
+        let revoked_ids = self.drain_credential_locked(credential_id);
         self.spawn_close_sessions(revoked_ids.clone());
         revoked_ids
     }
 
-    /// Synchronously revokes every tracked stateful session and cancels every stateless call.
+    /// Synchronously revokes every tracked stateful session and cancels every stateless call,
+    /// spawning background worker cleanup for closed sessions.
     pub fn revoke_all_sync(&self) -> Vec<SessionId> {
-        let revoked_ids = {
-            let mut guard = self.state.lock().expect("lock poisoned");
-            let drained: Vec<(SessionId, TrackedSession)> = guard.sessions.drain().collect();
-            let mut ids = Vec::with_capacity(drained.len());
-            for (id, session) in drained {
+        let revoked_ids = self.drain_all_locked();
+        self.spawn_close_sessions(revoked_ids.clone());
+        revoked_ids
+    }
+
+    /// Revokes `credential_id` immediately and awaits `LocalSessionManager::close_session` directly.
+    pub async fn revoke_credential(&self, credential_id: &str) {
+        let ids = self.drain_credential_locked(credential_id);
+        for id in ids {
+            let _ = self.session_manager.close_session(&id).await;
+        }
+    }
+
+    /// Revokes all credentials immediately and awaits `LocalSessionManager::close_session` directly.
+    pub async fn revoke_all(&self) {
+        let ids = self.drain_all_locked();
+        for id in ids {
+            let _ = self.session_manager.close_session(&id).await;
+        }
+    }
+
+    /// Removes and cancels all sessions/stateless calls owned by `credential_id` under lock.
+    fn drain_credential_locked(&self, credential_id: &str) -> Vec<SessionId> {
+        let mut guard = self.state.lock().expect("lock poisoned");
+        let matching: Vec<SessionId> = guard
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.credential_id == credential_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &matching {
+            if let Some(session) = guard.sessions.remove(id) {
                 guard.retired_owners.put(id.clone(), session.credential_id);
                 session.cancel.cancel();
-                ids.push(id);
             }
-            for (_, tokens) in guard.stateless_inflight.drain() {
-                for (_, ct) in tokens {
-                    ct.cancel();
-                }
+        }
+        if let Some(stateless) = guard.stateless_inflight.remove(credential_id) {
+            for (_, ct) in stateless {
+                ct.cancel();
             }
-            ids
-        };
-        self.spawn_close_sessions(revoked_ids.clone());
-        revoked_ids
+        }
+        matching
     }
 
-    /// Revokes `credential_id` immediately and awaits `LocalSessionManager::close_session` cleanup.
-    pub async fn revoke_credential(&self, credential_id: &str) {
-        let ids = self.revoke_credential_sync(credential_id);
-        for id in ids {
-            let _ = self.session_manager.close_session(&id).await;
+    /// Removes and cancels every tracked stateful session and stateless call under lock.
+    fn drain_all_locked(&self) -> Vec<SessionId> {
+        let mut guard = self.state.lock().expect("lock poisoned");
+        let drained: Vec<(SessionId, TrackedSession)> = guard.sessions.drain().collect();
+        let mut ids = Vec::with_capacity(drained.len());
+        for (id, session) in drained {
+            guard.retired_owners.put(id.clone(), session.credential_id);
+            session.cancel.cancel();
+            ids.push(id);
         }
-    }
-
-    /// Revokes all credentials immediately and awaits `LocalSessionManager::close_session` cleanup.
-    pub async fn revoke_all(&self) {
-        let ids = self.revoke_all_sync();
-        for id in ids {
-            let _ = self.session_manager.close_session(&id).await;
+        for (_, tokens) in guard.stateless_inflight.drain() {
+            for (_, ct) in tokens {
+                ct.cancel();
+            }
         }
+        ids
     }
 
     /// Evicts and closes all idle stateful sessions exceeding `config.idle_timeout`.

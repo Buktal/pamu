@@ -1823,3 +1823,150 @@ async fn gateway_holds_concurrency_permit_for_live_sse_streams_and_releases_on_r
     idp_ct.cancel();
     host.shutdown(Duration::from_secs(2)).await;
 }
+
+/// Creates one user-managed OAuth external MCP server fixture in `settings` and `secrets`.
+fn create_oauth_test_server(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    name: &str,
+    url: &str,
+    client_id: &str,
+) -> String {
+    let (created, _) = create_user_external_mcp_server(
+        settings,
+        secrets,
+        CreateExternalMcpServerInput {
+            id: None,
+            name: name.to_string(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url: url.to_string(),
+                headers: Vec::new(),
+                auth: ExternalMcpAuthPatch::OAuth {
+                    client_id: Some(client_id.to_string()),
+                    client_secret: SecretFieldPatch::Keep,
+                    scopes: vec!["read".to_string()],
+                },
+            }),
+        },
+    )
+    .expect("create OAuth server");
+    created.id
+}
+
+/// Regression test verifying that per-server revocation fails closed on stale saves without
+/// affecting sibling servers, and that global vault reset invalidates every server.
+#[test]
+fn stale_oauth_credential_save_fails_closed_after_sign_out_and_vault_reset() {
+    use super::credential_store::{
+        RevocationEpochGuard, VaultOAuthCredentialStore, oauth_credentials_ref,
+    };
+    use rmcp::transport::auth::StoredCredentials;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::sync::Mutex as TokioMutex;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let settings = Arc::new(SettingsStore::load(dir.path()).expect("settings"));
+    let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+        dir.path(),
+        Arc::new(TestMemoryKeyProvider::default()),
+    ));
+
+    let id_a = create_oauth_test_server(
+        &settings,
+        &secrets,
+        "oauth-race",
+        "https://mcp.example.com/mcp",
+        "client-1",
+    );
+    let id_b = create_oauth_test_server(
+        &settings,
+        &secrets,
+        "oauth-sibling",
+        "https://sibling.example.com/mcp",
+        "client-2",
+    );
+
+    let vault_epoch = Arc::new(AtomicU64::new(0));
+    let epoch_a = Arc::new(AtomicU64::new(0));
+    let epoch_b = Arc::new(AtomicU64::new(0));
+    let lock_a = Arc::new(TokioMutex::new(()));
+    let store_a = VaultOAuthCredentialStore::new(
+        id_a.clone(),
+        Arc::clone(&settings),
+        Arc::clone(&secrets),
+        Arc::clone(&lock_a),
+        RevocationEpochGuard::capture(Arc::clone(&vault_epoch), Arc::clone(&epoch_a)),
+    );
+    let store_b = VaultOAuthCredentialStore::new(
+        id_b,
+        Arc::clone(&settings),
+        Arc::clone(&secrets),
+        Arc::new(TokioMutex::new(())),
+        RevocationEpochGuard::capture(Arc::clone(&vault_epoch), Arc::clone(&epoch_b)),
+    );
+    let sample_creds: StoredCredentials = serde_json::from_value(json!({
+        "client_id": "client-1",
+        "token_response": null,
+        "granted_scopes": ["read"],
+        "token_received_at": 1_700_000_000_u64,
+    }))
+    .expect("deserialize StoredCredentials fixture");
+
+    // Sibling revocation advances only server B's epoch; server A's in-flight save still succeeds.
+    store_b
+        .clear_sync()
+        .expect("clear_sync on sibling succeeds");
+    assert!(epoch_b.load(Ordering::Acquire) > 0);
+    assert_eq!(epoch_a.load(Ordering::Acquire), 0);
+    store_a
+        .save_sync(sample_creds.clone())
+        .expect("sibling revocation must not abort unrelated server A save");
+    let has_ref_a = || {
+        settings.with_current(|cfg| {
+            cfg.external_mcp_servers
+                .get(&id_a)
+                .and_then(|srv| oauth_credentials_ref(&srv.transport))
+                .is_some()
+        })
+    };
+    assert!(
+        has_ref_a(),
+        "initial save must persist credentials_secret_ref"
+    );
+
+    // Concurrent sign-out on server A clears credentials and blocks late saves from pre-sign-out store.
+    store_a.clear_sync().expect("clear_sync succeeds");
+    assert!(epoch_a.load(Ordering::Acquire) > 0);
+    let err = store_a
+        .save_sync(sample_creds.clone())
+        .expect_err("stale save after server revocation must fail closed");
+    assert!(err.to_string().contains("revoked"));
+    assert!(
+        !has_ref_a(),
+        "revoked credentials must never be resurrected"
+    );
+
+    // Re-login with a fresh store persists new creds; a stale `on_refresh_token_rejected` from
+    // `store_a` must not wipe them, while a global vault reset blocks subsequent saves.
+    let fresh_store_a = VaultOAuthCredentialStore::new(
+        id_a.clone(),
+        Arc::clone(&settings),
+        Arc::clone(&secrets),
+        lock_a,
+        RevocationEpochGuard::capture(Arc::clone(&vault_epoch), epoch_a),
+    );
+    fresh_store_a
+        .save_sync(sample_creds.clone())
+        .expect("fresh re-login save succeeds");
+    store_a
+        .clear_if_not_revoked_sync()
+        .expect("stale reject clear is a no-op");
+    assert!(has_ref_a(), "stale reject must not wipe re-logged-in creds");
+
+    vault_epoch.fetch_add(1, Ordering::AcqRel);
+    let vault_err = fresh_store_a
+        .save_sync(sample_creds)
+        .expect_err("stale save after vault reset must fail closed");
+    assert!(vault_err.to_string().contains("revoked"));
+}
