@@ -1335,3 +1335,330 @@ async fn pi_api_key_catalog_supports_keyless_loopback_multi_endpoints_and_preser
         "Pi API Key catalog must preserve native /compact slash command"
     );
 }
+
+/// Inline Node/Bun test harness verifying Pi MCP total concurrent discovery timeout (< 15s),
+/// per-server failure report isolation, Windows `.cmd` batch spawning, and post-reconnect/restart
+/// `initialize` handshakes for both `SseMcpClient` and `StdioMcpClient`.
+const PI_MCP_RESILIENCE_TEST_SCRIPT: &str = r#"
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [clientPath, nodeExec] = process.argv.slice(1);
+const { discoverAndRegisterMcpTools } = await import(pathToFileURL(clientPath).href);
+const framingPath = path.join(path.dirname(clientPath), "mcp_framing.js");
+const { MCP_DISCOVERY_TIMEOUT_MS, MCP_TOTAL_DISCOVERY_TIMEOUT_MS } = await import(
+  pathToFileURL(framingPath).href,
+);
+
+let sseConnections = 0;
+let sseInits = 0;
+let currentSseRes = null;
+let currentSseInitialized = false;
+const hangingSockets = [];
+
+const server = http.createServer((req, res) => {
+  if (req.url === "/hang") {
+    hangingSockets.push(res);
+    return;
+  }
+  if (req.url === "/fast") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (msg.method === "initialize") {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fast", version: "1" } } }));
+      } else if (msg.method === "notifications/initialized") {
+        res.end("");
+      } else if (msg.method === "tools/list") {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ok", inputSchema: { type: "object", properties: {} } }] } }));
+      } else {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "fast-ok" }] } }));
+      }
+    });
+    return;
+  }
+  if (req.url === "/sse") {
+    sseConnections += 1;
+    currentSseInitialized = false;
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    currentSseRes = res;
+    res.write(`event: endpoint\ndata: /sse-msg?conn=${sseConnections}\n\n`);
+    return;
+  }
+  if (req.url.startsWith("/sse-msg")) {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      res.writeHead(202);
+      res.end();
+      if (!currentSseRes || msg.id === undefined) return;
+      if (msg.method === "initialize") {
+        sseInits += 1;
+        currentSseInitialized = true;
+        currentSseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "sse", version: "1" } } })}\n\n`);
+        return;
+      }
+      if (!currentSseInitialized) {
+        currentSseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: "Server not initialized" } })}\n\n`);
+        return;
+      }
+      const result = msg.method === "tools/list"
+        ? { tools: [{ name: "sse_echo", inputSchema: { type: "object", properties: {} } }] }
+        : { content: [{ type: "text", text: `sse-conn-${sseConnections}` }] };
+      currentSseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const { port } = server.address();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-pi-mcp-resil-"));
+const stdioScript = path.join(tmpDir, "strict-stdio.mjs");
+fs.writeFileSync(stdioScript, `
+let initialized = false;
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString("utf8");
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      initialized = true;
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "strict-stdio", version: "1" } } }) + "\\n");
+    } else if (msg.method === "notifications/initialized") {
+      // ack
+    } else if (!initialized) {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: "Stdio server not initialized" } }) + "\\n");
+    } else if (msg.method === "tools/list") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "stdio_echo", inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+    } else if (msg.method === "tools/call") {
+      if (msg.params?.arguments?.crash) process.exit(1);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "stdio-ok:" + process.pid }] } }) + "\\n");
+    }
+  }
+});
+`);
+
+const cmdWrapper = path.join(tmpDir, "run-mcp.cmd");
+fs.writeFileSync(cmdWrapper, `@echo off\r\n"${nodeExec}" "${stdioScript}" %*\r\n`);
+const cfgFile = path.join(tmpDir, "cfg.json");
+const reportFile = path.join(tmpDir, "failures.json");
+fs.writeFileSync(cfgFile, JSON.stringify({
+  failureReportPath: reportFile,
+  servers: [
+    { id: "s-fast", name: "fast", isInternal: false, transport: { type: "http", url: `http://127.0.0.1:${port}/fast`, headers: {} } },
+    { id: "s-hang", name: "hanging", isInternal: false, transport: { type: "http", url: `http://127.0.0.1:${port}/hang`, headers: {} } },
+    { id: "s-sse", name: "sse", isInternal: false, transport: { type: "sse", url: `http://127.0.0.1:${port}/sse`, headers: {} } },
+    {
+      id: "s-stdio",
+      name: "cmdstdio",
+      isInternal: false,
+      transport: process.platform === "win32"
+        ? { type: "stdio", command: cmdWrapper, args: [], env: {} }
+        : { type: "stdio", command: nodeExec, args: [stdioScript], env: {} },
+    },
+  ],
+}));
+process.env.PAMU_PI_MCP_CONFIG_FILE = cfgFile;
+
+const registered = [];
+const activeClients = [];
+try {
+  const start = Date.now();
+  await discoverAndRegisterMcpTools(
+    { registerTool: (t) => registered.push(t) },
+    new Set(),
+    activeClients,
+    { totalTimeoutMs: 400 },
+  );
+  const elapsed = Date.now() - start;
+  const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
+  const sseTool = registered.find((t) => t.name === "mcp__sse__sse_echo");
+  const stdioTool = registered.find((t) => t.name === "mcp__cmdstdio__stdio_echo");
+  const fastTool = registered.find((t) => t.name === "mcp__fast__ok");
+  if (!sseTool || !stdioTool || !fastTool) {
+    throw new Error(`Missing expected tools: ${JSON.stringify(registered.map((t) => t.name))}`);
+  }
+
+  const sseOut1 = await sseTool.execute("c1", {});
+  currentSseRes.end();
+  await new Promise((r) => setTimeout(r, 80));
+  const sseOut2 = await sseTool.execute("c2", {});
+
+  const stdioOut1 = await stdioTool.execute("c3", {});
+  let crashErr = false;
+  try { await stdioTool.execute("c4", { crash: true }); } catch { crashErr = true; }
+  await new Promise((r) => setTimeout(r, 80));
+  const stdioOut2 = await stdioTool.execute("c5", {});
+
+  console.log(JSON.stringify({
+    discoveryTimeoutMs: MCP_DISCOVERY_TIMEOUT_MS,
+    totalDiscoveryTimeoutMs: MCP_TOTAL_DISCOVERY_TIMEOUT_MS,
+    elapsed,
+    reportFailures: report.failures,
+    sseInits,
+    sseOut1: sseOut1.content[0].text,
+    sseOut2: sseOut2.content[0].text,
+    crashErr,
+    restartedNewPid: stdioOut1.content[0].text !== stdioOut2.content[0].text,
+  }));
+} finally {
+  for (const c of activeClients) c.close();
+  if (currentSseRes) currentSseRes.end();
+  for (const r of hangingSockets) r.destroy();
+  server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+"#;
+
+/// Verifies Pi MCP discovery enforces a total timeout well below `CONTROL_RPC_TIMEOUT` (15 s),
+/// isolates per-server timeouts into the failure report, safely spawns Windows `.cmd` scripts,
+/// and re-runs `initialize` after `SseMcpClient` reconnect and `StdioMcpClient` child restart.
+#[test]
+fn pi_mcp_client_enforces_total_discovery_timeout_failure_report_cmd_spawn_and_reconnect_handshake()
+{
+    let client_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mcp_client.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi MCP resilience test");
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args(["--input-type=module", "-e", PI_MCP_RESILIENCE_TEST_SCRIPT])
+        .arg(&client_path)
+        .arg(&runtime);
+    let output = cmd.output().expect("execute Pi MCP resilience test");
+    assert!(
+        output.status.success(),
+        "Pi MCP resilience JS test failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+    assert!(
+        out["discoveryTimeoutMs"].as_u64().unwrap_or(u64::MAX) < 15_000,
+        "per-RPC discovery timeout must stay below CONTROL_RPC_TIMEOUT (15s)"
+    );
+    assert!(
+        out["totalDiscoveryTimeoutMs"].as_u64().unwrap_or(u64::MAX) < 15_000,
+        "total discovery timeout must stay well below CONTROL_RPC_TIMEOUT (15s)"
+    );
+    assert!(
+        out["elapsed"].as_u64().unwrap_or(u64::MAX) < 5_000,
+        "hanging server must be cut off promptly by total discovery budget"
+    );
+    assert_eq!(out["reportFailures"][0]["serverName"], "hanging");
+    assert_eq!(out["sseInits"], 2, "SSE reconnect must re-run initialize");
+    assert_eq!(out["sseOut1"], "sse-conn-1");
+    assert_eq!(out["sseOut2"], "sse-conn-2");
+    assert_eq!(out["crashErr"], true);
+    assert_eq!(
+        out["restartedNewPid"], true,
+        "Stdio restart must respawn and re-run initialize"
+    );
+}
+
+/// Verifies `materialize_pi_mcp_config` unwraps Windows `.cmd` Node shims via `resolve_command_for_spawn`
+/// and `read_registration_failures` parses and redacts per-server registration failure notices.
+#[test]
+fn pi_mcp_config_resolves_cmd_shims_and_redacts_registration_failures() {
+    use pamu_provider_api::{
+        HydratedExternalMcpTransport, ResolvedExternalMcpServer, SessionMcpPolicy,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let script_path = dir.path().join("fake-mcp.js");
+    std::fs::write(&script_path, "console.log('ok');").unwrap();
+
+    #[cfg(windows)]
+    let (cmd_name, expected_script) = {
+        let shim = dir.path().join("my-mcp.cmd");
+        std::fs::write(&shim, "@ECHO off\r\n\"node\" \"%~dp0\\fake-mcp.js\" %*\r\n").unwrap();
+        ("my-mcp".to_string(), Some(script_path.clone()))
+    };
+    #[cfg(not(windows))]
+    let (cmd_name, expected_script): (String, Option<std::path::PathBuf>) = {
+        (
+            script_path.to_string_lossy().into_owned(),
+            Some(script_path.clone()),
+        )
+    };
+
+    let policy = SessionMcpPolicy {
+        external_mcp_servers: vec![ResolvedExternalMcpServer {
+            id: "ext-1".into(),
+            name: "my-mcp".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: cmd_name,
+                args: vec!["--flag".into()],
+                env: Vec::new(),
+            },
+            secret_values: vec!["super-secret-token-xyz".into()],
+        }],
+        disabled_workspace_mcp_names: Vec::new(),
+        ..Default::default()
+    };
+
+    let guard = crate::mcp_config::materialize_pi_mcp_config(&policy, Some(dir.path().as_os_str()))
+        .expect("materialize config")
+        .expect("non-empty policy produces guard");
+    let cfg: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(guard.path()).unwrap()).unwrap();
+    let transport = &cfg["servers"][0]["transport"];
+    if let Some(script) = expected_script {
+        let args = transport["args"].as_array().expect("args array");
+        assert!(
+            args.first()
+                .and_then(|v| v.as_str())
+                .is_some_and(|first| std::path::Path::new(first) == script.as_path()),
+            "expected unwrapped script path in args[0], got: {transport:?}"
+        );
+        assert_eq!(args.get(1).and_then(|v| v.as_str()), Some("--flag"));
+    }
+
+    let report_path = cfg["failureReportPath"]
+        .as_str()
+        .expect("failureReportPath must be embedded in config");
+    std::fs::write(
+        report_path,
+        serde_json::to_vec(&json!({
+            "failures": [{
+                "serverName": "my-mcp",
+                "detail": "auth failed with super-secret-token-xyz"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let failures = guard.read_registration_failures(&["super-secret-token-xyz".into()]);
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].0, "my-mcp");
+    assert!(
+        !failures[0].1.contains("super-secret-token-xyz"),
+        "secret leaked in failure detail: {}",
+        failures[0].1
+    );
+    assert!(failures[0].1.contains("[REDACTED]"));
+}

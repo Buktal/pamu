@@ -1031,3 +1031,234 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
 
     runtime.shutdown().await;
 }
+
+/// Verifies Codex `connect()` cancels promptly on `Interrupt` and `Shutdown` when `initialize` stalls.
+#[tokio::test]
+async fn codex_connect_open_cancels_promptly_on_interrupt_and_shutdown() {
+    use pamu_provider_api::{
+        ProviderCommand, ProviderEvent, ResolvedProviderLaunch, SessionContext, TurnInput,
+    };
+
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let adapter = CodexAdapter;
+
+    let make_launch = || {
+        let mut launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(peer.clone()),
+            ..ProviderLaunchSpec::default()
+        });
+        launch
+            .runtime
+            .environment
+            .push(("CODEX_TEST_HANG_INIT".into(), "1".into()));
+        launch
+    };
+
+    // Case A: Interrupt cancels stalled connect/open handshake promptly and emits TurnFinished(Interrupted) + Disconnected.
+    let mut sess_a = adapter
+        .connect(SessionContext {
+            workspace: folder.path().into(),
+            native_session_id: None,
+            launch: make_launch(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let turn_id = Uuid::new_v4();
+    sess_a
+        .commands
+        .send(ProviderCommand::Start {
+            turn_id,
+            input: TurnInput {
+                prompt: "hello".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let started = std::time::Instant::now();
+    sess_a
+        .commands
+        .send(ProviderCommand::Interrupt { turn_id })
+        .await
+        .unwrap();
+
+    let mut saw_interrupted = false;
+    let mut saw_disconnected = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, sess_a.events.recv()).await {
+        match ev {
+            ProviderEvent::TurnFinished {
+                turn_id: tid,
+                status: TurnStatus::Interrupted,
+                ..
+            } if tid == turn_id => saw_interrupted = true,
+            ProviderEvent::Disconnected { .. } => {
+                saw_disconnected = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_interrupted,
+        "expected TurnFinished(Interrupted) on connect cancel"
+    );
+    assert!(saw_disconnected, "expected Disconnected on connect cancel");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "connect interrupt took too long: {:?}",
+        started.elapsed()
+    );
+
+    // Case B: Shutdown cancels stalled connect/open handshake promptly without waiting 20 s.
+    let mut sess_b = adapter
+        .connect(SessionContext {
+            workspace: folder.path().into(),
+            native_session_id: None,
+            launch: make_launch(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let shut_started = std::time::Instant::now();
+    sess_b
+        .commands
+        .send(ProviderCommand::Shutdown)
+        .await
+        .unwrap();
+    let ev = tokio::time::timeout(Duration::from_secs(4), sess_b.events.recv())
+        .await
+        .expect("shutdown during connect must not wait 20 s")
+        .expect("expected Disconnected event");
+    assert!(
+        matches!(ev, ProviderEvent::Disconnected { .. }),
+        "expected Disconnected on connect shutdown, got: {ev:?}"
+    );
+    assert!(shut_started.elapsed() < Duration::from_secs(4));
+}
+
+/// Verifies Codex mid-session 20 s `thread/resume` cancels promptly on `Interrupt` and `Shutdown`.
+#[tokio::test]
+async fn codex_mid_session_thread_resume_cancels_promptly_on_interrupt_and_shutdown() {
+    use pamu_provider_api::{
+        ProviderCommand, ProviderEvent, ResolvedProviderLaunch, SessionContext, TurnInput,
+    };
+
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let adapter = CodexAdapter;
+
+    let make_launch = || {
+        let mut launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(peer.clone()),
+            ..ProviderLaunchSpec::default()
+        });
+        launch
+            .runtime
+            .environment
+            .push(("CODEX_TEST_HANG_RESUME".into(), "1".into()));
+        launch
+    };
+
+    // Helper: open a session and finish Turn 1 in Ask mode so Turn 2 in AutoEdit triggers `thread/resume`.
+    let mut sess = adapter
+        .connect(SessionContext {
+            workspace: folder.path().into(),
+            native_session_id: None,
+            launch: make_launch(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let turn1 = Uuid::new_v4();
+    sess.commands
+        .send(ProviderCommand::Start {
+            turn_id: turn1,
+            input: TurnInput {
+                prompt: "hello".into(),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let t1_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(t1_deadline, sess.events.recv()).await {
+        if matches!(
+            ev,
+            ProviderEvent::TurnFinished {
+                turn_id,
+                status: TurnStatus::Completed,
+                ..
+            } if turn_id == turn1
+        ) {
+            break;
+        }
+    }
+
+    // Turn 2 switches permission mode (Ask -> AutoEdit) triggering hanging `thread/resume`.
+    let turn2 = Uuid::new_v4();
+    let input2 = TurnInput {
+        prompt: "second".into(),
+        permission_mode: PermissionMode::AutoEdit,
+        ..Default::default()
+    };
+    sess.commands
+        .send(ProviderCommand::Start {
+            turn_id: turn2,
+            input: input2,
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let started = std::time::Instant::now();
+    sess.commands
+        .send(ProviderCommand::Interrupt { turn_id: turn2 })
+        .await
+        .unwrap();
+
+    let mut saw_interrupted = false;
+    let mut saw_disconnected = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, sess.events.recv()).await {
+        match ev {
+            ProviderEvent::TurnFinished {
+                turn_id,
+                status: TurnStatus::Interrupted,
+                ..
+            } if turn_id == turn2 => saw_interrupted = true,
+            ProviderEvent::Disconnected { .. } => {
+                saw_disconnected = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        saw_interrupted,
+        "expected TurnFinished(Interrupted) during thread/resume"
+    );
+    assert!(
+        saw_disconnected,
+        "expected Disconnected after cancelling hung thread/resume"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "thread/resume interrupt took too long: {:?}",
+        started.elapsed()
+    );
+}

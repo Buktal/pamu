@@ -86,6 +86,11 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
     let native_session_id = context.native_session_id.clone();
     let workspace = context.workspace.clone();
     let mcp_policy = context.workspace_trust.clone();
+    let instance_path_env = context
+        .launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsString::from);
     let (extension, canonical_workspace, mcp_config_guard) =
         tokio::task::spawn_blocking(move || {
             if let Some(session_path) = native_session_id.as_deref()
@@ -99,7 +104,8 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
             let canonical_workspace =
                 dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
             let mcp_config_guard =
-                materialize_pi_mcp_config(&mcp_policy).map_err(ProviderError::ConnectionFailed)?;
+                materialize_pi_mcp_config(&mcp_policy, instance_path_env.as_deref())
+                    .map_err(ProviderError::ConnectionFailed)?;
             Ok((extension, canonical_workspace, mcp_config_guard))
         })
         .await

@@ -8,8 +8,10 @@ export const MAX_SAME_ORIGIN_REDIRECTS = 3;
 export const MAX_MCP_TOOLS_PER_SERVER = 128;
 export const MAX_MCP_LIST_PAGES = 16;
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
-export const MCP_DISCOVERY_TIMEOUT_MS = 15_000;
+export const MCP_DISCOVERY_TIMEOUT_MS = 6_000;
+export const MCP_TOTAL_DISCOVERY_TIMEOUT_MS = 8_000;
 export const MCP_CALL_TIMEOUT_MS = 180_000;
+export const MAX_MCP_FAILURE_DETAIL_CHARS = 512;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const POST_REDIRECT_STATUSES = new Set([307, 308]);
@@ -257,7 +259,7 @@ export function buildInitializeParams() {
 }
 
 // Paginates `tools/list` on any MCP client implementing `request(...)` up to `MAX_MCP_TOOLS_PER_SERVER`.
-export async function listToolsPaginated(client) {
+export async function listToolsPaginated(client, externalSignal) {
   const tools = [];
   let cursor;
   for (let page = 0; page < MAX_MCP_LIST_PAGES; page += 1) {
@@ -265,6 +267,7 @@ export async function listToolsPaginated(client) {
       "tools/list",
       cursor ? { cursor } : {},
       MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
     );
     const batch = Array.isArray(result?.tools) ? result.tools : [];
     for (const tool of batch) {
@@ -278,4 +281,188 @@ export async function listToolsPaginated(client) {
     if (!cursor) break;
   }
   return tools;
+}
+
+// Escapes one argument token for Windows `cmd.exe /d /s /c` invocation of a non-unwrappable `.cmd`/`.bat` file.
+function escapeWindowsCmdToken(token, quoteIfNeeded) {
+  if (/[\r\n\0]/.test(token)) {
+    throw new Error(
+      "Windows batch command argument contains control characters",
+    );
+  }
+  const needsQuotes =
+    quoteIfNeeded || token.length === 0 || /[\s"&|<>()^%!]/.test(token);
+  const escaped = token.replace(/(\\*)"/g, '$1$1\\"');
+  if (!needsQuotes) {
+    return escaped;
+  }
+  const quoted = `"${escaped.replace(/(\\+)$/, "$1$1")}"`;
+  return quoted.replace(/[&|<>()^%!]/g, (ch) => `^${ch}`);
+}
+
+// Formats a safe Windows `cmd.exe /d /s /c` command line for batch scripts that cannot be unwrapped to `.exe`/Node.
+export function formatWindowsCmdCommandLine(command, args) {
+  const parts = [
+    escapeWindowsCmdToken(String(command), true),
+    ...(Array.isArray(args)
+      ? args.map((arg) => escapeWindowsCmdToken(String(arg), false))
+      : []),
+  ];
+  return `"${parts.join(" ")}"`;
+}
+
+// Truncates a failure diagnostic into a bounded single-line detail string.
+export function formatMcpFailureDetail(err) {
+  const raw = String(err?.message || err || "Unknown MCP error")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (raw.length <= MAX_MCP_FAILURE_DETAIL_CHARS) return raw;
+  return `${raw.slice(0, MAX_MCP_FAILURE_DETAIL_CHARS)}...`;
+}
+
+// Converts an MCP `CallToolResult` into Pi's `{ content, details }` tool execution return shape.
+export function formatMcpToolResult(serverName, toolName, result) {
+  const rawContent = Array.isArray(result?.content) ? result.content : [];
+  const content = rawContent.map((block) => {
+    if (block && block.type === "text" && typeof block.text === "string") {
+      return { type: "text", text: block.text };
+    }
+    return { type: "text", text: JSON.stringify(block) };
+  });
+  if (content.length === 0) {
+    content.push({ type: "text", text: JSON.stringify(result ?? {}) });
+  }
+  const isError = result?.isError === true;
+  if (isError) {
+    const msg = content.map((c) => c.text).join("\n") || "MCP tool call failed";
+    throw new Error(msg);
+  }
+  return {
+    content,
+    details: { server: serverName, tool: toolName, isError: false },
+  };
+}
+
+// Streamable HTTP JSON-RPC 2.0 client connecting Pi extensions to Internal Listener A or HTTP MCP servers.
+export class HttpMcpClient {
+  constructor(server) {
+    this.server = server;
+    this.url = server.transport.url;
+    this.headers = server.transport.headers || {};
+    this.sessionId = null;
+    this.nextId = 1;
+  }
+
+  // Posts one JSON-RPC message with manual same-origin redirects and bounded response reading.
+  async postRpc(payload, timeoutMs, externalSignal) {
+    const { signal, cleanup } = createTimeoutSignal(timeoutMs, externalSignal);
+    try {
+      const reqHeaders = {
+        ...this.headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      if (this.sessionId) {
+        reqHeaders["Mcp-Session-Id"] = this.sessionId;
+      }
+      const resp = await fetchSameOrigin(this.url, {
+        method: "POST",
+        headers: reqHeaders,
+        body: JSON.stringify(payload),
+        signal,
+      });
+      const nextSid = resp.headers.get("mcp-session-id");
+      if (nextSid?.trim()) {
+        this.sessionId = nextSid.trim();
+      }
+      const text = await readBoundedText(resp, MAX_MCP_HTTP_BODY_BYTES);
+      if (!resp.ok) {
+        const err = new Error(`HTTP ${resp.status}: ${text.trim()}`);
+        err.httpStatus = resp.status;
+        throw err;
+      }
+      if (!text.trim()) return null;
+      const contentType = (
+        resp.headers.get("content-type") || ""
+      ).toLowerCase();
+      if (contentType.includes("text/event-stream")) {
+        const frames = parseSseJsonFrames(text, MAX_MCP_SSE_EVENT_BYTES);
+        const match = frames.find((f) => f && f.id === payload.id);
+        return match ?? frames[frames.length - 1] ?? null;
+      }
+      return JSON.parse(text);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Sends one JSON-RPC request and returns its `result`, throwing on protocol error.
+  async request(method, params, timeoutMs, externalSignal) {
+    const id = this.nextId++;
+    const payload = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    };
+    const frame = await this.postRpc(payload, timeoutMs, externalSignal);
+    if (!frame) {
+      throw new Error(
+        `MCP server '${this.server.name}' returned empty response for ${method}`,
+      );
+    }
+    if (frame.error) {
+      throw new Error(frame.error.message || `MCP error (${frame.error.code})`);
+    }
+    return frame.result;
+  }
+
+  // Performs MCP `initialize` + `notifications/initialized` handshake.
+  async initialize(externalSignal) {
+    this.sessionId = null;
+    await this.request(
+      "initialize",
+      buildInitializeParams(),
+      MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
+    );
+    await this.postRpc(
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
+    ).catch(() => {});
+  }
+
+  // Lists tools with bounded pagination up to `MAX_MCP_TOOLS_PER_SERVER`.
+  listTools(externalSignal) {
+    return listToolsPaginated(this, externalSignal);
+  }
+
+  // Invokes one tool via `tools/call`, re-initializing once strictly on HTTP 404 expired session.
+  async callTool(name, args, externalSignal) {
+    try {
+      return await this.request(
+        "tools/call",
+        { name, arguments: args ?? {} },
+        MCP_CALL_TIMEOUT_MS,
+        externalSignal,
+      );
+    } catch (err) {
+      if (err && err.httpStatus === 404 && !externalSignal?.aborted) {
+        await this.initialize(externalSignal);
+        return this.request(
+          "tools/call",
+          { name, arguments: args ?? {} },
+          MCP_CALL_TIMEOUT_MS,
+          externalSignal,
+        );
+      }
+      throw err;
+    }
+  }
+
+  // Releases HTTP session state.
+  close() {
+    this.sessionId = null;
+  }
 }

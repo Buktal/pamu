@@ -1,7 +1,11 @@
 //! Live Codex app-server session runner: subprocess launch, `initialize`/`thread/*` handshake,
 //! per-turn dispatch, reverse-request approval handling, and bounded per-turn reasoning tracking.
 
-use std::{collections::HashMap, num::NonZeroUsize, path::PathBuf};
+use std::{
+    collections::{HashMap, VecDeque},
+    num::NonZeroUsize,
+    path::PathBuf,
+};
 
 use lru::LruCache;
 use serde_json::{Value, json};
@@ -18,7 +22,7 @@ use pamu_platform::process;
 use pamu_provider_api::{
     INLINE_CODE_COMMENT_INSTRUCTIONS, InteractionReply, PermissionMode, ProviderCommand,
     ProviderError, ProviderEvent, ProviderFailure, ProviderNotice, ProviderSession, SessionContext,
-    TurnInput,
+    TurnInput, TurnStatus,
 };
 
 use crate::{
@@ -125,17 +129,44 @@ pub(crate) async fn connect(context: SessionContext) -> Result<ProviderSession, 
     Ok(session)
 }
 
-/// Opens a Codex thread, runs the active session loop, closes the subprocess, and emits `Disconnected`.
+/// Opens a Codex thread (cancellable on `Interrupt`/`Shutdown`), runs the active session loop,
+/// closes the subprocess, and emits `Disconnected`.
 async fn run(
     process: JsonProcess,
     context: SessionContext,
     startup_notices: Vec<ProviderNotice>,
-    input: mpsc::Receiver<ProviderCommand>,
+    mut input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
 ) {
     let mut peer = Peer::new(process);
     let workspace = context.workspace.clone();
-    let result = open(&mut peer, context).await;
+    let mut buffered = VecDeque::new();
+    let result = {
+        let mut open_fut = std::pin::pin!(open(&mut peer, context));
+        loop {
+            tokio::select! {
+                biased;
+                command = input.recv() => match command {
+                    Some(ProviderCommand::Shutdown) | None => {
+                        break Err("Codex session closed".to_string());
+                    }
+                    Some(ProviderCommand::Interrupt { turn_id }) => {
+                        let _ = events
+                            .send(ProviderEvent::TurnFinished {
+                                turn_id,
+                                status: TurnStatus::Interrupted,
+                                error: None,
+                                failure: None,
+                            })
+                            .await;
+                        break Err("Codex connection interrupted".to_string());
+                    }
+                    Some(other) => buffered.push_back(other),
+                },
+                res = &mut open_fut => break res,
+            }
+        }
+    };
     let reason = match result {
         Ok(native_session_id) => {
             let mut session = Session::new(peer, workspace, native_session_id, events.clone());
@@ -152,7 +183,7 @@ async fn run(
                     return;
                 }
             }
-            let result = session.run(input).await;
+            let result = session.run(input, buffered).await;
             session.peer.close().await;
             result
                 .err()
@@ -252,21 +283,28 @@ impl Session {
     }
 
     /// Drives the bidirectional command/event loop until `Shutdown` or subprocess termination.
-    async fn run(&mut self, mut input: mpsc::Receiver<ProviderCommand>) -> Result<(), String> {
+    async fn run(
+        &mut self,
+        mut input: mpsc::Receiver<ProviderCommand>,
+        mut buffered: VecDeque<ProviderCommand>,
+    ) -> Result<(), String> {
         loop {
+            while let Some(command) = buffered.pop_front() {
+                if !self
+                    .dispatch_command(command, &mut input, &mut buffered)
+                    .await?
+                {
+                    return Ok(());
+                }
+            }
             tokio::select! {
                 command = input.recv() => match command {
-                    Some(ProviderCommand::Start { turn_id, input }) => self.start(turn_id, input).await?,
-                    Some(ProviderCommand::Interrupt { turn_id }) => self.interrupt(turn_id).await?,
-                    Some(ProviderCommand::Steer { turn_id, steer_id, input }) => {
-                        self.steer(turn_id, steer_id, input).await?;
+                    Some(cmd) => {
+                        if !self.dispatch_command(cmd, &mut input, &mut buffered).await? {
+                            return Ok(());
+                        }
                     }
-                    Some(ProviderCommand::Respond { request_id, reply }) => self.respond(request_id, reply).await?,
-                    Some(ProviderCommand::Compact { turn_id, .. }) => self.compact(turn_id).await?,
-                    Some(ProviderCommand::CancelSubagent { native_subagent_id }) => {
-                        self.cancel_subagent(&native_subagent_id).await?;
-                    }
-                    Some(ProviderCommand::Shutdown) | None => return Ok(()),
+                    None => return Ok(()),
                 },
                 frame = self.peer.next_frame() => match frame {
                     Ok(Some(frame)) => self.receive(frame).await?,
@@ -277,8 +315,95 @@ impl Session {
         }
     }
 
+    /// Dispatches one runtime command; returns `false` when `Shutdown` should end the session loop.
+    async fn dispatch_command(
+        &mut self,
+        command: ProviderCommand,
+        input: &mut mpsc::Receiver<ProviderCommand>,
+        buffered: &mut VecDeque<ProviderCommand>,
+    ) -> Result<bool, String> {
+        match command {
+            ProviderCommand::Start {
+                turn_id,
+                input: turn_input,
+            } => return self.start(turn_id, turn_input, input, buffered).await,
+            ProviderCommand::Interrupt { turn_id } => self.interrupt(turn_id).await?,
+            ProviderCommand::Steer {
+                turn_id,
+                steer_id,
+                input: steer_input,
+            } => {
+                self.steer(turn_id, steer_id, steer_input).await?;
+            }
+            ProviderCommand::Respond { request_id, reply } => {
+                self.respond(request_id, reply).await?
+            }
+            ProviderCommand::Compact { turn_id, .. } => self.compact(turn_id).await?,
+            ProviderCommand::CancelSubagent { native_subagent_id } => {
+                self.cancel_subagent(&native_subagent_id).await?;
+            }
+            ProviderCommand::Shutdown => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Executes `thread/resume` while staying cancellable on `Interrupt` for `turn_id` or `Shutdown`.
+    async fn resume_thread_cancellable(
+        &mut self,
+        turn_id: Uuid,
+        input: &mut mpsc::Receiver<ProviderCommand>,
+        buffered: &mut VecDeque<ProviderCommand>,
+    ) -> Result<bool, String> {
+        let params = json!({
+            "threadId": self.native_session_id,
+            "cwd": self.workspace,
+            "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
+        });
+        enum ResumeOutcome {
+            Resumed,
+            Shutdown,
+            Interrupted,
+        }
+        let outcome = {
+            let mut resume_fut = std::pin::pin!(self.peer.call("thread/resume", params));
+            loop {
+                tokio::select! {
+                    biased;
+                    command = input.recv() => match command {
+                        Some(ProviderCommand::Shutdown) | None => break Ok(ResumeOutcome::Shutdown),
+                        Some(ProviderCommand::Interrupt { turn_id: id }) if id == turn_id => {
+                            break Ok(ResumeOutcome::Interrupted);
+                        }
+                        Some(other) => buffered.push_back(other),
+                    },
+                    res = &mut resume_fut => break res.map(|_| ResumeOutcome::Resumed),
+                }
+            }
+        }?;
+        match outcome {
+            ResumeOutcome::Resumed => Ok(true),
+            ResumeOutcome::Shutdown => Ok(false),
+            ResumeOutcome::Interrupted => {
+                self.emit(ProviderEvent::TurnFinished {
+                    turn_id,
+                    status: TurnStatus::Interrupted,
+                    error: None,
+                    failure: None,
+                })
+                .await?;
+                Err("Codex thread resume interrupted".into())
+            }
+        }
+    }
+
     /// Starts one turn on the bound Codex thread, refreshing session approvals when permission mode changes.
-    async fn start(&mut self, turn_id: Uuid, input: TurnInput) -> Result<(), String> {
+    async fn start(
+        &mut self,
+        turn_id: Uuid,
+        input: TurnInput,
+        commands: &mut mpsc::Receiver<ProviderCommand>,
+        buffered: &mut VecDeque<ProviderCommand>,
+    ) -> Result<bool, String> {
         if self.turn.is_some() {
             return Err("Codex already has an active turn".into());
         }
@@ -301,17 +426,12 @@ impl Session {
             .is_some_and(|prev| prev != input.permission_mode)
             || (self.last_model_id.is_some() && requested_model.is_none())
             || (self.last_reasoning_effort.is_some() && requested_effort.is_none());
-        if should_resume {
-            self.peer
-                .call(
-                    "thread/resume",
-                    json!({
-                        "threadId": self.native_session_id,
-                        "cwd": self.workspace,
-                        "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
-                    }),
-                )
-                .await?;
+        if should_resume
+            && !self
+                .resume_thread_cancellable(turn_id, commands, buffered)
+                .await?
+        {
+            return Ok(false);
         }
         self.last_permission_mode = Some(input.permission_mode);
         self.last_model_id = requested_model.clone();
@@ -341,7 +461,7 @@ impl Session {
             start_request,
             requested_model,
         ));
-        Ok(())
+        Ok(true)
     }
 
     /// Stops the active Codex turn, sending `turn/interrupt` immediately if native ID is known.
