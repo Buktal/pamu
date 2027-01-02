@@ -23,6 +23,7 @@ import i18n, {
   isTranslationKey,
   localizeCliBrokenReason,
   localizeElicitationOption,
+  parseMcpConfirmationTitle,
   resolveLocale,
   type TranslationKey,
   type TranslationParams,
@@ -341,9 +342,26 @@ describe("i18n domain locality, parity, and terminology", () => {
 
     expect(localizeElicitationOption("Yes", tZh)).toBe("是");
     expect(localizeElicitationOption("No", tZh)).toBe("否");
+    expect(localizeElicitationOption("Allow", tZh)).toBe("确认继续");
+    expect(localizeElicitationOption("Decline", tZh)).toBe("拒绝");
     expect(localizeElicitationOption("Yes", tEn)).toBe("Yes");
     expect(localizeElicitationOption("No", tEn)).toBe("No");
+    expect(localizeElicitationOption("Allow", tEn)).toBe("Confirm");
+    expect(localizeElicitationOption("Decline", tEn)).toBe("Decline");
     expect(localizeElicitationOption("Maybe", tZh)).toBe("Maybe");
+
+    expect(parseMcpConfirmationTitle("MCP confirmation (github)")).toEqual({
+      serverName: "github",
+      customTitle: null,
+    });
+    expect(parseMcpConfirmationTitle("MCP confirmation")).toEqual({
+      serverName: null,
+      customTitle: null,
+    });
+    expect(parseMcpConfirmationTitle("Custom OAuth prompt")).toEqual({
+      serverName: null,
+      customTitle: "Custom OAuth prompt",
+    });
   });
 
   test("registers all application shortcuts without key-combo conflicts", () => {

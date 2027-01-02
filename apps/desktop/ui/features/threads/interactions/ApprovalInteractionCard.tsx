@@ -14,7 +14,6 @@ import { cn } from "cn";
 import {
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   EyeOff,
   FilePenLine,
   Globe,
@@ -28,7 +27,6 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openExternalUrl } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
 import {
   Collapsible,
@@ -40,7 +38,6 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
-import { appToast } from "@/state";
 import {
   type ApprovalImpactKind,
   classifyApprovalOptionTone,
@@ -51,6 +48,7 @@ import {
   summarizeApprovalRequest,
 } from "./interactionModel";
 import { SubagentOriginBadge } from "./SubagentOriginBadge";
+import { UrlElicitationCard } from "./UrlElicitationCard";
 
 type ApprovalRequest = Extract<InteractionRequest, { kind: "approval" }>;
 
@@ -173,17 +171,15 @@ function ApprovalCardHeader({
   );
 }
 
-// Renders approval rationale, target summary, optional URL elicitation link, hidden-field
-// redaction count disclosure, and collapsible raw JSON/text detail.
+// Renders approval rationale, target summary, hidden-field redaction count disclosure,
+// and collapsible raw JSON/text detail.
 function ApprovalCardPayload({
   summary,
-  elicitationUrl,
   redactedFieldCount,
   showRawDetail,
   onShowRawDetailChange,
 }: {
   summary: ReturnType<typeof summarizeApprovalRequest>;
-  elicitationUrl: string | null;
   redactedFieldCount: number;
   showRawDetail: boolean;
   onShowRawDetailChange: (open: boolean) => void;
@@ -193,17 +189,10 @@ function ApprovalCardPayload({
     !summary.reason &&
     !summary.targetSummary &&
     !summary.rawDetail &&
-    !elicitationUrl &&
     redactedFieldCount <= 0
   ) {
     return null;
   }
-  const handleOpenLink = () => {
-    if (!elicitationUrl) return;
-    void openExternalUrl(elicitationUrl).catch((error) => {
-      appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
-    });
-  };
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-surface-recessed px-3 py-2.5">
       {summary.reason && (
@@ -215,21 +204,6 @@ function ApprovalCardPayload({
         <code className="pamu-code-body block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-foreground">
           {summary.targetSummary}
         </code>
-      )}
-      {elicitationUrl && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="approval-open-url-button"
-            onClick={handleOpenLink}
-            className="gap-1.5"
-          >
-            <ExternalLink className="size-3.5" />
-            <span>{t("thread.approvalOpenExternalLink")}</span>
-          </Button>
-        </div>
       )}
       {redactedFieldCount > 0 && (
         <div
@@ -363,8 +337,8 @@ function ApprovalRuleActionBar({
   );
 }
 
-// Renders one pending approval request docked above the thread composer.
-export function ApprovalInteractionCard({
+// Renders one standard non-URL tool approval request docked above the thread composer.
+function StandardApprovalInteractionCard({
   request,
   queueCount,
   submitting,
@@ -396,12 +370,8 @@ export function ApprovalInteractionCard({
     }
   }, []);
 
-  const elicitationUrl = request.url?.trim() || null;
   const redactedFieldCount = request.redactedFieldCount ?? 0;
-  const rawSummary = summarizeApprovalRequest(request.title, request.detail);
-  const summary = elicitationUrl
-    ? { ...rawSummary, impactKind: "network" as const }
-    : rawSummary;
+  const summary = summarizeApprovalRequest(request.title, request.detail);
   const commandRulePattern = extractCommandRulePattern(
     request.title,
     request.detail,
@@ -488,7 +458,6 @@ export function ApprovalInteractionCard({
         />
         <ApprovalCardPayload
           summary={summary}
-          elicitationUrl={elicitationUrl}
           redactedFieldCount={redactedFieldCount}
           showRawDetail={showRawDetail}
           onShowRawDetailChange={setShowRawDetail}
@@ -559,4 +528,22 @@ export function ApprovalInteractionCard({
       )}
     </section>
   );
+}
+
+// Routes pending approval interactions to the dedicated URL elicitation card when `request.url` is present.
+export function ApprovalInteractionCard(props: ApprovalInteractionCardProps) {
+  const elicitationUrl = props.request.url?.trim() || null;
+  if (elicitationUrl) {
+    return (
+      <UrlElicitationCard
+        request={props.request}
+        elicitationUrl={elicitationUrl}
+        queueCount={props.queueCount}
+        submitting={props.submitting}
+        errorMessage={props.errorMessage}
+        onRespond={props.onRespond}
+      />
+    );
+  }
+  return <StandardApprovalInteractionCard {...props} />;
 }

@@ -5,6 +5,7 @@
 export {
   localizeCliBrokenReason,
   localizeElicitationOption,
+  parseMcpConfirmationTitle,
 } from "./backendCopy";
 export {
   extractErrorMessage,
