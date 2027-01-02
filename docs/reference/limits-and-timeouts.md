@@ -175,6 +175,8 @@
 | `MAX_MCP_JSON_PASTE_BYTES` / `MAX_MCP_JSON_PASTE_SERVERS`（`extensions/mcp/paste/`）                                    | `256 KiB` / `64`                                              |
 | `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                                                        | `32` / `100 KiB`                                              |
 | `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                              | `128` / `16` / `250` 字符                                     |
+| `MAX_SKILL_ARCHIVE_BYTES` / `MAX_SKILL_UNPACKED_BYTES` / `MAX_SKILL_FILES` / `MAX_SKILL_DIRECTORY_DEPTH`                | `32 MiB` / `64 MiB` / `500` 个 / `8` 层                       |
+| `MAX_MANAGED_SKILL_RECORDS`（`extensions/skills/manifest.rs`）                                                          | `512` 条                                                      |
 | `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                                                  | `4 KiB` / `4`                                                 |
 | `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                                                        | `20 s` / `5 s`                                                |
 | `EXTENSIONS_DISCOVERY_CACHE_TTL_MS`                                                                                     | `20 s`                                                        |

@@ -252,6 +252,17 @@ const zhErrorCodes = {
   invalid_followup_payload:
     "排队发送的消息内容无效或超出长度上限，请精简后重试。",
   workspace_extension_not_ready: "当前暂不支持该工作区扩展或外部 MCP 操作。",
+  skill_not_found: "在规范技能目录（.agents/skills）中找不到该技能。",
+  skill_package_invalid:
+    "所选目录或压缩包不是有效的技能包（须包含格式正确的 SKILL.md）。",
+  skill_archive_too_large: "技能压缩包体积超过 32 MB 上限。",
+  skill_unpacked_too_large: "技能解压或文件总大小超过 64 MB 上限。",
+  skill_too_many_files: "技能包含的文件数量超过 500 个上限。",
+  skill_depth_exceeded: "技能目录嵌套深度超过 8 层上限。",
+  skill_unsafe_path:
+    "技能包含不安全的路径、上级目录穿越或指向外部的符号链接，已拒绝导入。",
+  skill_trash_failed:
+    "无法将该技能移入系统回收站，请检查文件占用与权限后重试。",
 } satisfies Record<CommandFailureCode, string>;
 
 const enErrorCodes = {
@@ -578,6 +589,17 @@ const enErrorCodes = {
     "The queued message is invalid or exceeds the size limit. Shorten it and try again.",
   workspace_extension_not_ready:
     "This workspace extension or external MCP action is not currently available.",
+  skill_not_found: "That skill was not found in .agents/skills.",
+  skill_package_invalid:
+    "The selected folder or archive is not a valid skill package (a valid SKILL.md is required).",
+  skill_archive_too_large: "Skill archive exceeds the 32 MB size limit.",
+  skill_unpacked_too_large: "Skill contents exceed the 64 MB size limit.",
+  skill_too_many_files: "Skill package exceeds the 500-file limit.",
+  skill_depth_exceeded: "Skill folder nesting exceeds the 8-level depth limit.",
+  skill_unsafe_path:
+    "Skill package contains an unsafe path, traversal segment, or external symlink and was rejected.",
+  skill_trash_failed:
+    "Could not move the skill to the system Trash. Close any apps using those files and retry.",
 } satisfies Record<CommandFailureCode, string>;
 
 export const errorsLocale = defineLocaleBundle({
@@ -601,6 +623,9 @@ export const errorsLocale = defineLocaleBundle({
       windowControlFailed: "无法执行窗口操作。",
       refreshExtensionsFailed:
         "刷新工作区规则、技能或外部 MCP 状态失败，请重试。",
+      importSkillFailed: "导入技能失败，请检查目录或压缩包内容后重试。",
+      syncSkillFailed: "同步技能失败，请检查目录权限后重试。",
+      uninstallSkillFailed: "卸载技能失败，请检查文件占用与权限后重试。",
       pickExecutableFailed: "无法打开系统文件选择框。",
       pickWorkspaceFailed: "无法打开系统目录选择框。",
       registerWorkspaceFailed: "无法添加所选工作区目录，请确认该目录可访问。",
@@ -668,6 +693,12 @@ export const errorsLocale = defineLocaleBundle({
       windowControlFailed: "Could not complete the window action.",
       refreshExtensionsFailed:
         "Could not refresh workspace rules, skills, or external MCP status. Please retry.",
+      importSkillFailed:
+        "Could not import the skill. Check the selected folder or .zip archive and retry.",
+      syncSkillFailed:
+        "Could not sync this skill. Check folder permissions and retry.",
+      uninstallSkillFailed:
+        "Could not uninstall this skill. Close any apps using its files and retry.",
       pickExecutableFailed: "Could not open the system file picker.",
       pickWorkspaceFailed: "Could not open the system folder picker.",
       registerWorkspaceFailed: "Could not add the selected workspace folder.",

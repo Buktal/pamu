@@ -58,6 +58,8 @@ import type {
   GitRemoteSyncResult,
   GitStatusSnapshot,
   HistoryPageDirection,
+  ImportLocalSkillRequest,
+  ImportLocalSkillResult,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
   InteractionReply,
@@ -105,6 +107,7 @@ import type {
   SteerTurnInput,
   SteerTurnResult,
   StreamMessage,
+  SyncSkillRequest,
   TerminalSessionInfo,
   TerminalSnapshot,
   TerminalStreamEvent,
@@ -126,6 +129,8 @@ import type {
   Turn,
   TurnInput,
   TurnItemDetail,
+  UninstallSkillRequest,
+  UninstallSkillResult,
   UpdateScheduledTaskInput,
   UpdateThreadFollowupInput,
   UpsertThreadDraftInput,
@@ -598,6 +603,11 @@ export interface AgentTransport {
     request: SetWorkspaceExtensionOverrideRequest,
   ): Promise<WorkspaceExtensionOverride>;
   probeExternalMcp(request: ProbeExternalMcpRequest): Promise<McpProbeResult>;
+  importLocalSkill(
+    request: ImportLocalSkillRequest,
+  ): Promise<ImportLocalSkillResult>;
+  syncSkill(request: SyncSkillRequest): Promise<ImportLocalSkillResult>;
+  uninstallSkill(request: UninstallSkillRequest): Promise<UninstallSkillResult>;
   getUsageDashboard(
     query?: UsageDashboardQuery,
   ): Promise<UsageDashboardSnapshot>;

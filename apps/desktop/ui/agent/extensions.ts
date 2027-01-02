@@ -64,6 +64,18 @@ export const probeExternalMcp = bindCommand("probeExternalMcp", (request) =>
   unwrapCommand(() => ipcCommands.agentProbeExternalMcp(request)),
 );
 
+export const importLocalSkill = bindCommand("importLocalSkill", (request) =>
+  unwrapCommand(() => ipcCommands.agentImportLocalSkill(request)),
+);
+
+export const syncSkill = bindCommand("syncSkill", (request) =>
+  unwrapCommand(() => ipcCommands.agentSyncSkill(request)),
+);
+
+export const uninstallSkill = bindCommand("uninstallSkill", (request) =>
+  unwrapCommand(() => ipcCommands.agentUninstallSkill(request)),
+);
+
 export const startExternalMcpOAuthLogin = bindCommand(
   "startExternalMcpOAuthLogin",
   (serverId) =>

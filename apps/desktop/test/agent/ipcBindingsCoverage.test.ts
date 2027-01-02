@@ -140,6 +140,7 @@ import {
   openLocalDataDir,
   pickAttachments,
   pickDatabaseSnapshot,
+  pickSkillArchive,
   pickTerminalShell,
   pickWorkspaceDirectory,
   popupBrowserMoreMenu,
@@ -204,6 +205,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
     await pickTerminalShell();
     await pickWorkspaceDirectory();
+    await pickSkillArchive();
     await pickAttachments();
     await navigateBrowserPreview({
       tabId: "browser:1",
@@ -284,6 +286,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_open_in_external_editor",
         "shell_pick_terminal_shell",
         "shell_pick_workspace_directory",
+        "shell_pick_skill_archive",
         "shell_pick_attachments",
         "shell_browser_navigate",
         "shell_browser_sync_bounds",

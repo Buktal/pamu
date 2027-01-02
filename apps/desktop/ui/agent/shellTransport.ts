@@ -157,6 +157,7 @@ export interface ShellTransport {
   }): Promise<AcpTerminalAuthCommand>;
   pickProviderExecutable(): Promise<string | null>;
   pickWorkspaceDirectory(): Promise<string | null>;
+  pickSkillArchive(): Promise<string | null>;
   pickAttachments(): Promise<string[]>;
   subscribeDragDrop(
     onEvent: (event: WindowDragDropEvent) => void,

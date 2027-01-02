@@ -141,6 +141,9 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       recognizedBy: ["codex", "opencode"],
       userInvocable: true,
       userInvocationOnly: false,
+      canonicalSlug: "deploy",
+      managedByPamu: true,
+      syncConflicts: [],
     },
     {
       id: "user:~/.agents/skills/deploy/SKILL.md",
@@ -158,6 +161,9 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       recognizedBy: ["codex"],
       userInvocable: true,
       userInvocationOnly: false,
+      canonicalSlug: "deploy",
+      managedByPamu: true,
+      syncConflicts: [],
     },
     {
       id: "workspace:.claude/skills/tdd/SKILL.md",
@@ -175,6 +181,9 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       recognizedBy: ["claude"],
       userInvocable: true,
       userInvocationOnly: false,
+      canonicalSlug: null,
+      managedByPamu: false,
+      syncConflicts: [],
     },
   ],
   skillsTruncated: false,
@@ -417,6 +426,9 @@ describe("Settings Skills and Project rules views", () => {
           recognizedBy: ["codex"],
           userInvocable: true,
           userInvocationOnly: false,
+          canonicalSlug: null,
+          managedByPamu: false,
+          syncConflicts: [],
         },
       ],
     };
@@ -473,6 +485,102 @@ describe("Settings Skills and Project rules views", () => {
     expect(emptyGlobalHtml).not.toContain(
       'data-testid="extensions-diagnostics-banner"',
     );
+  });
+
+  test("renders restrained canonical skill import controls, conditional conflict badges, and conflict/uninstall dialogs", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const conflictSkill = {
+      ...SAMPLE_SNAPSHOT.skills[0],
+      syncConflicts: [
+        {
+          providerId: "antigravity",
+          displayPath: ".gemini/antigravity/skills/deploy",
+          reason: "locally_modified" as const,
+        },
+      ],
+    };
+
+    const populatedHtml = renderWithProviders(
+      createElement(SkillsSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          skills: [conflictSkill, SAMPLE_SNAPSHOT.skills[2]],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+        onImportFolder: () => {},
+        onImportArchive: () => {},
+        onSyncSkill: () => {},
+        onUninstallSkill: () => {},
+      }),
+    );
+
+    // Populated scope uses an outline header import button (zero filled default buttons on screen).
+    expect(populatedHtml).toContain('data-testid="skills-import-btn"');
+    expect(populatedHtml).not.toContain(
+      'data-testid="skills-empty-import-btn"',
+    );
+    expect(populatedHtml).not.toContain('data-variant="default"');
+    // Canonical `.agents/skills` entry gets overflow actions; legacy `.claude/skills` entry does not.
+    expect(populatedHtml).toContain(
+      `data-testid="skill-more-btn-${conflictSkill.id}"`,
+    );
+    expect(populatedHtml).not.toContain(
+      `data-testid="skill-more-btn-${SAMPLE_SNAPSHOT.skills[2].id}"`,
+    );
+    // Sync conflict warning badge renders ONLY when syncConflicts is non-empty.
+    expect(populatedHtml).toContain(
+      `data-testid="skill-conflict-badge-${conflictSkill.id}"`,
+    );
+    expect(populatedHtml).toContain("同步冲突");
+
+    // Empty active scope renders strictly ONE filled primary (`default`) import CTA.
+    const emptyWorkspaceHtml = renderWithProviders(
+      createElement(SkillsSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          skills: [SAMPLE_SNAPSHOT.skills[1]],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+        onImportFolder: () => {},
+        onImportArchive: () => {},
+      }),
+    );
+    expect(emptyWorkspaceHtml).toContain(
+      'data-testid="skills-empty-import-btn"',
+    );
+    expect(
+      emptyWorkspaceHtml.match(/data-variant="default"/g)?.length ?? 0,
+    ).toBe(1);
+
+    // English copy check on empty global scope.
+    await i18n.changeLanguage("en-US");
+    const emptyGlobalEn = renderWithProviders(
+      createElement(SkillsSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          skills: [],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+        onImportFolder: () => {},
+        onImportArchive: () => {},
+      }),
+    );
+    expect(emptyGlobalEn).toContain("Import skill");
+    expect(emptyGlobalEn.match(/data-variant="default"/g)?.length ?? 0).toBe(1);
   });
 
   test("renders dedicated Project rules page with formatted providers, corner dot cutout, and scoped diagnostics", async () => {

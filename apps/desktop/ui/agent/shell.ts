@@ -143,6 +143,10 @@ export const pickWorkspaceDirectory = bindCommand(
   () => unwrapCommand(() => ipcCommands.shellPickWorkspaceDirectory()),
 );
 
+export const pickSkillArchive = bindCommand("pickSkillArchive", () =>
+  unwrapCommand(() => ipcCommands.shellPickSkillArchive()),
+);
+
 export const pickAttachments = bindCommand("pickAttachments", () =>
   unwrapCommand(() => ipcCommands.shellPickAttachments()),
 );

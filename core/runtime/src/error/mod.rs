@@ -3,8 +3,10 @@
 //! summary string so logs and IPC failure envelopes never leak dynamic paths or secrets.
 
 mod detail;
+mod extensions;
 mod storage;
 
+pub use self::extensions::ExtensionsError;
 pub use self::storage::StorageError;
 use pamu_provider_api::ProviderError;
 
@@ -640,53 +642,6 @@ impl PullRequestError {
             Self::EmptyTitle => "Pull request title cannot be empty",
             Self::Timeout(_) => "Pull request command timed out",
             Self::CommandFailed(_) => "Pull request command failed",
-        }
-    }
-}
-
-/// Failure variants owned by workspace extension discovery and external MCP control plane.
-#[derive(Debug, thiserror::Error)]
-pub enum ExtensionsError {
-    #[error("User external MCP configuration limit reached (max 64)")]
-    ExternalMcpLimitReached,
-    #[error("External MCP server not found: {0}")]
-    NotFound(String),
-    #[error("External MCP or extension configuration is invalid: {0}")]
-    InvalidConfig(String),
-    #[error("External MCP server is disabled; enable it before retrying")]
-    Disabled,
-    #[error("External MCP probe failed: {0}")]
-    ProbeFailed(String),
-    #[error("External MCP probe timed out")]
-    ProbeTimeout,
-    #[error("External MCP control plane is not ready")]
-    NotReady,
-}
-
-impl ExtensionsError {
-    /// Maps this extensions error exhaustively to its stable `CommandFailureCode`.
-    pub const fn code(&self) -> CommandFailureCode {
-        match self {
-            Self::ExternalMcpLimitReached => CommandFailureCode::ExternalMcpLimitReached,
-            Self::NotFound(_) => CommandFailureCode::ExternalMcpNotFound,
-            Self::InvalidConfig(_) => CommandFailureCode::ExternalMcpInvalidConfig,
-            Self::Disabled => CommandFailureCode::ExternalMcpDisabled,
-            Self::ProbeFailed(_) => CommandFailureCode::ExternalMcpProbeFailed,
-            Self::ProbeTimeout => CommandFailureCode::ExternalMcpProbeTimeout,
-            Self::NotReady => CommandFailureCode::WorkspaceExtensionNotReady,
-        }
-    }
-
-    /// Returns a controlled static English summary dropping dynamic identifiers, paths, and raw stderr.
-    pub const fn summary(&self) -> &'static str {
-        match self {
-            Self::ExternalMcpLimitReached => "External MCP configuration limit reached",
-            Self::NotFound(_) => "External MCP server not found",
-            Self::InvalidConfig(_) => "External MCP or extension configuration is invalid",
-            Self::Disabled => "External MCP server is disabled",
-            Self::ProbeFailed(_) => "External MCP probe failed",
-            Self::ProbeTimeout => "External MCP probe timed out",
-            Self::NotReady => "External MCP control plane is not ready",
         }
     }
 }
