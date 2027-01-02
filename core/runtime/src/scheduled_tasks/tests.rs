@@ -225,6 +225,50 @@ async fn gate_command_bounds_output_at_and_above_max_bytes() {
     assert!(over_text.len() <= SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES);
 }
 
+#[tokio::test]
+async fn gate_command_executes_multiline_scripts_without_truncation_and_scrubs_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let pass_script = "echo line-one\necho line-two";
+    let passed = run_gate_command(
+        pass_script,
+        dir.path(),
+        Duration::from_secs(15),
+        SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    assert!(passed.passed, "multiline pass script failed: {passed:?}");
+    assert_eq!(passed.exit_code, Some(0));
+    let out = passed.output.expect("multiline output should be captured");
+    assert!(out.contains("line-one"), "missing first line: {out}");
+    assert!(out.contains("line-two"), "missing second line: {out}");
+
+    let fail_script = if cfg!(windows) {
+        "echo before-fail\necho api_key=synthetic-gate-secret-token\nexit /b 9"
+    } else {
+        "echo before-fail\necho api_key=synthetic-gate-secret-token\nexit 9"
+    };
+    let failed = run_gate_command(
+        fail_script,
+        dir.path(),
+        Duration::from_secs(15),
+        SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    assert!(!failed.passed);
+    assert_eq!(failed.exit_code, Some(9));
+    let fail_out = failed.output.expect("failed multiline output expected");
+    assert!(
+        fail_out.contains("before-fail"),
+        "missing first line: {fail_out}"
+    );
+    assert!(
+        !fail_out.contains("synthetic-gate-secret-token"),
+        "secret must be scrubbed: {fail_out}"
+    );
+}
+
 /// Verifies `extract_skills_from_rich_prompt_json` deduplicates case-insensitively, caps to
 /// `MAX_TURN_SKILLS`, and stops cleanly beyond max recursion depth.
 #[test]

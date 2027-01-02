@@ -55,7 +55,6 @@ import {
   useWorkbenchSyncStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
-import { requestWorkspaceTrustConfirmation } from "./workspaceTrustStore";
 import { selectNextActiveThreadAfterRemoval } from "./workspaceUtils";
 
 export { ARCHIVED_THREADS_QUERY_KEY, THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY };
@@ -242,8 +241,7 @@ async function invalidateWorkspaceThreadQueries(
   await Promise.all(tasks);
 }
 
-// Opens the native OS folder dialog, prompts the non-persistent Layer 1 workspace-trust confirmation,
-// registers the selected directory only on explicit confirm, and guards dirty workspace switches.
+// Opens the native OS folder dialog, registers the selected directory, and selects it for a new thread.
 export async function openWorkspaceWithPicker(
   options?: WorkspaceCommandOptions,
 ): Promise<Workspace | null> {
@@ -251,8 +249,6 @@ export async function openWorkspaceWithPicker(
   return runWorkspaceCommand("errors.pickWorkspaceFailed", async () => {
     const picked = await pickWorkspaceDirectory();
     if (!picked) return null;
-    const confirmed = await requestWorkspaceTrustConfirmation(picked);
-    if (!confirmed) return null;
     try {
       const registered = await registerWorkspace(picked);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
