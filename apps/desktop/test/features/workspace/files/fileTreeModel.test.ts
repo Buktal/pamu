@@ -677,6 +677,85 @@ describe("fileTreeModel", () => {
         expandedDirs: state.expandedDirs,
       }),
     ).toBeNull();
+
+    // Shift+F10 and ContextMenu open the row context menu; plain F10, empty trees, and editing are ignored.
+    expect(
+      resolveTreeKeyAction({
+        key: "F10",
+        shiftKey: true,
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "contextMenu", index: 1, path: "README.md" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "ContextMenu",
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "contextMenu", index: 1, path: "README.md" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "F10",
+        shiftKey: false,
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveTreeKeyAction({
+        key: "ContextMenu",
+        rows,
+        activeIndex: -1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "contextMenu", index: 0, path: "src" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "F10",
+        shiftKey: true,
+        rows,
+        activeIndex: -1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "contextMenu", index: 0, path: "src" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "F10",
+        shiftKey: true,
+        isEditing: true,
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveTreeKeyAction({
+        key: "ContextMenu",
+        isEditing: true,
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveTreeKeyAction({
+        key: "ContextMenu",
+        rows: [],
+        activeIndex: -1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
   });
 
   test("validates inline entry names, stem selection, target dirs, virtual rows, and post-trash focus", () => {

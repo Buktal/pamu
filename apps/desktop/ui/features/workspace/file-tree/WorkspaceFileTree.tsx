@@ -17,7 +17,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
@@ -41,6 +40,7 @@ import {
   type VirtualizedTreeRow,
   type WorkspaceFileTreeNode,
 } from "./fileTreeModel";
+import { useWorkspaceFileTreeContextMenu } from "./useWorkspaceFileTreeContextMenu";
 import { WorkspaceFileTreeContextMenu } from "./WorkspaceFileTreeContextMenu";
 import { WorkspaceFileTreeInlineInput } from "./WorkspaceFileTreeInlineInput";
 import type { RevealTarget } from "./workspaceFileTreeController";
@@ -372,6 +372,7 @@ interface HandleTreeKeyDownParams {
   onToggleDirectory: (relativeDir: string) => void;
   onStartRename?: (entry: WorkspaceDirectoryEntry) => void;
   onRequestTrash?: (entry: WorkspaceDirectoryEntry) => void;
+  onOpenKeyboardContextMenu: (index: number, path: string) => void;
   scrollToIndex: (index: number) => void;
 }
 
@@ -389,6 +390,7 @@ function handleWorkspaceFileTreeKeyDown({
   onToggleDirectory,
   onStartRename,
   onRequestTrash,
+  onOpenKeyboardContextMenu,
   scrollToIndex,
 }: HandleTreeKeyDownParams): void {
   if (editSession || isImeComposing(event.nativeEvent)) return;
@@ -402,6 +404,7 @@ function handleWorkspaceFileTreeKeyDown({
   const action = resolveTreeKeyAction({
     key: event.key,
     metaKey: event.metaKey,
+    shiftKey: event.shiftKey,
     isEditing: Boolean(editSession),
     rows,
     activeIndex: selectedIndex,
@@ -421,6 +424,8 @@ function handleWorkspaceFileTreeKeyDown({
     } else if (action.type === "trash") {
       const targetRow = rows.find((r) => r.node.id === action.path);
       if (targetRow && onRequestTrash) onRequestTrash(targetRow.node.entry);
+    } else if (action.type === "contextMenu") {
+      onOpenKeyboardContextMenu(action.index, action.path);
     } else {
       onSelectPath(action.path);
       onSelectFile(action.path);
@@ -562,9 +567,6 @@ export function WorkspaceFileTree({
   const scrollRef = treeContainerRef ?? internalScrollRef;
   const typeaheadBufferRef = useRef("");
   const typeaheadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [contextMenuOpen, setContextMenuOpen] = useState(false);
-  const [contextEntry, setContextEntry] =
-    useState<WorkspaceDirectoryEntry | null>(null);
 
   const rows = useMemo(() => flattenVisibleTreeRows(nodes), [nodes]);
   const virtualRows = useMemo(
@@ -630,6 +632,21 @@ export function WorkspaceFileTree({
     }
   }, [editSession, virtualRows, virtualizer]);
 
+  const scrollToAutoIndex = useCallback(
+    (index: number) => virtualizer.scrollToIndex(index, { align: "auto" }),
+    [virtualizer],
+  );
+  const contextMenu = useWorkspaceFileTreeContextMenu({
+    rows,
+    virtualRows,
+    scrollRef,
+    scrollToIndex: scrollToAutoIndex,
+    onSelectPath,
+    onStartCreate,
+    onStartRename,
+    onRequestTrash,
+  });
+
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) =>
       handleWorkspaceFileTreeKeyDown({
@@ -645,10 +662,11 @@ export function WorkspaceFileTree({
         onToggleDirectory,
         onStartRename,
         onRequestTrash,
-        scrollToIndex: (index) =>
-          virtualizer.scrollToIndex(index, { align: "auto" }),
+        onOpenKeyboardContextMenu: contextMenu.openKeyboardContextMenu,
+        scrollToIndex: scrollToAutoIndex,
       }),
     [
+      contextMenu.openKeyboardContextMenu,
       editSession,
       expandedDirs,
       onRequestTrash,
@@ -657,8 +675,8 @@ export function WorkspaceFileTree({
       onStartRename,
       onToggleDirectory,
       rows,
+      scrollToAutoIndex,
       selectedIndex,
-      virtualizer,
     ],
   );
 
@@ -696,11 +714,8 @@ export function WorkspaceFileTree({
         />
       )}
       <ContextMenu
-        open={contextMenuOpen}
-        onOpenChange={(open) => {
-          setContextMenuOpen(open);
-          if (!open) setContextEntry(null);
-        }}
+        open={contextMenu.contextMenuOpen}
+        onOpenChange={contextMenu.handleOpenChange}
       >
         <ContextMenuTrigger
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
@@ -709,8 +724,7 @@ export function WorkspaceFileTree({
               !(event.target instanceof Element) ||
               !event.target.closest("[data-tree-row-path]")
             ) {
-              setContextEntry(null);
-              if (onStartCreate) setContextMenuOpen(true);
+              contextMenu.openRootPointerContextMenu();
             }
           }}
         >
@@ -758,10 +772,7 @@ export function WorkspaceFileTree({
                     onToggleDirectory={onToggleDirectory}
                     onSelectFile={onSelectFile}
                     onSelectPath={onSelectPath}
-                    onOpenContextMenu={(entry) => {
-                      setContextEntry(entry);
-                      setContextMenuOpen(true);
-                    }}
+                    onOpenContextMenu={contextMenu.openRowPointerContextMenu}
                   />
                 );
               })}
@@ -769,12 +780,14 @@ export function WorkspaceFileTree({
           </div>
         </ContextMenuTrigger>
 
-        {(contextEntry !== null || Boolean(onStartCreate)) && (
+        {(contextMenu.contextEntry !== null || Boolean(onStartCreate)) && (
           <WorkspaceFileTreeContextMenu
-            entry={contextEntry}
-            onStartCreate={onStartCreate}
-            onStartRename={onStartRename}
-            onRequestTrash={onRequestTrash}
+            entry={contextMenu.contextEntry}
+            anchor={contextMenu.contextMenuAnchor}
+            finalFocus={false}
+            onStartCreate={contextMenu.handleStartCreate}
+            onStartRename={contextMenu.handleStartRename}
+            onRequestTrash={contextMenu.handleRequestTrash}
             onCopyRelativePath={onCopyRelativePath}
             onCopyAbsolutePath={onCopyAbsolutePath}
             onRevealInFileManager={onRevealInFileManager}
