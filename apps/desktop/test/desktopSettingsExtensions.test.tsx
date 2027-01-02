@@ -108,6 +108,44 @@ describe("desktop settings extensions", () => {
       passwordSecretRef: null,
     });
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
+
+    // Full-replace non-secret proxy fields while keeping 3-state password semantics (keep / clear / set).
+    const seededProxy = {
+      ...updated,
+      outboundProxy: {
+        mode: "custom" as const,
+        customUrl: "http://127.0.0.1:7890",
+        noProxy: "localhost",
+        username: "corp-user",
+        passwordSecretRef: "sec_proxy_existing",
+      },
+    };
+    const keptSecret = applySettingsPatch(seededProxy, {
+      outboundProxy: { mode: "direct" },
+    });
+    expect(keptSecret.outboundProxy).toEqual({
+      mode: "direct",
+      customUrl: null,
+      noProxy: null,
+      username: null,
+      passwordSecretRef: "sec_proxy_existing",
+    });
+    const clearedNull = applySettingsPatch(seededProxy, {
+      outboundProxy: {
+        mode: "custom",
+        customUrl: "http://127.0.0.1:7890",
+        password: null,
+      },
+    });
+    expect(clearedNull.outboundProxy.passwordSecretRef).toBeNull();
+    const clearedEmpty = applySettingsPatch(seededProxy, {
+      outboundProxy: {
+        mode: "custom",
+        customUrl: "http://127.0.0.1:7890",
+        password: "",
+      },
+    });
+    expect(clearedEmpty.outboundProxy.passwordSecretRef).toBeNull();
   });
 
   test("renders General, Appearance, Shortcuts, and DataStorage with bare headers, dropdowns, subtle descriptions, and overscroll lock", async () => {

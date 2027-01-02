@@ -29,8 +29,12 @@ import i18n from "@/i18n";
 import {
   LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
   LOCAL_MCP_STATE_QUERY_KEY,
+  useSettingsStore,
 } from "@/state";
-import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/settings/desktopSettingsModel";
 
 function makeState(
   overrides: Partial<LocalMcpStateSnapshot> = {},
@@ -361,5 +365,124 @@ describe("Settings -> Agents -> Local MCP Service", () => {
     );
     expect(html).toContain('data-testid="local-mcp-port-error"');
     expect(html).toContain("Port must be an integer between 1024 and 65535.");
+  });
+
+  test("serializes Local MCP mutations through the global settings mutex without clobbering concurrent settings updates", async () => {
+    let persisted = { ...DEFAULT_DESKTOP_SETTINGS };
+    const order: string[] = [];
+    let markLocalMcpStarted!: () => void;
+    const localMcpStarted = new Promise<void>((resolve) => {
+      markLocalMcpStarted = resolve;
+    });
+    let releaseLocalMcp!: () => void;
+    const localMcpGate = new Promise<void>((resolve) => {
+      releaseLocalMcp = resolve;
+    });
+    let markThemeStarted!: () => void;
+    const themeStarted = new Promise<void>((resolve) => {
+      markThemeStarted = resolve;
+    });
+    let releaseTheme!: () => void;
+    const themeGate = new Promise<void>((resolve) => {
+      releaseTheme = resolve;
+    });
+
+    restoreTransports = installTestTransports({
+      shell: {
+        updateLocalMcpSettings: async (patch) => {
+          order.push("updateLocalMcp:start");
+          markLocalMcpStarted();
+          await localMcpGate;
+          persisted = {
+            ...persisted,
+            localMcp: {
+              ...persisted.localMcp,
+              enabled: patch.enabled ?? persisted.localMcp.enabled,
+            },
+          };
+          order.push("updateLocalMcp:end");
+          return makeState({ settings: persisted.localMcp });
+        },
+        updateDesktopSettings: async (patch) => {
+          order.push("updateDesktop:start");
+          if (patch.theme === "light") {
+            markThemeStarted();
+            await themeGate;
+          }
+          persisted = applySettingsPatch(persisted, patch);
+          order.push("updateDesktop:end");
+          return persisted;
+        },
+        rebindLocalMcpHttpPort: async () => {
+          order.push("rebindPort:start");
+          persisted = {
+            ...persisted,
+            localMcp: { ...persisted.localMcp, httpPort: 45678 },
+          };
+          order.push("rebindPort:end");
+          return makeState({
+            settings: persisted.localMcp,
+            httpBoundPort: 45678,
+          });
+        },
+        regenerateLocalMcpHttpToken: async () => {
+          order.push("regenToken:start");
+          persisted = {
+            ...persisted,
+            localMcp: {
+              ...persisted.localMcp,
+              httpAuthTokenSecretRef: "sec_00000000000000000000000000000099",
+            },
+          };
+          order.push("regenToken:end");
+          return makeState({ settings: persisted.localMcp });
+        },
+      },
+    });
+
+    // 1. Local MCP mutation in flight blocks concurrent setTheme until Local MCP finishes.
+    const p1 = useSettingsStore
+      .getState()
+      .updateLocalMcpSettings({ enabled: true });
+    const p2 = useSettingsStore.getState().setTheme("dark");
+    await localMcpStarted;
+    await Bun.sleep(0);
+    expect(order).toEqual(["updateLocalMcp:start"]);
+
+    releaseLocalMcp();
+    await Promise.all([p1, p2]);
+    expect(order).toEqual([
+      "updateLocalMcp:start",
+      "updateLocalMcp:end",
+      "updateDesktop:start",
+      "updateDesktop:end",
+    ]);
+    expect(useSettingsStore.getState().settings.localMcp.enabled).toBe(true);
+    expect(useSettingsStore.getState().settings.theme).toBe("dark");
+
+    // 2. Concurrent setTheme blocks rebindLocalMcpHttpPort & regenerateLocalMcpHttpToken in FIFO order.
+    order.length = 0;
+    const p3 = useSettingsStore.getState().setTheme("light");
+    const p4 = useSettingsStore.getState().rebindLocalMcpHttpPort();
+    const p5 = useSettingsStore.getState().regenerateLocalMcpHttpToken();
+    await themeStarted;
+    await Bun.sleep(0);
+    expect(order).toEqual(["updateDesktop:start"]);
+
+    releaseTheme();
+    await Promise.all([p3, p4, p5]);
+    expect(order).toEqual([
+      "updateDesktop:start",
+      "updateDesktop:end",
+      "rebindPort:start",
+      "rebindPort:end",
+      "regenToken:start",
+      "regenToken:end",
+    ]);
+    expect(useSettingsStore.getState().settings.theme).toBe("light");
+    expect(useSettingsStore.getState().settings.localMcp.httpPort).toBe(45678);
+    expect(
+      useSettingsStore.getState().settings.localMcp.httpAuthTokenSecretRef,
+    ).toBe("sec_00000000000000000000000000000099");
   });
 });

@@ -5,7 +5,7 @@
 use std::{
     collections::VecDeque,
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Component, Path, PathBuf},
 };
@@ -98,6 +98,33 @@ pub fn local_app_data_dir() -> Option<PathBuf> {
     #[cfg(not(windows))]
     let explicit = env_absolute_path("XDG_DATA_HOME");
     explicit.or_else(|| dirs::data_local_dir().filter(|path| path.is_absolute()))
+}
+
+/// Resolves the stable path to the currently running Pamu executable, preferring a valid
+/// absolute `APPIMAGE` file path on Linux so persisted client configs and child spawns never
+/// pin an ephemeral `/tmp/.mount_*` FUSE mount path.
+pub fn current_executable_path() -> io::Result<PathBuf> {
+    let appimage_env = env::var_os("APPIMAGE");
+    resolve_current_executable_path(env::consts::OS, appimage_env.as_deref(), env::current_exe)
+}
+
+/// Pure executable-path resolver parameterized by target OS, optional `APPIMAGE` env value,
+/// and fallback `current_exe` lookup.
+pub fn resolve_current_executable_path(
+    target_os: &str,
+    appimage_env: Option<&OsStr>,
+    fallback_current_exe: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
+    if target_os == "linux"
+        && let Some(raw) = appimage_env
+        && !raw.is_empty()
+    {
+        let candidate = PathBuf::from(raw);
+        if candidate.is_absolute() && fs::metadata(&candidate).is_ok_and(|meta| meta.is_file()) {
+            return Ok(candidate);
+        }
+    }
+    fallback_current_exe().map(|exe| dunce::simplified(&exe).to_path_buf())
 }
 
 /// Verifies that a canonical target path stays strictly inside `canonical_root` without matching

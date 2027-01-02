@@ -182,6 +182,21 @@ impl LocalMcpHost {
         &self.oauth
     }
 
+    /// Collects active expanded env/header secret values registered by Listener A's OAuth gateway.
+    pub fn collect_active_oauth_gateway_secrets(&self) -> Vec<String> {
+        let server = self
+            .internal_http_sync
+            .lock()
+            .expect("lock poisoned")
+            .clone();
+        server
+            .and_then(|srv| {
+                srv.oauth_gateway()
+                    .map(|gw| gw.collect_expanded_secret_values())
+            })
+            .unwrap_or_default()
+    }
+
     /// Returns a cycle-free weak `InternalMcpBridge` handle for attachment to `AgentRuntime`.
     pub fn weak_internal_bridge(self: &Arc<Self>) -> Arc<dyn InternalMcpBridge> {
         Arc::new(WeakInternalMcpBridge {

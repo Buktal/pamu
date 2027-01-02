@@ -119,6 +119,7 @@ struct MockOAuthServerState {
     cross_origin_redirect_target: Mutex<Option<String>>,
     same_origin_redirect_hops: AtomicUsize,
     last_upstream_auth_header: Mutex<Option<String>>,
+    last_upstream_headers: Mutex<HashMap<String, String>>,
     issued_codes: Mutex<HashMap<String, String>>,
     sse_delay_ms: AtomicUsize,
     discovery_calls: AtomicUsize,
@@ -138,6 +139,7 @@ impl MockOAuthServerState {
             cross_origin_redirect_target: Mutex::new(None),
             same_origin_redirect_hops: AtomicUsize::new(0),
             last_upstream_auth_header: Mutex::new(None),
+            last_upstream_headers: Mutex::new(HashMap::new()),
             issued_codes: Mutex::new(HashMap::new()),
             sse_delay_ms: AtomicUsize::new(0),
             discovery_calls: AtomicUsize::new(0),
@@ -202,6 +204,15 @@ async fn handle_mock_oauth_http(
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let captured_headers: HashMap<String, String> = req
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|val| (k.as_str().to_ascii_lowercase(), val.to_string()))
+        })
+        .collect();
     let body_bytes = req
         .into_body()
         .collect()
@@ -360,6 +371,7 @@ async fn handle_mock_oauth_http(
             .last_upstream_auth_header
             .lock()
             .expect("lock poisoned") = auth_header.clone();
+        *state.last_upstream_headers.lock().expect("lock poisoned") = captured_headers;
         let expected = format!(
             "Bearer {}",
             state.active_access_token.lock().expect("lock poisoned")
@@ -526,6 +538,10 @@ fn build_oauth_test_host() -> (
     );
     let oauth_for_hook = Arc::clone(host.oauth_manager());
     ext_resolver.attach_oauth_status_hook(Arc::new(move |id| oauth_for_hook.oauth_status(id)));
+    let host_for_secrets = Arc::clone(&host);
+    ext_resolver.attach_extra_secrets_hook(Arc::new(move || {
+        host_for_secrets.collect_active_oauth_gateway_secrets()
+    }));
     let _ = services
         .runtime
         .attach_internal_mcp_bridge(host.weak_internal_bridge());
@@ -2515,4 +2531,215 @@ fn vault_reset_fires_single_revocation_and_lock_held_server_change_revokes_atomi
     })
     .expect("delete with hook");
     assert_eq!(revocations.load(Ordering::SeqCst), 3);
+}
+
+/// Creates a Streamable HTTP OAuth external MCP server with custom headers for gateway tests.
+fn create_oauth_server_with_headers(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    id: &str,
+    url: String,
+    headers: Vec<pamu_provider_api::ExternalMcpHeaderPatch>,
+) -> String {
+    create_user_external_mcp_server(
+        settings,
+        secrets,
+        CreateExternalMcpServerInput {
+            id: Some(id.into()),
+            name: format!("OAuth {id}"),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url,
+                headers,
+                auth: ExternalMcpAuthPatch::OAuth {
+                    client_id: None,
+                    client_secret: SecretFieldPatch::Keep,
+                    scopes: vec!["mcp:read".into()],
+                },
+            }),
+        },
+    )
+    .expect("create oauth server with custom headers")
+    .0
+    .id
+}
+
+/// Posts a JSON-RPC `initialize` request to Listener A's OAuth gateway and returns `(status, json)`.
+async fn post_gateway_initialize(
+    client: &reqwest::Client,
+    url: &str,
+    bearer: &str,
+    id: i64,
+) -> (StatusCode, Value) {
+    let resp = client
+        .post(url)
+        .bearer_auth(bearer)
+        .json(&json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{}}))
+        .send()
+        .await
+        .expect("gateway initialize request");
+    let status = resp.status();
+    let body: Value = resp.json().await.expect("gateway json body");
+    (status, body)
+}
+
+/// Verifies `OutboundOAuthGateway` expands `${env:VAR}` across custom non-Authorization headers,
+/// forwards both expanded and vaulted custom headers alongside the OAuth Bearer token, registers
+/// expanded secret values for exact-value redaction, and clears them on sign-out revocation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_gateway_expands_custom_header_env_vars_and_redacts_expanded_secrets() {
+    use pamu_agent_runtime::extensions::scrub_text_with_external_mcp_resolver;
+    use pamu_provider_api::ExternalMcpHeaderPatch;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, ext_resolver, _services) = build_oauth_test_host();
+
+    let pkg_name = std::env::var("CARGO_PKG_NAME").expect("CARGO_PKG_NAME set by cargo");
+    let pkg_version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION set by cargo");
+    let expected_expanded = format!("tenant-{pkg_name}-{pkg_version}");
+    let vault_header_value = "example-vault-header-aaaa";
+    let server_id = create_oauth_server_with_headers(
+        &settings,
+        &secrets,
+        "oauth-custom-hdrs",
+        format!("{}/mcp", idp.base_url),
+        vec![
+            ExternalMcpHeaderPatch {
+                name: "X-Custom-Env".into(),
+                sensitive: false,
+                value: Some("tenant-${env:CARGO_PKG_NAME}-${env:CARGO_PKG_VERSION}".into()),
+                secret: None,
+            },
+            ExternalMcpHeaderPatch {
+                name: "X-Vault-Header".into(),
+                sensitive: true,
+                value: None,
+                secret: Some(SecretFieldPatch::Set {
+                    value: vault_header_value.into(),
+                }),
+            },
+        ],
+    );
+
+    host.oauth_manager()
+        .start_interactive_login(&server_id, drive_mock_browser_authorize)
+        .await
+        .expect("interactive login");
+
+    let internal_srv = host.ensure_internal_http().await.expect("start listener A");
+    let gw_url = internal_srv.outbound_oauth_gateway_url(&server_id);
+    let gw_token = internal_srv
+        .oauth_gateway()
+        .expect("oauth gateway")
+        .issue_gateway_token(&server_id, false);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let (status, _) = post_gateway_initialize(&client, &gw_url, gw_token.as_str(), 11).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let upstream_headers = idp
+        .last_upstream_headers
+        .lock()
+        .expect("lock poisoned")
+        .clone();
+    assert_eq!(
+        upstream_headers.get("x-custom-env").map(String::as_str),
+        Some(expected_expanded.as_str())
+    );
+    assert_eq!(
+        upstream_headers.get("x-vault-header").map(String::as_str),
+        Some(vault_header_value)
+    );
+    assert_eq!(
+        upstream_headers.get("authorization").map(String::as_str),
+        Some("Bearer real_access_token_v1")
+    );
+
+    assert!(
+        ext_resolver
+            .collect_active_secret_values()
+            .contains(&expected_expanded)
+    );
+    let scrubbed = scrub_text_with_external_mcp_resolver(
+        &format!("failed with {expected_expanded} and {vault_header_value}"),
+        ext_resolver.as_ref(),
+    );
+    assert_eq!(scrubbed, "failed with [REDACTED] and [REDACTED]");
+
+    *idp.cross_origin_redirect_target
+        .lock()
+        .expect("lock poisoned") = Some(format!("http://127.0.0.1:9/leak/{expected_expanded}"));
+    let (_, err_body) = post_gateway_initialize(&client, &gw_url, gw_token.as_str(), 12).await;
+    assert_eq!(err_body["error"]["code"], json!(-32002));
+    assert!(
+        !err_body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&expected_expanded)
+    );
+
+    host.oauth_manager().sign_out(&server_id).expect("sign out");
+    assert!(
+        !ext_resolver
+            .collect_active_secret_values()
+            .contains(&expected_expanded)
+    );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
+}
+
+/// Verifies `OutboundOAuthGateway` fails closed with JSON-RPC `-32002` before forwarding when
+/// a custom header references an unset `${env:VAR}` placeholder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_gateway_fails_closed_when_custom_header_env_var_is_missing() {
+    use pamu_provider_api::ExternalMcpHeaderPatch;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, _ext_resolver, _services) = build_oauth_test_host();
+
+    let server_id = create_oauth_server_with_headers(
+        &settings,
+        &secrets,
+        "oauth-missing-hdr-env",
+        format!("{}/mcp", idp.base_url),
+        vec![ExternalMcpHeaderPatch {
+            name: "X-Missing-Env".into(),
+            sensitive: false,
+            value: Some("${env:PAMU_TEST_DEFINITELY_UNSET_OAUTH_HDR_9999}".into()),
+            secret: None,
+        }],
+    );
+
+    let internal_srv = host.ensure_internal_http().await.expect("start listener A");
+    let gw = internal_srv.oauth_gateway().expect("oauth gateway");
+    let missing_url = internal_srv.outbound_oauth_gateway_url(&server_id);
+    let missing_token = gw.issue_gateway_token(&server_id, false);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let missing_resp = client
+        .post(&missing_url)
+        .bearer_auth(missing_token.as_str())
+        .json(&json!({"jsonrpc":"2.0","id":13,"method":"initialize","params":{}}))
+        .send()
+        .await
+        .expect("missing env gateway response");
+    assert_eq!(missing_resp.status(), StatusCode::OK);
+    let missing_body: Value = missing_resp.json().await.expect("missing env json body");
+    assert_eq!(missing_body["error"]["code"], json!(-32002));
+    assert!(
+        missing_body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("PAMU_TEST_DEFINITELY_UNSET_OAUTH_HDR_9999")
+    );
+    assert!(
+        idp.last_upstream_headers
+            .lock()
+            .expect("lock poisoned")
+            .is_empty()
+    );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
 }

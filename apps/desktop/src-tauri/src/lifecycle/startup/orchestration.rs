@@ -190,6 +190,10 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     external_mcp_resolver.attach_oauth_status_hook(std::sync::Arc::new(move |server_id| {
         oauth_for_status.oauth_status(server_id)
     }));
+    let mcp_host_for_secrets = std::sync::Arc::clone(&mcp_host);
+    external_mcp_resolver.attach_extra_secrets_hook(std::sync::Arc::new(move || {
+        mcp_host_for_secrets.collect_active_oauth_gateway_secrets()
+    }));
 
     if !host.install_services(OpenedHostServices {
         settings,

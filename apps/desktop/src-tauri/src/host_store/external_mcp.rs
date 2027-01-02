@@ -86,6 +86,9 @@ impl From<SecretPatchError> for ExternalMcpStoreError {
 /// Passive OAuth 2.1 status callback registered once `LocalMcpHost` initializes.
 pub type OAuthStatusHook = Arc<dyn Fn(&str) -> Option<McpOAuthStatus> + Send + Sync>;
 
+/// Callback returning active expanded secret values owned by runtime gateways for redaction.
+pub type ExtraSecretsHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// Host implementation of `ExternalMcpResolver` backed by `SettingsStore` and `InstanceSecretStore`.
 /// Hydrates plaintext secrets strictly in memory inside `resolve_for_connection` and feeds active
 /// secret values into global redaction via `collect_active_secret_values`.
@@ -93,6 +96,7 @@ pub struct DesktopExternalMcpResolver {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     oauth_status_hook: OnceLock<OAuthStatusHook>,
+    extra_secrets_hook: OnceLock<ExtraSecretsHook>,
 }
 
 impl DesktopExternalMcpResolver {
@@ -102,12 +106,18 @@ impl DesktopExternalMcpResolver {
             settings,
             secrets,
             oauth_status_hook: OnceLock::new(),
+            extra_secrets_hook: OnceLock::new(),
         }
     }
 
     /// Attaches a passive OAuth status lookup hook once `LocalMcpHost` is initialized.
     pub fn attach_oauth_status_hook(&self, hook: OAuthStatusHook) {
         let _ = self.oauth_status_hook.set(hook);
+    }
+
+    /// Attaches a gateway expanded-secret lookup hook once `LocalMcpHost` is initialized.
+    pub fn attach_extra_secrets_hook(&self, hook: ExtraSecretsHook) {
+        let _ = self.extra_secrets_hook.set(hook);
     }
 }
 
@@ -150,16 +160,20 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
             .values()
             .flat_map(ExternalMcpServerConfig::owned_secret_refs)
             .collect();
-        let Ok(secret_map) = self.secrets.get_many(&all_refs) else {
-            return Vec::new();
-        };
         let mut values = Vec::new();
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
-        for (secret_ref, value) in secret_map {
-            if oauth_cred_refs.contains(&secret_ref) {
-                extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
-            } else {
-                push_unique_secret(&mut seen, &mut values, value);
+        if let Ok(secret_map) = self.secrets.get_many(&all_refs) {
+            for (secret_ref, value) in secret_map {
+                if oauth_cred_refs.contains(&secret_ref) {
+                    extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
+                } else {
+                    push_unique_secret(&mut seen, &mut values, value);
+                }
+            }
+        }
+        if let Some(hook) = self.extra_secrets_hook.get() {
+            for extra in hook() {
+                push_unique_secret(&mut seen, &mut values, Zeroizing::new(extra));
             }
         }
         values

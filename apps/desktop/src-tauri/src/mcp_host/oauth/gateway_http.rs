@@ -14,7 +14,7 @@ use pamu_platform::http::{
     is_loopback_url, read_bounded_response, shared_loopback_http_client,
     shared_no_redirect_http_client,
 };
-use pamu_provider_api::redaction::redact_secrets;
+use pamu_provider_api::redaction::redact_secrets_with_values;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -33,11 +33,13 @@ use super::gateway::{
     MAX_TOOLS_LIST_NORMALIZE_BYTES,
 };
 
-/// Resolved upstream OAuth MCP server coordinates and non-Authorization custom headers.
+/// Resolved upstream OAuth MCP server coordinates, non-Authorization custom headers,
+/// and exact secret values registered for redaction.
 pub(super) struct UpstreamOAuthTarget {
     pub(super) name: String,
     pub(super) url: String,
     pub(super) custom_headers: Vec<(String, String)>,
+    pub(super) secret_values: Vec<String>,
 }
 
 /// Internal error union separating auth failures (`-32001`), cross-origin redirects, and network errors.
@@ -270,13 +272,14 @@ pub(super) fn oauth_required_jsonrpc_response(
     server_id: &str,
     server_name: &str,
     detail: &str,
+    known_secrets: &[String],
 ) -> GuardResponse {
     let status = if *method == Method::POST {
         StatusCode::OK
     } else {
         StatusCode::FORBIDDEN
     };
-    let scrubbed_detail = redact_secrets(detail);
+    let scrubbed_detail = redact_secrets_with_values(detail, known_secrets);
     let payload = json!({
         "jsonrpc": "2.0",
         "id": request_id.unwrap_or(Value::Null),
@@ -308,13 +311,14 @@ pub(super) fn gateway_jsonrpc_error_response(
     request_id: Option<Value>,
     code: i64,
     message: &str,
+    known_secrets: &[String],
 ) -> GuardResponse {
     let status = if *method == Method::POST {
         StatusCode::OK
     } else {
         http_status
     };
-    let scrubbed_message = redact_secrets(message);
+    let scrubbed_message = redact_secrets_with_values(message, known_secrets);
     let payload = json!({
         "jsonrpc": "2.0",
         "id": request_id.unwrap_or(Value::Null),
