@@ -23,7 +23,6 @@ pub struct GateOutcome {
 /// Prepared shell command paired with an optional temporary Windows `.cmd` file guard.
 struct PreparedShellCommand {
     command: tokio::process::Command,
-    #[cfg_attr(not(windows), allow(dead_code))]
     temp_script: Option<tempfile::TempPath>,
 }
 
@@ -47,7 +46,7 @@ fn write_temp_cmd_script(script: &str) -> std::io::Result<tempfile::TempPath> {
 async fn prepare_shell_command(
     script: &str,
     cwd: &Path,
-    #[cfg_attr(not(windows), allow(unused_variables))] force_script_file_on_windows: bool,
+    force_script_file_on_windows: bool,
 ) -> std::io::Result<PreparedShellCommand> {
     #[cfg(windows)]
     let (mut cmd, temp_script) = if force_script_file_on_windows || script.contains(['\n', '\r']) {
@@ -65,6 +64,7 @@ async fn prepare_shell_command(
     };
     #[cfg(not(windows))]
     let (mut cmd, temp_script) = {
+        let _ = force_script_file_on_windows;
         let mut c = platform_command(Path::new("/bin/sh"));
         c.arg("-c").arg(script);
         (c, None)

@@ -39,6 +39,7 @@ struct TrayMenuItems {
 #[derive(Default)]
 pub struct TrayState {
     available: AtomicBool,
+    #[cfg(not(target_os = "macos"))]
     mount_failed: AtomicBool,
     #[cfg(not(target_os = "macos"))]
     menu_items: Mutex<Option<TrayMenuItems>>,
