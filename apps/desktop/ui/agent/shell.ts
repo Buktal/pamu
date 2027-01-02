@@ -127,6 +127,12 @@ export const setDefaultProviderInstance = bindCommand(
     ),
 );
 
+export const testProviderConnection = bindCommand(
+  "testProviderConnection",
+  (input) =>
+    unwrapCommand(() => ipcCommands.shellTestProviderConnection(input)),
+);
+
 export const subscribeProviderAuthChanged = bindCommand(
   "subscribeProviderAuthChanged",
   (onEvent) => listenEvent(PROVIDER_AUTH_CHANGED_EVENT, onEvent),

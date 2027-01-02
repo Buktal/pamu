@@ -165,6 +165,12 @@ export const commands = {
 	shellSetDefaultProviderInstance: (instanceId: string | null, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_default_provider_instance", { instanceId }, options)),
 	/**
+	 * Executes a dry-run zero-token API connection probe against an unsaved draft without mutating
+	 * `settings.json` or `secrets.enc`, returning structured status and TTFB `latencyMs`.
+	 */
+	shellTestProviderConnection: (input: TestProviderConnectionInput, options?: InvokeOptions) =>
+		typedError<TestProviderConnectionResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_test_provider_connection", { input }, options)),
+	/**
 	 * Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
 	 * and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
 	 */
@@ -1594,6 +1600,13 @@ export type DiagnosticBundleExportResult = {
 	omittedEvents: number,
 };
 
+/**  Credential source supplied for a dry-run provider API connection test without persisting secrets. */
+export type DryRunApiCredential = 
+/**  Unsaved plaintext API key entered in the form draft (memory-only, never persisted or logged). */
+{ kind: "inline"; apiKey: string } | 
+/**  Opaque `sec_*` secret handle referencing an already-saved vault slot owned by `instance_id`. */
+{ kind: "stored_secret"; secretRef: string };
+
 /**  Request payload appending a follow-up message to a thread's persistent queue. */
 export type EnqueueThreadFollowupInput = {
 	prompt: string,
@@ -2915,6 +2928,12 @@ export type ProviderConfig = {
 	providerKind: "acp",
 } & AcpInstanceConfig;
 
+/**  Wire authentication protocol used by a dry-run provider API connection probe. */
+export type ProviderConnectionAuthMode = "anthropic_api_key" | "anthropic_bearer" | "openai_bearer" | "gemini_api_key";
+
+/**  Classified connectivity outcome returned by a dry-run zero-token `/models` connection test. */
+export type ProviderConnectionTestStatus = "connected" | "models_endpoint_unsupported" | "unauthorized" | "invalid_base_url" | "missing_api_key" | "timeout" | "unreachable" | "http_error" | "unexpected_response";
+
 /**
  *  Per-instance last successful turn defaults updated only after a turn submits cleanly.
  *  Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
@@ -3819,6 +3838,24 @@ export type TerminalStatus = "starting" | "running" | "exited" | "error";
 
 /**  Tagged live event frame delivered over a terminal attachment stream. */
 export type TerminalStreamEvent = { type: "snapshot"; snapshot: TerminalSnapshot } | { type: "output"; terminalId: string; seq: number; data: string } | { type: "stateChanged"; session: TerminalSessionInfo; seq: number } | { type: "resyncRequired"; terminalId: string; seq: number; droppedBytes: number } | { type: "cleared"; terminalId: string; seq: number } | { type: "closed"; terminalId: string; seq: number };
+
+/**  Request payload for dry-run API endpoint connection testing without mutating settings or secrets. */
+export type TestProviderConnectionInput = {
+	providerKind: ProviderKind,
+	instanceId?: string | null,
+	authMode: ProviderConnectionAuthMode,
+	apiKeyEnv?: string | null,
+	baseUrl?: string | null,
+	credential: DryRunApiCredential,
+};
+
+/**  Secret-free structured outcome of a dry-run provider API connection test. */
+export type TestProviderConnectionResult = {
+	status: ProviderConnectionTestStatus,
+	latencyMs: number | null,
+	httpStatus: number | null,
+	modelCount: number | null,
+};
 
 /**
  *  User-selected theme mode restored before the main window's first paint.

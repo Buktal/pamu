@@ -5,6 +5,7 @@
 //! they live strictly inside `ResolvedRuntimeContext` on in-memory `ResolvedProviderLaunch` (redacted in Debug).
 
 mod configs;
+mod connection_test;
 mod patch;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,10 @@ pub use configs::{
     AcpInstanceConfig, AntigravityAuthEvent, AntigravityInstanceConfig, ClaudeInstanceConfig,
     CodexInstanceConfig, CustomModelConfig, OpenCodeInstanceConfig, PiInstanceConfig,
     ProviderConfig,
+};
+pub use connection_test::{
+    DryRunApiCredential, PROVIDER_CONNECTION_SLOW_LATENCY_MS, ProviderConnectionAuthMode,
+    ProviderConnectionTestStatus, TestProviderConnectionInput, TestProviderConnectionResult,
 };
 pub use patch::{
     AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError,

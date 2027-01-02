@@ -15,10 +15,12 @@ mod security;
 mod tests;
 
 pub use gemini::{
-    GeminiApiEndpoint, build_gemini_models_url, probe_gemini_api_models,
-    resolve_gemini_api_endpoint,
+    GeminiApiEndpoint, build_gemini_models_url, probe_gemini_api_connection,
+    probe_gemini_api_models, resolve_gemini_api_endpoint,
 };
-pub use probe::{probe_api_endpoint_auth, probe_api_endpoint_models};
+pub use probe::{
+    probe_api_endpoint_auth, probe_api_endpoint_connection, probe_api_endpoint_models,
+};
 pub use resolve::{
     ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint, build_models_candidate_urls,
     build_models_endpoint_url, resolve_claude_api_endpoint, resolve_codex_api_endpoint,

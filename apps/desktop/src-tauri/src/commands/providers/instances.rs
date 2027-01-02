@@ -4,16 +4,20 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage, host_contracts::DesktopSettings};
 use pamu_provider_api::{
-    CreateProviderInstanceInput, ProviderInstanceConfig, UpdateProviderInstanceInput,
+    CreateProviderInstanceInput, ProviderInstanceConfig, TestProviderConnectionInput,
+    TestProviderConnectionResult, UpdateProviderInstanceInput,
 };
 use tauri::State;
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
     host::DesktopHost,
-    providers::instances::{
-        ProviderInstanceStoreError, create_instance, delete_instance, set_default_instance,
-        update_instance,
+    providers::{
+        connection_test::test_provider_connection,
+        instances::{
+            ProviderInstanceStoreError, create_instance, delete_instance, set_default_instance,
+            update_instance,
+        },
     },
 };
 
@@ -105,4 +109,24 @@ pub async fn shell_set_default_provider_instance(
         .await?;
     effects.apply(services).await;
     Ok(updated)
+}
+
+/// Executes a dry-run zero-token API connection probe against an unsaved draft without mutating
+/// `settings.json` or `secrets.enc`, returning structured status and TTFB `latencyMs`.
+#[tauri::command]
+pub async fn shell_test_provider_connection(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    input: TestProviderConnectionInput,
+) -> HostResult<TestProviderConnectionResult> {
+    let services = host.require_services()?;
+    test_provider_connection(
+        Arc::clone(&services.settings),
+        Arc::clone(&services.secrets),
+        input,
+    )
+    .await
+    .map_err(|err| {
+        HostCommandError::host_with_detail(err.code, stage::PROVIDER, "测试连接失败", err.message)
+    })
 }

@@ -10,6 +10,7 @@
 | ------------------------------------------------------------------------- | ---------------------- |
 | `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
 | `MAX_PROVIDER_INSTANCES` / `MAX_ENV_VARS_PER_INSTANCE`                    | `64` / `64`            |
+| `PROVIDER_CONNECTION_SLOW_LATENCY_MS`                                     | `6,000 ms`             |
 | `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
 | `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
 | `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `50` / `250` % |

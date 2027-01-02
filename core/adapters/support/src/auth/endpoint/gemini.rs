@@ -3,7 +3,9 @@
 
 use std::{collections::HashSet, fmt, time::Duration};
 
-use pamu_provider_api::{ModelInfo, lookup_env_non_empty};
+use pamu_provider_api::{
+    ModelInfo, ProviderConnectionTestStatus, TestProviderConnectionResult, lookup_env_non_empty,
+};
 use serde_json::Value;
 use tokio::time::Instant;
 use url::Url;
@@ -14,7 +16,7 @@ use super::{
         extract_effort_capabilities, extract_supports_tools, extract_supports_vision,
         is_non_chat_model,
     },
-    probe::remaining_until,
+    probe::{map_transport_error_to_result, remaining_until},
     resolve::{ApiEndpointError, ends_with_version_segment},
     security::{
         API_ENDPOINT_PROBE_TIMEOUT, build_probe_http_client, classify_reqwest_error,
@@ -85,6 +87,105 @@ pub fn resolve_gemini_api_endpoint(
         base_url,
         models_url,
     }))
+}
+
+/// Runs a single-page zero-token `GET /v1beta/models` dry-run probe measuring TTFB (`latency_ms`)
+/// and distinguishing `Connected`, `ModelsEndpointUnsupported` (`404`/`405`), `Unauthorized`, and errors.
+pub async fn probe_gemini_api_connection(
+    endpoint: &GeminiApiEndpoint,
+    secret_values: &[String],
+) -> TestProviderConnectionResult {
+    probe_gemini_api_connection_within(endpoint, secret_values, API_ENDPOINT_PROBE_TIMEOUT).await
+}
+
+/// Runs a single-page Gemini dry-run connection probe under an explicit total `timeout` budget.
+pub(super) async fn probe_gemini_api_connection_within(
+    endpoint: &GeminiApiEndpoint,
+    secret_values: &[String],
+    timeout: Duration,
+) -> TestProviderConnectionResult {
+    let deadline = Instant::now() + timeout;
+    let client = match build_probe_http_client(&endpoint.base_url, timeout) {
+        Ok(client) => client,
+        Err(err) => return map_transport_error_to_result(err),
+    };
+    let remaining = match remaining_until(deadline) {
+        Ok(rem) => rem,
+        Err(err) => return map_transport_error_to_result(err),
+    };
+    let started = Instant::now();
+    let response = match tokio::time::timeout(
+        remaining,
+        client
+            .get(endpoint.models_url.clone())
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header("x-goog-api-key", &endpoint.api_key)
+            .timeout(remaining)
+            .send(),
+    )
+    .await
+    {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(err)) => {
+            return map_transport_error_to_result(classify_reqwest_error(
+                &err,
+                &endpoint.api_key,
+                secret_values,
+            ));
+        }
+        Err(_) => {
+            return TestProviderConnectionResult::without_http(
+                ProviderConnectionTestStatus::Timeout,
+            );
+        }
+    };
+    let latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    let status = response.status();
+    let code = status.as_u16();
+    if matches!(code, 404 | 405) {
+        return TestProviderConnectionResult::models_unsupported(latency_ms, code);
+    }
+    if matches!(code, 401 | 403) {
+        return TestProviderConnectionResult::unauthorized(latency_ms, code);
+    }
+    if !status.is_success() {
+        return TestProviderConnectionResult::http_error(latency_ms, code);
+    }
+
+    let body = match remaining_until(deadline) {
+        Ok(rem) => match read_bounded_probe_body(response, rem).await {
+            Ok(bytes) => bytes,
+            Err(ApiEndpointError::Timeout) => {
+                return TestProviderConnectionResult::without_http(
+                    ProviderConnectionTestStatus::Timeout,
+                );
+            }
+            Err(ApiEndpointError::ConnectFailed) => {
+                return TestProviderConnectionResult::without_http(
+                    ProviderConnectionTestStatus::Unreachable,
+                );
+            }
+            Err(_) => return TestProviderConnectionResult::unexpected_response(latency_ms, code),
+        },
+        Err(_) => {
+            return TestProviderConnectionResult::without_http(
+                ProviderConnectionTestStatus::Timeout,
+            );
+        }
+    };
+    let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+        return TestProviderConnectionResult::unexpected_response(latency_ms, code);
+    };
+    let mut models = Vec::new();
+    let mut seen_ids = HashSet::new();
+    if append_gemini_models_page(&payload, &mut models, &mut seen_ids).is_err() {
+        return TestProviderConnectionResult::unexpected_response(latency_ms, code);
+    }
+    TestProviderConnectionResult::connected(
+        latency_ms,
+        code,
+        models.len().min(u32::MAX as usize) as u32,
+    )
 }
 
 /// Fetches chat-capable Gemini models from `endpoint.models_url` using `x-goog-api-key`,

@@ -28,6 +28,7 @@ export type NoticeErrorKey =
   | "errors.cancelSubagentFailed"
   | "errors.loadSettingsFailed"
   | "errors.saveSettingsFailed"
+  | "errors.testProviderConnectionFailed"
   | "errors.loadDraftFailed"
   | "errors.saveDraftFailed"
   | "errors.openLogDirFailed"

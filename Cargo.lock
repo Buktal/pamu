@@ -3827,6 +3827,7 @@ dependencies = [
  "pamu-adapter-codex",
  "pamu-adapter-opencode",
  "pamu-adapter-pi",
+ "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
  "pamu-provider-api",
