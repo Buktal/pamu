@@ -1970,3 +1970,230 @@ fn stale_oauth_credential_save_fails_closed_after_sign_out_and_vault_reset() {
         .expect_err("stale save after vault reset must fail closed");
     assert!(vault_err.to_string().contains("revoked"));
 }
+
+/// Verifies `OAuthAddressPolicyDnsResolver::validate_resolved_addrs` blocks loopback, RFC 1918,
+/// link-local, IPv4-mapped IPv6, empty, and mixed answers for remote base URLs, permits loopback
+/// for loopback base URLs, and exempts only active outbound proxy hostnames.
+#[test]
+fn oauth_dns_resolver_enforces_address_policy_and_proxy_exemptions() {
+    use std::net::IpAddr;
+
+    use rmcp::transport::auth::OAuthAddressPolicy;
+
+    use super::http_client::OAuthAddressPolicyDnsResolver;
+
+    let addr = |ip: &str| SocketAddr::new(ip.parse::<IpAddr>().unwrap(), 0);
+    let remote_policy =
+        OAuthAddressPolicy::new(&reqwest::Url::parse("https://remote-mcp.example/mcp").unwrap());
+
+    let empty_err = OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+        "empty.example",
+        remote_policy,
+        &[],
+        Vec::new(),
+    )
+    .expect_err("empty DNS answer must fail closed");
+    assert_eq!(empty_err.kind(), std::io::ErrorKind::NotFound);
+
+    for blocked_ip in [
+        "127.0.0.1",
+        "::1",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+    ] {
+        let err = OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+            "attacker.example",
+            remote_policy,
+            &[],
+            vec![addr(blocked_ip)],
+        )
+        .expect_err(&format!("{blocked_ip} must be blocked for remote base_url"));
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    // Mixed public + private answers must fail closed rather than connecting.
+    let mixed_err = OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+        "dual.example",
+        remote_policy,
+        &[],
+        vec![addr("93.184.216.34"), addr("10.0.0.1")],
+    )
+    .expect_err("mixed public/private answer must fail closed");
+    assert_eq!(mixed_err.kind(), std::io::ErrorKind::PermissionDenied);
+
+    let public_addr = addr("93.184.216.34");
+    assert_eq!(
+        OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+            "auth.example",
+            remote_policy,
+            &[],
+            vec![public_addr],
+        )
+        .expect("public IP must be allowed"),
+        vec![public_addr]
+    );
+
+    // Configured proxy host is exempted, while unrelated hostnames remain filtered.
+    let proxy_addr = addr("10.0.0.5");
+    let exempt = vec!["proxy.corp.local".to_string()];
+    assert_eq!(
+        OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+            "Proxy.Corp.Local.",
+            remote_policy,
+            &exempt,
+            vec![proxy_addr],
+        )
+        .expect("configured proxy host must be exempted"),
+        vec![proxy_addr]
+    );
+    assert!(
+        OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+            "other.corp.local",
+            remote_policy,
+            &exempt,
+            vec![proxy_addr],
+        )
+        .is_err()
+    );
+
+    // Loopback base URL permits 127.0.0.1 / ::1 while still blocking RFC 1918 and link-local.
+    let loopback_policy =
+        OAuthAddressPolicy::new(&reqwest::Url::parse("http://127.0.0.1:8080/mcp").unwrap());
+    for allowed_ip in ["127.0.0.1", "::1"] {
+        assert!(
+            OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+                "localhost",
+                loopback_policy,
+                &[],
+                vec![addr(allowed_ip)],
+            )
+            .is_ok()
+        );
+    }
+    for still_blocked in ["10.0.0.1", "169.254.169.254"] {
+        assert!(
+            OAuthAddressPolicyDnsResolver::validate_resolved_addrs(
+                "internal.example",
+                loopback_policy,
+                &[],
+                vec![addr(still_blocked)],
+            )
+            .is_err()
+        );
+    }
+}
+
+/// Verifies a remote `base_url` blocks hostnames resolving to loopback (`localhost` and
+/// `ip6-localhost` on `[::1]`) before TCP connect so local listeners observe zero hits.
+#[tokio::test]
+async fn remote_oauth_base_url_blocks_loopback_hostname_before_tcp_connect() {
+    use rmcp::transport::auth::AuthorizationManager;
+
+    use super::http_client::SharedPoolOAuthHttpClient;
+
+    async fn spawn_counting_listener(
+        bind: &str,
+    ) -> Option<(u16, Arc<AtomicUsize>, CancellationToken)> {
+        let listener = TcpListener::bind(bind).await.ok()?;
+        let port = listener.local_addr().ok()?.port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let accept_hits = Arc::clone(&hits);
+        let accept_ct = cancel.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = accept_ct.cancelled() => break,
+                    res = listener.accept() => match res {
+                        Ok((mut stream, _)) => {
+                            accept_hits.fetch_add(1, Ordering::AcqRel);
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                                .await;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
+        Some((port, hits, cancel))
+    }
+
+    let base_url = reqwest::Url::parse("http://remote-mcp.example/mcp").unwrap();
+    let http_client = Arc::new(SharedPoolOAuthHttpClient::for_base_url(&base_url));
+    let manager = AuthorizationManager::new_with_oauth_http_client(base_url, http_client)
+        .await
+        .expect("build AuthorizationManager");
+
+    let (v4_port, v4_hits, v4_cancel) = spawn_counting_listener("127.0.0.1:0")
+        .await
+        .expect("bind IPv4 loopback listener");
+    let v4_challenge = format!(
+        "Bearer resource_metadata=\"http://localhost:{v4_port}/.well-known/oauth-protected-resource\""
+    );
+    let _ = manager
+        .resolve_metadata_from_challenge(Some(&v4_challenge))
+        .await;
+    assert_eq!(
+        v4_hits.load(Ordering::Acquire),
+        0,
+        "remote base_url must block localhost before TCP connect"
+    );
+    v4_cancel.cancel();
+
+    let ip6_localhost_resolves = tokio::net::lookup_host(("ip6-localhost", 0))
+        .await
+        .is_ok_and(|mut addrs| addrs.any(|addr| addr.ip().is_loopback()));
+    if ip6_localhost_resolves
+        && let Some((v6_port, v6_hits, v6_cancel)) = spawn_counting_listener("[::1]:0").await
+    {
+        let v6_challenge = format!(
+            "Bearer resource_metadata=\"http://ip6-localhost:{v6_port}/.well-known/oauth-protected-resource\""
+        );
+        let _ = manager
+            .resolve_metadata_from_challenge(Some(&v6_challenge))
+            .await;
+        assert_eq!(
+            v6_hits.load(Ordering::Acquire),
+            0,
+            "remote base_url must block ip6-localhost before TCP connect"
+        );
+        v6_cancel.cancel();
+    }
+}
+
+/// Verifies a loopback `base_url` continues to allow loopback OAuth metadata discovery through
+/// `SharedPoolOAuthHttpClient`.
+#[tokio::test]
+async fn loopback_oauth_base_url_allows_loopback_metadata_discovery() {
+    use rmcp::transport::auth::AuthorizationManager;
+
+    use super::http_client::SharedPoolOAuthHttpClient;
+
+    let (state, cancel) = spawn_mock_oauth_idp_and_mcp().await;
+    let base_url = reqwest::Url::parse(&format!("{}/mcp", state.base_url)).unwrap();
+    let http_client = Arc::new(SharedPoolOAuthHttpClient::for_base_url(&base_url));
+    let mut manager = AuthorizationManager::new_with_oauth_http_client(base_url, http_client)
+        .await
+        .expect("build loopback AuthorizationManager");
+    manager.set_allow_missing_issuer(true);
+
+    let challenge = format!(
+        "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\"",
+        state.base_url
+    );
+    let resolution = manager
+        .resolve_metadata_from_challenge(Some(&challenge))
+        .await
+        .expect("loopback base_url must allow loopback metadata discovery");
+    assert_eq!(
+        resolution.metadata.token_endpoint,
+        format!("{}/token", state.base_url)
+    );
+    cancel.cancel();
+}

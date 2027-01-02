@@ -271,6 +271,32 @@ impl OutboundProxyConfig {
             }
         }
     }
+
+    /// Returns normalized proxy hostnames that `reqwest` may resolve locally under this config.
+    pub fn proxy_hosts(&self) -> Vec<String> {
+        let mut hosts = Vec::new();
+        match self.mode {
+            OutboundProxyMode::Direct => {}
+            OutboundProxyMode::Custom => {
+                if let Some(raw) = trimmed_non_empty(self.custom_url.as_deref())
+                    && let Some(host) = extract_normalized_proxy_host(raw)
+                {
+                    hosts.push(host);
+                }
+            }
+            OutboundProxyMode::System => {
+                for key in PROXY_ENV_KEYS {
+                    if let Ok(raw) = std::env::var(key)
+                        && let Some(host) = extract_normalized_proxy_host(&raw)
+                        && !hosts.contains(&host)
+                    {
+                        hosts.push(host);
+                    }
+                }
+            }
+        }
+        hosts
+    }
 }
 
 struct SharedHttpPool {
@@ -329,6 +355,12 @@ pub fn current_outbound_proxy_child_env_overrides() -> Vec<(&'static str, Option
         .child_env_overrides_with_credentials(pool.credentials.as_ref())
 }
 
+/// Returns normalized proxy hostnames active in the shared HTTP pool so custom DNS filters can
+/// exempt the configured proxy host itself.
+pub fn active_outbound_proxy_hosts() -> Vec<String> {
+    pool_load().config.proxy_hosts()
+}
+
 /// Validates and updates the global outbound proxy policy without separate credentials.
 pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
     configure_outbound_proxy_with_credentials(config, None)
@@ -368,7 +400,16 @@ fn pool_load() -> Guard<Arc<SharedHttpPool>> {
 
 /// Builds a same-origin-only redirect policy allowing up to `MAX_SAME_ORIGIN_REDIRECTS` hops.
 fn same_origin_redirect_policy() -> Policy {
-    Policy::custom(|attempt| {
+    same_origin_redirect_policy_with_filter(|_| true)
+}
+
+/// Builds a same-origin redirect policy allowing up to `MAX_SAME_ORIGIN_REDIRECTS` hops while
+/// validating every redirect target URL with `allow_url`.
+pub fn same_origin_redirect_policy_with_filter<F>(allow_url: F) -> Policy
+where
+    F: Fn(&Url) -> bool + Send + Sync + 'static,
+{
+    Policy::custom(move |attempt| {
         if attempt.previous().len() > MAX_SAME_ORIGIN_REDIRECTS {
             return attempt.error("too many same-origin redirects");
         }
@@ -380,24 +421,27 @@ fn same_origin_redirect_policy() -> Policy {
             && initial.host_str().map(str::to_ascii_lowercase)
                 == next.host_str().map(str::to_ascii_lowercase)
             && initial.port_or_known_default() == next.port_or_known_default();
-        if same_origin {
-            attempt.follow()
-        } else {
-            attempt.error("cross-origin redirect blocked")
+        if !same_origin {
+            return attempt.error("cross-origin redirect blocked");
         }
+        if !allow_url(next) {
+            return attempt.error("redirect target blocked by address policy");
+        }
+        attempt.follow()
     })
 }
 
-/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
-pub fn build_no_redirect_http_client_with_dns_resolver(
+/// Builds an HTTP client with caller-supplied redirect policy, DNS resolver, and active proxy policy.
+pub fn build_http_client_with_dns_resolver(
     loopback: bool,
     connect_timeout: Duration,
+    redirect_policy: Policy,
     resolver: Arc<dyn reqwest::dns::Resolve>,
 ) -> Result<Client, String> {
     let mut builder = Client::builder()
         .user_agent(user_agent())
         .connect_timeout(connect_timeout)
-        .redirect(Policy::none())
+        .redirect(redirect_policy)
         .dns_resolver(resolver);
     if loopback {
         builder = builder.no_proxy();
@@ -408,6 +452,15 @@ pub fn build_no_redirect_http_client_with_dns_resolver(
     builder
         .build()
         .map_err(|err| format!("Failed to build pinned-DNS HTTP client: {err}"))
+}
+
+/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
+pub fn build_no_redirect_http_client_with_dns_resolver(
+    loopback: bool,
+    connect_timeout: Duration,
+    resolver: Arc<dyn reqwest::dns::Resolve>,
+) -> Result<Client, String> {
+    build_http_client_with_dns_resolver(loopback, connect_timeout, Policy::none(), resolver)
 }
 
 /// Builds all shared `reqwest::Client` instances for the given normalized proxy config and credentials.
@@ -490,6 +543,22 @@ fn normalize_config(config: OutboundProxyConfig) -> OutboundProxyConfig {
         custom_url: trimmed_non_empty(config.custom_url.as_deref()).map(str::to_string),
         no_proxy: trimmed_non_empty(config.no_proxy.as_deref()).map(str::to_string),
     }
+}
+
+/// Extracts a normalized lowercase hostname (without IPv6 brackets or trailing dot) from a proxy URL.
+fn extract_normalized_proxy_host(raw: &str) -> Option<String> {
+    let normalized = normalize_custom_proxy_url(raw);
+    if normalized.is_empty() {
+        return None;
+    }
+    let parsed = Url::parse(&normalized).ok()?;
+    let host = parsed.host_str()?;
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    let cleaned = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 /// Returns the trimmed slice when non-empty.

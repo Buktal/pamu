@@ -729,6 +729,100 @@ mod http {
         ));
         server.await.unwrap();
     }
+
+    /// Verifies `OutboundProxyConfig::proxy_hosts` normalizes custom proxy hostnames and returns
+    /// an empty list in `Direct` mode.
+    #[test]
+    fn extracts_normalized_proxy_hosts_for_direct_and_custom_modes() {
+        let direct = OutboundProxyConfig {
+            mode: OutboundProxyMode::Direct,
+            custom_url: Some("http://proxy.corp.local:8080".into()),
+            no_proxy: None,
+        };
+        assert!(direct.proxy_hosts().is_empty());
+
+        let custom_domain = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://Proxy.Corp.Local.:8080".into()),
+            no_proxy: None,
+        };
+        assert_eq!(custom_domain.proxy_hosts(), vec!["proxy.corp.local"]);
+
+        let custom_v6 = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://[::1]:7890".into()),
+            no_proxy: None,
+        };
+        assert_eq!(custom_v6.proxy_hosts(), vec!["::1"]);
+    }
+
+    /// Verifies `build_http_client_with_dns_resolver` uses the custom DNS resolver and enforces
+    /// `same_origin_redirect_policy_with_filter` on redirect targets.
+    #[tokio::test]
+    async fn build_http_client_with_dns_resolver_enforces_resolver_and_redirect_filter() {
+        use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        use crate::http::{
+            build_http_client_with_dns_resolver, same_origin_redirect_policy_with_filter,
+        };
+
+        struct FixedResolver(SocketAddr);
+
+        impl reqwest::dns::Resolve for FixedResolver {
+            fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                let addr = self.0;
+                Box::pin(async move {
+                    let iter: reqwest::dns::Addrs = Box::new(std::iter::once(addr));
+                    Ok(iter)
+                })
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for response in [
+                "HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                "HTTP/1.1 302 Found\r\nLocation: /blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let client = build_http_client_with_dns_resolver(
+            true,
+            Duration::from_secs(2),
+            same_origin_redirect_policy_with_filter(|url| url.path() != "/blocked"),
+            Arc::new(FixedResolver(addr)),
+        )
+        .expect("pinned-DNS client should build");
+
+        let ok = client
+            .get(format!("http://pinned.test:{}/start-ok", addr.port()))
+            .send()
+            .await
+            .expect("allowed same-origin redirect should succeed");
+        assert_eq!(ok.status(), reqwest::StatusCode::OK);
+        assert_eq!(ok.text().await.unwrap(), "ok");
+
+        let blocked = client
+            .get(format!("http://pinned.test:{}/start-blocked", addr.port()))
+            .send()
+            .await
+            .expect_err("filtered redirect target should be rejected");
+        assert!(blocked.is_redirect());
+
+        server.await.unwrap();
+    }
 }
 
 mod fs_atomic {
