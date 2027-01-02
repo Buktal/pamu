@@ -57,7 +57,8 @@ export type TreeKeyAction =
   | { type: "toggleDir"; path: string }
   | { type: "openFile"; path: string }
   | { type: "rename"; path: string }
-  | { type: "trash"; path: string };
+  | { type: "trash"; path: string }
+  | { type: "contextMenu"; index: number; path: string };
 
 /** Active inline create or rename session mounted inside the virtualized file tree. */
 export type InlineTreeEditSession =
@@ -416,6 +417,7 @@ export function flattenVisibleNodeIds(
 export function resolveTreeKeyAction(params: {
   key: string;
   metaKey?: boolean;
+  shiftKey?: boolean;
   isEditing?: boolean;
   rows: readonly FlattenedFileTreeRow[];
   activeIndex: number;
@@ -495,6 +497,9 @@ export function resolveTreeKeyAction(params: {
   }
   if (key === "Delete" || (key === "Backspace" && params.metaKey)) {
     return { type: "trash", path: current.node.id };
+  }
+  if (key === "ContextMenu" || (key === "F10" && params.shiftKey)) {
+    return { type: "contextMenu", index: clamped, path: current.node.id };
   }
   return null;
 }

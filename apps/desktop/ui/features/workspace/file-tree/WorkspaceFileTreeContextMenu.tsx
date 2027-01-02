@@ -13,6 +13,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AppContextMenuContent,
@@ -25,6 +26,8 @@ import { getParentRelativeDir } from "./fileTreeModel";
 
 export interface WorkspaceFileTreeContextMenuProps {
   entry: WorkspaceDirectoryEntry | null;
+  anchor?: ComponentProps<typeof AppContextMenuContent>["anchor"];
+  finalFocus?: ComponentProps<typeof AppContextMenuContent>["finalFocus"];
   onStartCreate?: (kind: "file" | "directory", parentDir?: string) => void;
   onStartRename?: (entry: WorkspaceDirectoryEntry) => void;
   onRequestTrash?: (entry: WorkspaceDirectoryEntry) => void;
@@ -39,6 +42,8 @@ export interface WorkspaceFileTreeContextMenuProps {
 // Renders the hoisted context menu actions for a workspace tree entry or root whitespace.
 export function WorkspaceFileTreeContextMenu({
   entry,
+  anchor,
+  finalFocus,
   onStartCreate,
   onStartRename,
   onRequestTrash,
@@ -64,7 +69,11 @@ export function WorkspaceFileTreeContextMenu({
     useSettingsStore((state) => state.hostInfo.platform) === "macos";
 
   return (
-    <AppContextMenuContent className="min-w-52">
+    <AppContextMenuContent
+      className="min-w-52"
+      anchor={anchor}
+      finalFocus={finalFocus}
+    >
       {onStartCreate && (
         <>
           <AppContextMenuItem
