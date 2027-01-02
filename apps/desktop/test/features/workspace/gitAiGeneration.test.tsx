@@ -248,6 +248,178 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
     await baseGen;
   });
 
+  test("suppresses text_generation_cancelled errors without setting error state", async () => {
+    const gitStore = createWorkspaceGitStore();
+    const workflow = createGitWorkflowStore(gitStore);
+    workflow.getState().syncWorkspaceGitSnapshot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      revision: 1,
+      currentBranch: "feat/cancel",
+    });
+    workflow.getState().setCommitMessage("chore: preserve on cancel");
+
+    installFakeTauriBridge({
+      handlers: {
+        agent_git_generate_commit_message: () => {
+          throw {
+            code: "text_generation_cancelled",
+            errorId: "err-commit-cancel",
+            detail: "cancelled by user",
+          };
+        },
+      },
+    });
+
+    const commitResult = await workflow.getState().generateCommitMessage();
+    expect(commitResult).toBe(false);
+    expect(workflow.getState().commitGeneratingMessage).toBe(false);
+    expect(workflow.getState().commitGenerationRequestId).toBeNull();
+    expect(workflow.getState().commitGenerationError).toBeNull();
+    expect(workflow.getState().commitMessageDraft).toBe(
+      "chore: preserve on cancel",
+    );
+
+    resetTauriBridge();
+    const prStore = createPullRequestStore();
+    prStore.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: "ws-1::main",
+      branchName: "feat/cancel",
+      threadId: "t-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    prStore.setState({
+      dialogOpen: true,
+      baseBranch: "main",
+      title: "Existing title",
+      body: "Existing body",
+    });
+
+    installFakeTauriBridge({
+      handlers: {
+        agent_pr_generate_draft: () => {
+          throw {
+            code: "text_generation_cancelled",
+            errorId: "err-pr-cancel",
+            detail: "cancelled by user",
+          };
+        },
+      },
+    });
+
+    const prResult = await prStore.getState().generatePullRequestDraft();
+    expect(prResult).toBe(false);
+    expect(prStore.getState().generatingDraft).toBe(false);
+    expect(prStore.getState().generationRequestId).toBeNull();
+    expect(prStore.getState().generationError).toBeNull();
+    expect(prStore.getState().title).toBe("Existing title");
+    expect(prStore.getState().body).toBe("Existing body");
+  });
+
+  test("cancels in-flight AI generation and ignores stale results on root switch", async () => {
+    const gitStore = createWorkspaceGitStore();
+    const workflow = createGitWorkflowStore(gitStore);
+    workflow.getState().syncWorkspaceGitSnapshot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      revision: 1,
+      currentBranch: "feat/a",
+    });
+
+    let resolveCommit = (_v: { message: string }) => {};
+    const commitFake = installFakeTauriBridge({
+      handlers: {
+        agent_git_generate_commit_message: () =>
+          new Promise<{ message: string }>((resolve) => {
+            resolveCommit = resolve;
+          }),
+        agent_cancel_text_generation: () => undefined,
+      },
+    });
+
+    const commitPromise = workflow.getState().generateCommitMessage();
+    const commitReqId = workflow.getState().commitGenerationRequestId;
+    expect(commitReqId).toBeTruthy();
+
+    workflow.getState().syncWorkspaceGitSnapshot({
+      workspaceId: "ws-2",
+      worktreePath: null,
+      revision: 1,
+      currentBranch: "main",
+    });
+    expect(workflow.getState().commitGeneratingMessage).toBe(false);
+    expect(workflow.getState().commitGenerationRequestId).toBeNull();
+    expect(
+      commitFake.invokes.some(
+        (i) =>
+          i.command === "agent_cancel_text_generation" &&
+          (i.args as { requestId?: string })?.requestId === commitReqId,
+      ),
+    ).toBe(true);
+
+    resolveCommit({ message: "stale commit message" });
+    expect(await commitPromise).toBe(false);
+    expect(workflow.getState().commitMessageDraft).toBe("");
+
+    resetTauriBridge();
+    const prStore = createPullRequestStore();
+    prStore.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: "ws-1::root",
+      branchName: "feat/a",
+      threadId: "t-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    prStore.setState({ dialogOpen: true, baseBranch: "main" });
+
+    let resolvePr = (_v: { title: string; body: string }) => {};
+    const prFake = installFakeTauriBridge({
+      handlers: {
+        agent_pr_generate_draft: () =>
+          new Promise<{ title: string; body: string }>((resolve) => {
+            resolvePr = resolve;
+          }),
+        agent_cancel_text_generation: () => undefined,
+      },
+    });
+
+    const prPromise = prStore.getState().generatePullRequestDraft();
+    const prReqId = prStore.getState().generationRequestId;
+    expect(prReqId).toBeTruthy();
+
+    prStore.getState().syncExecutionRoot({
+      workspaceId: "ws-2",
+      worktreePath: null,
+      rootKey: "ws-2::root",
+      branchName: "feat/b",
+      threadId: "t-2",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    expect(prStore.getState().generatingDraft).toBe(false);
+    expect(prStore.getState().generationRequestId).toBeNull();
+    expect(
+      prFake.invokes.some(
+        (i) =>
+          i.command === "agent_cancel_text_generation" &&
+          (i.args as { requestId?: string })?.requestId === prReqId,
+      ),
+    ).toBe(true);
+
+    resolvePr({ title: "stale title", body: "stale body" });
+    expect(await prPromise).toBe(false);
+    expect(prStore.getState().title).toBe("");
+    expect(prStore.getState().body).toBe("");
+  });
+
   test("renders AI generate buttons and conflict Send-to-Agent buttons across Commit, PR, and Merge-Back surfaces", () => {
     const conflictStatus = {
       summary: {
