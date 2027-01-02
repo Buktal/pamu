@@ -54,6 +54,10 @@ pub(crate) const MCP_DEFAULT_ASK_WAIT_MS: u64 = 60_000;
 /// Default wait duration for `pamu_wait_tasks` when `wait_ms` is omitted.
 pub(crate) const MCP_DEFAULT_WAIT_TASKS_MS: u64 = 30_000;
 
+/// Bounded wait for post-turn background cleanup (`pamu_ask` auto-archive and `pamu_delegate`
+/// ephemeral worktree reclamation) before emitting the settled tool receipt.
+pub(crate) const MCP_POST_TURN_CLEANUP_WAIT: Duration = Duration::from_secs(5);
+
 /// Timing parameters for `McpCore` blocking waits and progress heartbeats.
 /// Production callers use `Default::default()` (15 s heartbeat interval).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

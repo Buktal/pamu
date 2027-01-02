@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use crate::{
     mcp::{
-        config::{MCP_DEFAULT_ASK_WAIT_MS, MCP_INSPECT_MAX_BYTES, MCP_WAIT_MAX_MS},
+        config::{
+            MCP_DEFAULT_ASK_WAIT_MS, MCP_INSPECT_MAX_BYTES, MCP_POST_TURN_CLEANUP_WAIT,
+            MCP_WAIT_MAX_MS,
+        },
         delegate_dispatch::{check_dispatch_entry_policy, trim_non_empty},
         payload::{
             ToolResult, fit_json_object_to_budget, runtime_err, runtime_err_response, tool_err,
@@ -328,7 +331,7 @@ pub(crate) async fn handle_ask(
     .await;
 
     let archived = if wait_outcome.is_terminal {
-        tokio::time::timeout(std::time::Duration::from_secs(5), dispatch.archived_rx)
+        tokio::time::timeout(MCP_POST_TURN_CLEANUP_WAIT, dispatch.archived_rx)
             .await
             .ok()
             .and_then(Result::ok)

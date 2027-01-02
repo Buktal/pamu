@@ -470,13 +470,17 @@ class StdioMcpClient {
     this.nextId = 1;
   }
 
-  // Spawns the stdio MCP child process with ignored stderr and bounded NDJSON stdout framing.
+  // Spawns the stdio MCP child process with ignored stderr, scrubbed Pamu env vars, and bounded NDJSON stdout framing.
   ensureStarted() {
     if (this.child) return;
     const { command, args = [], env = {} } = this.server.transport;
+    const childEnv = { ...process.env };
+    delete childEnv[MCP_CONFIG_FILE_ENV];
+    delete childEnv.PAMU_PI_PERMISSION_MODE;
+    delete childEnv.PAMU_PI_WORKSPACE;
     const child = spawn(command, args, {
       stdio: ["pipe", "pipe", "ignore"],
-      env: { ...process.env, ...env },
+      env: { ...childEnv, ...env },
       windowsHide: true,
     });
     this.child = child;
@@ -617,9 +621,11 @@ class StdioMcpClient {
   }
 }
 
-// Reads authorized MCP server definitions from the private `0600` config file injected by Pamu.
+// Reads authorized MCP server definitions from the private `0600` config file injected by Pamu,
+// immediately stripping the config path from `process.env` so child processes cannot read it.
 function loadConfiguredMcpServers() {
   const configPath = (process.env[MCP_CONFIG_FILE_ENV] || "").trim();
+  delete process.env[MCP_CONFIG_FILE_ENV];
   if (!configPath) return [];
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));

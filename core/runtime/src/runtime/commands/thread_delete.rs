@@ -225,6 +225,7 @@ impl AgentRuntime {
 
         for &id in &cascade_ids {
             self.inner.revoke_internal_mcp_token(id);
+            self.cascade_interrupt_mcp_children(id).await;
         }
         let detached_connections = self
             .detach_connections_for_delete(&mut parent_guard, &cascade_ids)
@@ -390,8 +391,8 @@ impl AgentRuntime {
             .await?;
         for &id in &cascade_ids {
             self.inner.revoke_internal_mcp_token(id);
+            self.cascade_interrupt_mcp_children(id).await;
         }
-        self.cascade_interrupt_mcp_children(thread_id).await;
         Ok((workspace_id, cascade_ids))
     }
 

@@ -91,19 +91,6 @@ async fn dispatch_worktree_checkpoint_status(
                 None,
             )
         })?;
-    let _permit = session
-        .core
-        .history_read_semaphore()
-        .acquire_owned()
-        .await
-        .map_err(|_| {
-            tool_err(
-                "runtime_shutting_down",
-                "History read limiter closed.",
-                None,
-            )
-        })?;
-
     let mut target_workspace_id = match trim_non_empty(params.workspace.as_deref()) {
         Some(ws_ref) => Some(
             resolve_registered_workspace(&session.core.services.runtime, ws_ref)
@@ -119,13 +106,27 @@ async fn dispatch_worktree_checkpoint_status(
 
     if let Some(raw_tid) = trim_non_empty(params.thread_id.as_deref()) {
         let thread_id = parse_uuid_arg(raw_tid, "thread_id")?;
-        let snapshot = session
-            .core
-            .services
-            .runtime
-            .snapshot(thread_id)
-            .await
-            .map_err(|err| runtime_err(&err))?;
+        let snapshot = {
+            let _permit = session
+                .core
+                .history_read_semaphore()
+                .acquire_owned()
+                .await
+                .map_err(|_| {
+                    tool_err(
+                        "runtime_shutting_down",
+                        "History read limiter closed.",
+                        None,
+                    )
+                })?;
+            session
+                .core
+                .services
+                .runtime
+                .snapshot(thread_id)
+                .await
+                .map_err(|err| runtime_err(&err))?
+        };
         if target_workspace_id.is_none() {
             target_workspace_id = snapshot.thread.workspace_id;
         }

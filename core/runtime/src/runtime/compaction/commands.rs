@@ -597,22 +597,11 @@ impl AgentRuntime {
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
-        let mut prepared_mcps = self.prepare_session_mcp_servers(&record).await;
-        if cancel.is_cancelled() {
-            return Ok(cancelled_compaction_result(thread_id));
-        }
-        let servers = std::mem::take(&mut prepared_mcps.servers);
-        let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
-        let enabled_user_names = std::mem::take(&mut prepared_mcps.enabled_user_names);
-        let workspace_trust = self
-            .inner
-            .extensions
-            .resolve_session_mcp_policy(
-                record.workspace_id,
-                record.execution_root().to_path_buf(),
-                servers,
-                fingerprint,
-                enabled_user_names,
+        let (prepared_mcps, workspace_trust) =
+            crate::runtime::commands::pre_dispatch::prepare_session_mcps(
+                &self.inner,
+                &record,
+                record.permission_mode,
             )
             .await;
         if cancel.is_cancelled() {

@@ -41,6 +41,7 @@ pub(crate) struct PreparedDelegatePlan {
 pub(crate) struct DispatchedDelegate {
     pub record: IdempotencyRecord,
     pub wait_events: tokio::sync::broadcast::Receiver<crate::model::ThreadEvent>,
+    pub worktree_reclaimed_rx: Option<tokio::sync::oneshot::Receiver<bool>>,
     pub cursor: u64,
 }
 
@@ -328,9 +329,13 @@ async fn prepare_new_thread_plan(
         });
     }
 
+    let effective_planned_mode = clamp_permission_mode(
+        base_requested_mode,
+        session.scope.effective_ceiling(policy, None),
+    );
     let should_create_worktree = match input.use_worktree {
         Some(explicit) => explicit,
-        None => policy.default_use_worktree && base_requested_mode.allows_writes(),
+        None => policy.default_use_worktree && effective_planned_mode.allows_writes(),
     };
     if !should_create_worktree {
         return Ok(PreparedDelegatePlan {
@@ -465,8 +470,19 @@ async fn resolve_or_create_delegate_thread(
     Ok(created.id)
 }
 
+/// Internal outcome produced under `policy_dispatch_lock` before post-lock orphan cleanup.
+enum LockedDispatchStep {
+    Dispatched(Box<DispatchedDelegate>),
+    Deduplicated(IdempotencyRecord),
+    PreThreadError(Box<rmcp::model::CallToolResponse>),
+    PostThreadError {
+        thread_id: Uuid,
+        response: Box<rmcp::model::CallToolResponse>,
+    },
+}
+
 /// Executes the under-lock TOCTOU policy recheck, creates/updates the thread, dispatches the turn,
-/// arms ephemeral worktree auto-reclamation, and persists the idempotency cache entry.
+/// arms ephemeral worktree auto-reclamation, and performs single-owner post-lock orphan cleanup.
 pub(crate) async fn dispatch_delegate_under_lock(
     session: &McpServerSession,
     input: &ValidatedDelegateInput,
@@ -475,19 +491,50 @@ pub(crate) async fn dispatch_delegate_under_lock(
     cache_key: Option<&str>,
     fingerprint: &str,
 ) -> ToolResult<DelegateDispatchOutcome> {
+    match dispatch_delegate_locked(session, input, plan, caller_label, cache_key, fingerprint).await
+    {
+        LockedDispatchStep::Dispatched(outcome) => Ok(DelegateDispatchOutcome::Dispatched(outcome)),
+        LockedDispatchStep::Deduplicated(record) => {
+            reclaim_orphan_worktree_with_detach(session, plan, None).await;
+            Ok(DelegateDispatchOutcome::Deduplicated(record))
+        }
+        LockedDispatchStep::PreThreadError(resp) => {
+            reclaim_orphan_worktree_with_detach(session, plan, None).await;
+            Err(resp)
+        }
+        LockedDispatchStep::PostThreadError {
+            thread_id,
+            response,
+        } => {
+            cleanup_failed_new_delegate_thread(session, plan, thread_id).await;
+            Err(response)
+        }
+    }
+}
+
+/// Inner critical section serialized by `policy_dispatch_lock` so policy checks, thread creation,
+/// turn start, and idempotency-cache insertion are atomic while cleanup stays outside the lock.
+async fn dispatch_delegate_locked(
+    session: &McpServerSession,
+    input: &ValidatedDelegateInput,
+    plan: &PreparedDelegatePlan,
+    caller_label: Option<String>,
+    cache_key: Option<&str>,
+    fingerprint: &str,
+) -> LockedDispatchStep {
     let _policy_guard = session.core.policy_dispatch_lock.lock().await;
     if let Some(key) = cache_key
         && let Some(cached) = check_idempotency_cache(session, key, fingerprint)
     {
         return match cached {
-            Ok(record) => Ok(DelegateDispatchOutcome::Deduplicated(record)),
-            Err(conflict) => Err(conflict),
+            Ok(record) => LockedDispatchStep::Deduplicated(record),
+            Err(conflict) => LockedDispatchStep::PreThreadError(conflict),
         };
     }
 
     let fresh_policy = session.core.policy_provider.local_mcp_settings();
     if !session.scope.is_enabled_by_policy(&fresh_policy) {
-        return Err(tool_err(
+        return LockedDispatchStep::PreThreadError(tool_err(
             "local_mcp_disabled",
             "Local MCP service was disabled before dispatch.",
             None,
@@ -495,7 +542,7 @@ pub(crate) async fn dispatch_delegate_under_lock(
     }
     if session.scope.is_external() && input.model_id.is_some() && !fresh_policy.allow_model_override
     {
-        return Err(tool_err(
+        return LockedDispatchStep::PreThreadError(tool_err(
             "model_override_disabled",
             "Model override was disabled before dispatch.",
             None,
@@ -510,15 +557,21 @@ pub(crate) async fn dispatch_delegate_under_lock(
         permission_mode_rank(effective_mode) < permission_mode_rank(plan.base_requested_mode);
 
     let thread_id =
-        resolve_or_create_delegate_thread(session, input, plan, effective_mode, caller_label)
-            .await?;
+        match resolve_or_create_delegate_thread(session, input, plan, effective_mode, caller_label)
+            .await
+        {
+            Ok(id) => id,
+            Err(resp) => return LockedDispatchStep::PreThreadError(resp),
+        };
 
     let runtime = &session.core.services.runtime;
     let sub = match runtime.subscribe(thread_id).await {
         Ok(sub) => sub,
         Err(err) => {
-            cleanup_failed_new_delegate_thread(session, plan, thread_id).await;
-            return Err(runtime_err(&err));
+            return LockedDispatchStep::PostThreadError {
+                thread_id,
+                response: runtime_err(&err),
+            };
         }
     };
     let reclaimer_events = sub.events.resubscribe();
@@ -542,11 +595,14 @@ pub(crate) async fn dispatch_delegate_under_lock(
         )
         .await
     {
-        cleanup_failed_new_delegate_thread(session, plan, thread_id).await;
-        return Err(runtime_err(&err));
+        return LockedDispatchStep::PostThreadError {
+            thread_id,
+            response: runtime_err(&err),
+        };
     }
 
-    arm_ephemeral_reclaimer(session, plan, thread_id, turn_id, reclaimer_events);
+    let worktree_reclaimed_rx =
+        arm_ephemeral_reclaimer(session, plan, thread_id, turn_id, reclaimer_events);
     let record = build_idempotency_record(
         plan,
         fingerprint,
@@ -563,13 +619,12 @@ pub(crate) async fn dispatch_delegate_under_lock(
             .expect("lock poisoned")
             .put(key.to_string(), record.clone());
     }
-    Ok(DelegateDispatchOutcome::Dispatched(Box::new(
-        DispatchedDelegate {
-            record,
-            wait_events: sub.events,
-            cursor,
-        },
-    )))
+    LockedDispatchStep::Dispatched(Box::new(DispatchedDelegate {
+        record,
+        wait_events: sub.events,
+        worktree_reclaimed_rx,
+        cursor,
+    }))
 }
 
 /// Registers clean ephemeral worktree auto-reclamation when `plan` provisioned a new worktree.
@@ -579,7 +634,7 @@ fn arm_ephemeral_reclaimer(
     thread_id: Uuid,
     turn_id: Uuid,
     reclaimer_events: tokio::sync::broadcast::Receiver<crate::model::ThreadEvent>,
-) {
+) -> Option<tokio::sync::oneshot::Receiver<bool>> {
     if let (Some(wt_path), Some(initial_head)) = (
         plan.worktree_path.as_ref(),
         plan.ephemeral_head_oid.as_ref(),
@@ -594,10 +649,13 @@ fn arm_ephemeral_reclaimer(
                 reclaimed: false,
             },
         );
-        session
-            .core
-            .spawn_ephemeral_worktree_reclaimer(thread_id, turn_id, reclaimer_events);
+        return Some(session.core.spawn_ephemeral_worktree_reclaimer(
+            thread_id,
+            turn_id,
+            reclaimer_events,
+        ));
     }
+    None
 }
 
 /// Constructs an `IdempotencyRecord` capturing the dispatched thread, turn, and isolation metadata.
@@ -642,14 +700,6 @@ async fn cleanup_failed_new_delegate_thread(
             .archive_thread(thread_id)
             .await;
     }
-}
-
-/// Reclaims a freshly created ephemeral worktree if dispatch failed before a turn started.
-pub(crate) async fn reclaim_orphan_worktree(
-    session: &McpServerSession,
-    plan: &PreparedDelegatePlan,
-) {
-    reclaim_orphan_worktree_with_detach(session, plan, None).await;
 }
 
 /// Reclaims a freshly created ephemeral worktree, optionally detaching `detach_thread_id` back to
