@@ -146,7 +146,8 @@ pub(crate) fn switch_workspace_branch(
     })
 }
 
-/// Creates a new local branch and switches to it via `git switch --no-guess -c <branch_name> [-- <start_point>]`.
+/// Creates a new local branch and switches to it via `git switch --no-guess -c <branch_name> [-- <start_point>]`,
+/// falling back to `git checkout -b <branch_name>` on unborn (0-commit) repositories so staged files are preserved.
 pub(crate) fn create_workspace_branch(
     cli: &GitCli,
     workspace_id: Uuid,
@@ -176,12 +177,22 @@ pub(crate) fn create_workspace_branch(
     }
 
     let normalized_start = start_point.map(str::trim).filter(|s| !s.is_empty());
-    let mut args = vec![
-        "switch".to_string(),
-        "--no-guess".to_string(),
-        "-c".to_string(),
-        trimmed.to_string(),
-    ];
+    let unborn_head = normalized_start.is_none()
+        && super::commit::resolve_head_oid(cli, &repo.repo_root).is_none();
+    let mut args = if unborn_head {
+        vec![
+            "checkout".to_string(),
+            "-b".to_string(),
+            trimmed.to_string(),
+        ]
+    } else {
+        vec![
+            "switch".to_string(),
+            "--no-guess".to_string(),
+            "-c".to_string(),
+            trimmed.to_string(),
+        ]
+    };
     if let Some(sp) = normalized_start {
         // Terminate option parsing before `start_point` to prevent flag injection.
         args.push("--".to_string());

@@ -15,20 +15,41 @@ pub const PR_FAILURE_BACKOFF_BASE_MS: i64 = 60_000;
 /// Maximum failure retry backoff ceiling (15 minutes) to prevent sustained API throttling pressure.
 pub const PR_FAILURE_BACKOFF_MAX_MS: i64 = 15 * 60_000;
 
-/// Canonical lookup key identifying one branch's pull-request status cache entry.
+/// Canonical lookup key identifying one branch's pull-request status cache entry,
+/// scoped by `(host, repository_key, head_owner, is_cross_repository, branch)` so external
+/// fork PRs never collide with same-repository branch lookups.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PullRequestCacheKey {
     pub host: String,
     pub repository_key: String,
+    pub head_owner: Option<String>,
+    pub is_cross_repository: bool,
     pub branch: String,
 }
 
 impl PullRequestCacheKey {
-    /// Normalizes `(host, repository_key, branch)` into a canonical lookup key (preserving branch case).
+    /// Normalizes `(host, repository_key, branch)` into a canonical same-repository lookup key.
     pub fn new(host: &str, repository_key: &str, branch: &str) -> Self {
+        Self::for_branch(host, repository_key, None, false, branch)
+    }
+
+    /// Normalizes `(host, repository_key, head_owner, is_cross_repository, branch)` into a canonical lookup key.
+    pub fn for_branch(
+        host: &str,
+        repository_key: &str,
+        head_owner: Option<&str>,
+        is_cross_repository: bool,
+        branch: &str,
+    ) -> Self {
+        let normalized_owner = head_owner
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
         Self {
             host: host.trim().to_ascii_lowercase(),
             repository_key: repository_key.trim().to_ascii_lowercase(),
+            head_owner: normalized_owner,
+            is_cross_repository,
             branch: branch.trim().to_string(),
         }
     }
@@ -174,9 +195,24 @@ impl PullRequestCache {
         backoff_ms
     }
 
-    /// Invalidates a single `(host, repository_key, branch)` entry so the next query hits the provider immediately.
+    /// Invalidates every cached entry matching `(host, repository_key, branch)` across all
+    /// `head_owner` and `is_cross_repository` coordinates so the next query hits the provider immediately.
     pub fn invalidate(&mut self, host: &str, repository_key: &str, branch: &str) {
-        let key = PullRequestCacheKey::new(host, repository_key, branch);
-        self.entries.pop(&key);
+        let norm_host = host.trim().to_ascii_lowercase();
+        let norm_repo = repository_key.trim().to_ascii_lowercase();
+        let norm_branch = branch.trim();
+        let matching_keys: Vec<PullRequestCacheKey> = self
+            .entries
+            .iter()
+            .filter(|(key, _)| {
+                key.host == norm_host
+                    && key.repository_key == norm_repo
+                    && key.branch == norm_branch
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in matching_keys {
+            self.entries.pop(&key);
+        }
     }
 }

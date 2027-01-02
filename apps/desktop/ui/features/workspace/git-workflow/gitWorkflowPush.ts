@@ -12,14 +12,16 @@ import {
   pushGitBranch,
 } from "@/agent/client";
 import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStore";
-import { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { createClientId } from "@/lib/utils";
+import { appToast } from "@/state";
 import {
   canCommitAndPush,
   evaluatePushSubmitGuard,
   type GitPushFailureState,
   isCommitTargetDefaultBranch,
   mapCommandFailureCodeToPushFailureKind,
+  resolvePushFailureCopyKeys,
 } from "./gitPushModel";
 import {
   evaluateCommitAmendEligibility,
@@ -379,13 +381,18 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
 
     if (!result.ok) {
+      const failure = failureFromPushResult(result);
+      const wasBackgrounded = !ctx.get().pushDialogOpen;
       ctx.set({
         pushing: false,
         cancellingPush: false,
         activePushOperationId: null,
         pushResult: null,
-        pushFailure: failureFromPushResult(result),
+        pushFailure: failure,
       });
+      if (wasBackgrounded) {
+        notifyBackgroundPushFailure(failure);
+      }
       return false;
     }
 
@@ -404,15 +411,33 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
     return true;
   } catch (error) {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    const failure = failureFromUnknownError(error);
+    const wasBackgrounded = !ctx.get().pushDialogOpen;
     ctx.set({
       pushing: false,
       cancellingPush: false,
       activePushOperationId: null,
       pushResult: null,
-      pushFailure: failureFromUnknownError(error),
+      pushFailure: failure,
     });
+    if (wasBackgrounded) {
+      notifyBackgroundPushFailure(failure);
+    }
     return false;
   }
+}
+
+// Emits a toast when a backgrounded push settles unsuccessfully so the outcome is never silent.
+function notifyBackgroundPushFailure(failure: GitPushFailureState): void {
+  if (failure.kind === "cancelled") {
+    appToast.info(String(i18n.t("git.pushFailureCancelledTitle")));
+    return;
+  }
+  const fallbackTitle = String(
+    i18n.t(resolvePushFailureCopyKeys(failure.kind).titleKey),
+  );
+  const reason = failure.message?.trim() || fallbackTitle;
+  appToast.error(String(i18n.t("git.pushBackgroundFailedNotice", { reason })));
 }
 
 // Commits local changes and immediately pushes (or hands off to GitPushDialog on default branch).
@@ -556,12 +581,19 @@ export function createPushWorkflowActions(context: PushActionBuilderContext) {
   };
 
   return {
-    // Opens the host-mounted Push dialog and fetches a fresh pre-push verification preview.
+    // Opens the host-mounted Push dialog (or re-displays the live modal if a push is running in the background).
     openPushDialog: async (options?: {
       remoteOverride?: string | null;
       preserveFailure?: GitPushFailureState | null;
     }) => {
-      if (ctx.get().pushing) return;
+      if (ctx.get().pushing) {
+        ctx.set({
+          commitDialogOpen: false,
+          createBranchOpen: false,
+          pushDialogOpen: true,
+        });
+        return;
+      }
       ctx.set({
         commitDialogOpen: false,
         createBranchOpen: false,
@@ -574,9 +606,12 @@ export function createPushWorkflowActions(context: PushActionBuilderContext) {
       await fetchPushPreview(ctx, options?.remoteOverride ?? null);
     },
 
-    // Closes the Push dialog unless a controlled push operation is currently in flight.
+    // Closes the Push dialog, allowing an active push to keep running in the background instead of locking the UI.
     closePushDialog: () => {
-      if (ctx.get().pushing) return;
+      if (ctx.get().pushing) {
+        ctx.set({ pushDialogOpen: false });
+        return;
+      }
       ctx.bumpPreviewGen();
       ctx.set({ ...EMPTY_PUSH_STATE });
     },

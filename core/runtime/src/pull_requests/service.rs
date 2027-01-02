@@ -58,6 +58,7 @@ struct BranchStatusLookupContext {
     branch: String,
     lookup_head: String,
     head_owner: Option<String>,
+    is_cross_repository: bool,
     compare_url: Option<String>,
     thread_id: Option<Uuid>,
     now_ms: i64,
@@ -127,6 +128,7 @@ struct CreateExecutionParams<'a> {
     repo: &'a ParsedRemoteRepository,
     head_branch: &'a str,
     head_owner: Option<&'a str>,
+    is_cross_repository: bool,
     base_branch: &'a str,
     title: String,
     body: String,
@@ -282,11 +284,18 @@ impl PullRequestService {
             .unwrap_or_else(|| branch.clone());
 
         let mut lookup = BranchStatusLookupContext {
-            key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &lookup_head),
+            key: PullRequestCacheKey::for_branch(
+                &repo.host,
+                &repo.repository_key,
+                remotes.head_owner.as_deref(),
+                remotes.is_cross_repo_fork,
+                &lookup_head,
+            ),
             repo,
             branch,
             lookup_head,
             head_owner: remotes.head_owner,
+            is_cross_repository: remotes.is_cross_repo_fork,
             compare_url,
             thread_id: request.thread_id,
             now_ms: (self.inner.clock)(),
@@ -385,6 +394,7 @@ impl PullRequestService {
             repo: &repo,
             head_branch: &head_branch,
             head_owner: remotes.head_owner.as_deref(),
+            is_cross_repository: remotes.is_cross_repo_fork,
             base_branch: &base_branch,
             title,
             body: request.body,
@@ -528,7 +538,8 @@ impl PullRequestService {
                 lookup
                     .repo
                     .branch_ref(&lookup.lookup_head)
-                    .with_head_owner(lookup.head_owner.as_deref()),
+                    .with_head_owner(lookup.head_owner.as_deref())
+                    .with_is_cross_repository(lookup.is_cross_repository),
             )
             .await
         {
@@ -651,7 +662,8 @@ impl PullRequestService {
                 params
                     .repo
                     .branch_ref(params.head_branch)
-                    .with_head_owner(params.head_owner),
+                    .with_head_owner(params.head_owner)
+                    .with_is_cross_repository(params.is_cross_repository),
             )
             .await?
         {
@@ -673,6 +685,7 @@ impl PullRequestService {
                 repository_key: params.repo.repository_key.clone(),
                 head_branch: params.head_branch.to_string(),
                 head_owner: params.head_owner.map(str::to_string),
+                is_cross_repository: params.is_cross_repository,
                 base_branch: params.base_branch.to_string(),
                 title: params.title,
                 body: params.body,
@@ -692,7 +705,8 @@ impl PullRequestService {
                         params
                             .repo
                             .branch_ref(params.head_branch)
-                            .with_head_owner(params.head_owner),
+                            .with_head_owner(params.head_owner)
+                            .with_is_cross_repository(params.is_cross_repository),
                     )
                     .await?
                 {

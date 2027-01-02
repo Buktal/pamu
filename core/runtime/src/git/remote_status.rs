@@ -14,7 +14,8 @@ use super::{
     cli::GitCli,
     remote::{
         count_commits_on_head, count_commits_range, is_alias_of_upstream_head,
-        read_outgoing_commits, read_porcelain_branch_status, read_remote_url, split_upstream_ref,
+        is_renamed_non_default_upstream, read_outgoing_commits, read_porcelain_branch_status,
+        read_remote_url, split_upstream_ref,
     },
     status::{GitConfigSnapshot, ParsedPorcelainStatus, read_optional_git_config},
 };
@@ -627,8 +628,11 @@ fn compute_pr_branch_push_state(
         && up_remote == inputs.remote
     {
         let is_own_alias = is_alias_of_upstream_head(inputs.branch, &up_branch, up_ref);
-        let is_renamed_non_default = inputs.default_branch != Some(up_branch.as_str())
-            && inputs.pamu_merge_base != Some(up_branch.as_str());
+        let is_renamed_non_default = is_renamed_non_default_upstream(
+            &up_branch,
+            inputs.default_branch,
+            inputs.pamu_merge_base,
+        );
         if is_own_alias || is_renamed_non_default {
             return (
                 true,

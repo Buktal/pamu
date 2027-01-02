@@ -3198,6 +3198,7 @@ export type PullRequestSnapshot = {
 	isDraft: boolean,
 	headBranch: string,
 	headOwner: string | null,
+	isCrossRepository?: boolean | null,
 	baseBranch: string,
 	authorLogin: string | null,
 	reviewDecision: PullRequestReviewDecision,

@@ -3,6 +3,7 @@
 
 mod registry;
 mod remote_url;
+mod ssh_alias;
 mod types;
 
 pub(crate) use self::registry::{
@@ -12,6 +13,7 @@ pub use self::remote_url::{
     ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
     infer_forge_kind, parse_remote_repository,
 };
+pub use self::ssh_alias::{SSH_CONFIG_RESOLVE_TIMEOUT_MS, SSH_HOST_ALIAS_CACHE_MAX_ENTRIES};
 pub use self::types::{
     ActiveGitDeliverySummary, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
     GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind, GitPullStrategy,
@@ -20,3 +22,6 @@ pub use self::types::{
     GitRemoteSyncStatus, PullRequestForgeKind,
 };
 pub(crate) use self::types::{LocalPrGitContext, PushInvalidationTargets};
+
+#[cfg(test)]
+mod tests;

@@ -1764,3 +1764,106 @@ async fn worktree_operations_run_deadlock_free_without_write_common_dir_starvati
 
     services.runtime.shutdown().await;
 }
+
+/// Verifies merge-proof target discovery and default merge-back target resolution work when the
+/// repository has only a non-`origin` remote (such as `upstream`) with a custom default branch.
+#[test]
+fn branch_merge_proof_supports_non_origin_remotes() {
+    use super::branch_merge_proof::{
+        is_branch_merged_read_only, resolve_default_merge_target_branch,
+    };
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("upstream-only");
+    fs::create_dir_all(&repo).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run_git(&["init", "-b", "trunk"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    fs::write(repo.join("README.md"), "init\n").unwrap();
+    run_git(&["add", "README.md"]);
+    run_git(&["commit", "-m", "init"]);
+
+    // Configure only `upstream` (no `origin`) pointing its remote HEAD symref at `upstream/trunk`.
+    run_git(&[
+        "remote",
+        "add",
+        "upstream",
+        "https://example.com/org/repo.git",
+    ]);
+    run_git(&["update-ref", "refs/remotes/upstream/trunk", "HEAD"]);
+    run_git(&[
+        "symbolic-ref",
+        "refs/remotes/upstream/HEAD",
+        "refs/remotes/upstream/trunk",
+    ]);
+
+    // Create a feature branch and merge it ONLY onto `refs/remotes/upstream/trunk` (simulating a
+    // merged PR fetched from `upstream` before fast-forwarding local `trunk`), plus a side branch
+    // checked out at `HEAD` so local `trunk` is neither `HEAD` nor `main`/`master`.
+    run_git(&["checkout", "-b", "feat/upstream-merged"]);
+    fs::write(repo.join("feature.txt"), "merged via upstream\n").unwrap();
+    run_git(&["add", "feature.txt"]);
+    run_git(&["commit", "-m", "feature work"]);
+    run_git(&[
+        "config",
+        "branch.feat/upstream-merged.pamu-merge-base",
+        "upstream/trunk",
+    ]);
+    run_git(&["update-ref", "refs/remotes/upstream/trunk", "HEAD"]);
+
+    // Create an unmerged branch and check out an unrelated working branch on the main checkout.
+    run_git(&["checkout", "-b", "feat/upstream-unmerged", "trunk"]);
+    fs::write(repo.join("unmerged.txt"), "wip\n").unwrap();
+    run_git(&["add", "unmerged.txt"]);
+    run_git(&["commit", "-m", "unmerged work"]);
+    run_git(&["checkout", "-b", "chore/other", "trunk"]);
+
+    let cli = crate::git::cli::GitCli::default();
+    let git_common_dir = repo.join(".git");
+
+    assert_eq!(
+        resolve_default_merge_target_branch(&cli, &repo, &git_common_dir, "feat/upstream-merged")
+            .as_deref(),
+        Some("trunk")
+    );
+    assert!(
+        is_branch_merged_read_only(&cli, &repo, &git_common_dir, "feat/upstream-merged"),
+        "branch merged into refs/remotes/upstream/trunk must be proven merged without origin"
+    );
+    assert!(
+        !is_branch_merged_read_only(&cli, &repo, &git_common_dir, "feat/upstream-unmerged"),
+        "unmerged branch must not be marked merged"
+    );
+    assert!(matches!(
+        try_delete_merged_branch(&cli, &repo, &git_common_dir, "feat/upstream-merged"),
+        BranchMergeProofOutcome::Deleted(ref name) if name == "feat/upstream-merged"
+    ));
+
+    // Also verify fallback `refs/remotes/upstream/main` without `upstream/HEAD` symref.
+    run_git(&["symbolic-ref", "--delete", "refs/remotes/upstream/HEAD"]);
+    run_git(&["checkout", "-b", "feat/upstream-main-merged", "trunk"]);
+    fs::write(repo.join("via-main.txt"), "merged into upstream/main\n").unwrap();
+    run_git(&["add", "via-main.txt"]);
+    run_git(&["commit", "-m", "merged into upstream main"]);
+    run_git(&["update-ref", "refs/remotes/upstream/main", "HEAD"]);
+    run_git(&["checkout", "chore/other"]);
+    assert!(
+        is_branch_merged_read_only(&cli, &repo, &git_common_dir, "feat/upstream-main-merged"),
+        "branch merged into refs/remotes/upstream/main must be proven merged even without upstream/HEAD"
+    );
+}

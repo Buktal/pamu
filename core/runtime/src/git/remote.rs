@@ -16,7 +16,8 @@ use crate::{
 use super::{
     cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, map_git_command_error},
     remote_status::{
-        git_ref_exists, read_default_branch, read_local_remotes, resolve_primary_remote,
+        git_ref_exists, normalize_base_branch_name, read_default_branch, read_local_remotes,
+        resolve_primary_remote,
     },
     status::{ParsedPorcelainStatus, parse_status_porcelain_v2, read_optional_git_config},
 };
@@ -65,6 +66,22 @@ pub(crate) fn is_alias_of_upstream_head(
     local_branch == upstream_branch
         || (local_branch.ends_with(&format!("/{upstream_branch}"))
             && upstream_ref.ends_with(&format!("/{local_branch}")))
+}
+
+/// Returns whether a differently-named remote tracking branch is a legitimate renamed branch
+/// upstream (distinct from the remote's default branch and the local branch's `pamu-merge-base`).
+pub(crate) fn is_renamed_non_default_upstream(
+    upstream_branch: &str,
+    default_branch: Option<&str>,
+    pamu_merge_base: Option<&str>,
+) -> bool {
+    if default_branch == Some(upstream_branch) || pamu_merge_base == Some(upstream_branch) {
+        return false;
+    }
+    if default_branch.is_none() && matches!(upstream_branch, "main" | "master") {
+        return false;
+    }
+    true
 }
 
 /// Splits an upstream ref (for example `origin/feat/x`) into `(remote_name, remote_branch)`
@@ -332,7 +349,8 @@ pub(crate) fn preview_workspace_push(
 }
 
 /// Resolves `(remote_name, target_branch, set_upstream, uses_existing_own_upstream)` honoring
-/// Git push precedence and guarding feature branches against overwriting base upstreams.
+/// Git push precedence, preserving renamed non-default upstreams, and guarding feature branches
+/// against overwriting shared base upstreams (`origin/main` or `pamu-merge-base`).
 fn determine_push_mapping(
     cli: &GitCli,
     repo_root: &Path,
@@ -345,9 +363,28 @@ fn determine_push_mapping(
         read_optional_git_config(cli, repo_root, &format!("branch.{local_branch}.remote"));
     let parsed_upstream = upstream_ref.and_then(|u| split_upstream_ref(u, available_remotes));
     let has_own_remote_upstream = configured_branch_remote.as_deref() != Some(".")
-        && parsed_upstream.as_ref().is_some_and(|(_, up_branch)| {
-            upstream_ref.is_some_and(|u| is_alias_of_upstream_head(local_branch, up_branch, u))
-        });
+        && parsed_upstream
+            .as_ref()
+            .is_some_and(|(up_remote, up_branch)| {
+                let is_own_alias = upstream_ref
+                    .is_some_and(|u| is_alias_of_upstream_head(local_branch, up_branch, u));
+                if is_own_alias {
+                    return true;
+                }
+                let upstream_default = read_default_branch(cli, repo_root, Some(up_remote));
+                let pamu_merge_base = read_optional_git_config(
+                    cli,
+                    repo_root,
+                    &format!("branch.{local_branch}.pamu-merge-base"),
+                )
+                .map(|raw| normalize_base_branch_name(&raw, available_remotes))
+                .filter(|value| !value.is_empty());
+                is_renamed_non_default_upstream(
+                    up_branch,
+                    upstream_default.as_deref(),
+                    pamu_merge_base.as_deref(),
+                )
+            });
 
     if let Some(requested_remote) = remote_override {
         if has_own_remote_upstream

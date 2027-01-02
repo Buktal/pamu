@@ -49,7 +49,8 @@ pub(super) fn is_branch_merged_read_only(
 }
 
 /// Resolves the preferred local target branch for merging `branch` back, checking
-/// `branch.<branch>.pamu-merge-base`, main checkout HEAD, `origin/HEAD`, `main`, and `master`.
+/// `branch.<branch>.pamu-merge-base`, main checkout HEAD, configured remotes' `<remote>/HEAD`,
+/// `main`, and `master`.
 pub(super) fn resolve_default_merge_target_branch(
     cli: &GitCli,
     checkout_root: &Path,
@@ -57,6 +58,7 @@ pub(super) fn resolve_default_merge_target_branch(
     branch: &str,
 ) -> Option<String> {
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let remotes = list_ordered_remotes(cli, git_common_dir, &git_dir_arg);
     let mut candidates = Vec::new();
 
     let merge_base_key = format!("branch.{branch}.pamu-merge-base");
@@ -70,13 +72,7 @@ pub(super) fn resolve_default_merge_target_branch(
             merge_base_key.as_str(),
         ],
     ) {
-        let normalized = base
-            .strip_prefix("refs/heads/")
-            .or_else(|| base.strip_prefix("refs/remotes/origin/"))
-            .or_else(|| base.strip_prefix("origin/"))
-            .unwrap_or(base.as_str())
-            .trim()
-            .to_string();
+        let normalized = normalize_merge_base_branch_name(&base, &remotes);
         if !normalized.is_empty() && !normalized.starts_with('-') && normalized != branch {
             candidates.push(normalized);
         }
@@ -91,21 +87,24 @@ pub(super) fn resolve_default_merge_target_branch(
         candidates.push(head_branch);
     }
 
-    if let Some(origin_head) = read_trimmed_git_stdout(
-        cli,
-        git_common_dir,
-        &[
-            git_dir_arg.as_str(),
-            "symbolic-ref",
-            "--short",
-            "-q",
-            "refs/remotes/origin/HEAD",
-        ],
-    ) && let Some(local_name) = origin_head.strip_prefix("origin/")
-        && !local_name.is_empty()
-        && local_name != branch
-    {
-        candidates.push(local_name.to_string());
+    for remote in &remotes {
+        let remote_head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Some(remote_head) = read_trimmed_git_stdout(
+            cli,
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "symbolic-ref",
+                "--short",
+                "-q",
+                remote_head_ref.as_str(),
+            ],
+        ) && let Some(local_name) = strip_named_remote_prefix(&remote_head, remote)
+            && !local_name.is_empty()
+            && local_name != branch
+        {
+            candidates.push(local_name.to_string());
+        }
     }
 
     for fallback in ["main", "master"] {
@@ -256,6 +255,7 @@ fn resolve_candidate_target_oids(
     branch: &str,
 ) -> Vec<String> {
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let remotes = list_ordered_remotes(cli, git_common_dir, &git_dir_arg);
     let branch_full_ref = format!("refs/heads/{branch}");
     let mut candidates = Vec::new();
 
@@ -285,23 +285,33 @@ fn resolve_candidate_target_oids(
         candidates.push(format!("refs/heads/{head_branch}"));
     }
 
-    if let Some(origin_head) = read_trimmed_git_stdout(
-        cli,
-        git_common_dir,
-        &[
-            git_dir_arg.as_str(),
-            "symbolic-ref",
-            "--short",
-            "-q",
-            "refs/remotes/origin/HEAD",
-        ],
-    ) {
-        candidates.push(format!("refs/remotes/{origin_head}"));
-        if let Some(local_name) = origin_head.strip_prefix("origin/")
-            && !local_name.is_empty()
-            && local_name != branch
-        {
-            candidates.push(format!("refs/heads/{local_name}"));
+    for remote in &remotes {
+        let remote_head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Some(remote_head) = read_trimmed_git_stdout(
+            cli,
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "symbolic-ref",
+                "--short",
+                "-q",
+                remote_head_ref.as_str(),
+            ],
+        ) {
+            let local_name = strip_named_remote_prefix(&remote_head, remote);
+            if local_name != Some(branch) {
+                candidates.push(format!("refs/remotes/{remote_head}"));
+                if let Some(name) = local_name
+                    && !name.is_empty()
+                {
+                    candidates.push(format!("refs/heads/{name}"));
+                }
+            }
+        }
+        for fallback in ["main", "master"] {
+            if fallback != branch {
+                candidates.push(format!("refs/remotes/{remote}/{fallback}"));
+            }
         }
     }
 
@@ -332,6 +342,77 @@ fn resolve_candidate_target_oids(
         }
     }
     resolved
+}
+
+/// Lists configured local remotes prioritized as `origin`, `upstream`, then remaining remotes in order.
+fn list_ordered_remotes(cli: &GitCli, git_common_dir: &Path, git_dir_arg: &str) -> Vec<String> {
+    let Ok(output) = cli.run(
+        git_common_dir,
+        &[git_dir_arg, "remote"],
+        &[],
+        64 * 1024,
+        None,
+    ) else {
+        return Vec::new();
+    };
+    if !output.succeeded() {
+        return Vec::new();
+    }
+    let mut raw = Vec::new();
+    for line in output.stdout_lossy().lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !raw.iter().any(|existing| existing == trimmed) {
+            raw.push(trimmed.to_string());
+        }
+    }
+    let mut ordered = Vec::with_capacity(raw.len());
+    for preferred in ["origin", "upstream"] {
+        if let Some(idx) = raw.iter().position(|remote| remote == preferred) {
+            ordered.push(raw.remove(idx));
+        }
+    }
+    ordered.extend(raw);
+    ordered
+}
+
+/// Strips `<remote>/` from a short remote-tracking ref name when it belongs to `remote`.
+fn strip_named_remote_prefix<'a>(short_ref: &'a str, remote: &str) -> Option<&'a str> {
+    short_ref
+        .strip_prefix(remote)
+        .and_then(|rest| rest.strip_prefix('/'))
+}
+
+/// Normalizes a stored `pamu-merge-base` ref (`refs/heads/x`, `refs/remotes/<r>/x`, `<r>/x`) to a branch name.
+fn normalize_merge_base_branch_name(raw: &str, remotes: &[String]) -> String {
+    let trimmed = raw.trim();
+    if let Some(local) = trimmed.strip_prefix("refs/heads/") {
+        return local.trim().to_string();
+    }
+    if let Some(remote_tail) = trimmed.strip_prefix("refs/remotes/") {
+        if let Some(branch) = strip_longest_remote_prefix(remote_tail, remotes) {
+            return branch.trim().to_string();
+        }
+        if let Some((_, branch)) = remote_tail.split_once('/') {
+            return branch.trim().to_string();
+        }
+    }
+    if let Some(branch) = strip_longest_remote_prefix(trimmed, remotes) {
+        return branch.trim().to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Strips the longest matching `<remote>/` prefix from `value` using configured remote names.
+fn strip_longest_remote_prefix<'a>(value: &'a str, remotes: &[String]) -> Option<&'a str> {
+    let mut best_remote: Option<&str> = None;
+    for remote in remotes {
+        if strip_named_remote_prefix(value, remote).is_some()
+            && best_remote.is_none_or(|existing| remote.len() > existing.len())
+        {
+            best_remote = Some(remote.as_str());
+        }
+    }
+    best_remote.and_then(|remote| strip_named_remote_prefix(value, remote))
 }
 
 /// Runs the 3-stage merge proof (ancestor -> `git cherry` -> isolated `merge-tree --write-tree`).

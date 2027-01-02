@@ -414,7 +414,9 @@ mod watcher {
             attrs: Default::default(),
         };
 
-        let check = |rs: &[PathBuf], ev: &Event| should_trigger_watch_refresh(rs, None, ev);
+        let empty_tracked = std::collections::HashSet::new();
+        let check =
+            |rs: &[PathBuf], ev: &Event| should_trigger_watch_refresh(rs, None, &empty_tracked, ev);
         assert!(!check(&roots, &make_modify(root.join("index.lock"))));
         assert!(!check(&roots, &make_modify(root.join("HEAD.lock"))));
         assert!(!check(
@@ -473,29 +475,35 @@ mod watcher {
             attrs: Default::default(),
         };
 
+        let empty_tracked = std::collections::HashSet::new();
         assert!(should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("logs").join("app.log"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(git_root.join("logs").join("HEAD"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("node_modules").join("pkg").join("index.js"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("target").join("debug").join("pamu"))
         ));
         assert!(should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("src").join("main.rs"))
         ));
     }
@@ -1696,8 +1704,14 @@ mod remote_push_tests {
             }],
             attrs: Default::default(),
         };
+        let empty_tracked = std::collections::HashSet::new();
         assert!(
-            crate::git::watcher::should_trigger_watch_refresh(&roots, None, &nested_non_noisy),
+            crate::git::watcher::should_trigger_watch_refresh(
+                &roots,
+                None,
+                &empty_tracked,
+                &nested_non_noisy,
+            ),
             "stripping \\\\?\\ root prefix must keep refs/objects/keep non-noisy"
         );
 
@@ -1713,7 +1727,12 @@ mod remote_push_tests {
             attrs: Default::default(),
         };
         assert!(
-            !crate::git::watcher::should_trigger_watch_refresh(&roots, None, &noisy_logs),
+            !crate::git::watcher::should_trigger_watch_refresh(
+                &roots,
+                None,
+                &empty_tracked,
+                &noisy_logs,
+            ),
             "top-level .git/logs events must be filtered out"
         );
     }
@@ -2102,9 +2121,11 @@ mod remote_push_tests {
             paths: vec![path],
             attrs: Default::default(),
         };
+        let empty_tracked = std::collections::HashSet::new();
         assert!(!crate::git::watcher::should_trigger_watch_refresh(
             &watch_roots,
             Some(&wt),
+            &empty_tracked,
             &make_modify(git_dir.join("index.lock")),
         ));
         for lock_name in ["Cargo.lock", "bun.lock", "yarn.lock"] {
@@ -2112,6 +2133,7 @@ mod remote_push_tests {
                 crate::git::watcher::should_trigger_watch_refresh(
                     &watch_roots,
                     Some(&wt),
+                    &empty_tracked,
                     &make_modify(wt.join(lock_name)),
                 ),
                 "working-tree {lock_name} must trigger git status refresh"
@@ -3073,5 +3095,333 @@ mod git_v1_1_tests {
         .expect("delete_branch must not block on read_common_dir")
         .unwrap();
         assert!(deleted.ok && deleted.did_change);
+    }
+
+    /// Verifies Git CLI env uses `LANGUAGE=C` + `LC_MESSAGES=C` instead of `LC_ALL=C`/`LANG=C`,
+    /// forwarding a parent UTF-8 `LC_ALL` into `LC_CTYPE` when `LC_CTYPE` and `LANG` are unset.
+    #[test]
+    fn git_cli_env_preserves_utf8_locale_without_lc_all() {
+        use super::super::cli::{
+            HARDENED_GIT_ENV_OVERRIDES, INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES,
+            neutralize_lc_all_preserving_ctype,
+        };
+
+        for table in [
+            HARDENED_GIT_ENV_OVERRIDES,
+            INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES,
+        ] {
+            assert!(table.contains(&("LANGUAGE", "C")));
+            assert!(table.contains(&("LC_MESSAGES", "C")));
+            assert!(!table.iter().any(|(k, _)| *k == "LC_ALL" || *k == "LANG"));
+        }
+
+        // When parent only set `LC_ALL=en_US.UTF-8`, remove `LC_ALL` and preserve UTF-8 via `LC_CTYPE`.
+        let mut cmd = tokio::process::Command::new("git");
+        neutralize_lc_all_preserving_ctype(&mut cmd, |k| match k {
+            "LC_ALL" => Some("en_US.UTF-8".into()),
+            _ => None,
+        });
+        let envs: std::collections::HashMap<_, _> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(envs.get("LC_ALL"), Some(&None));
+        assert_eq!(envs.get("LC_CTYPE"), Some(&Some("en_US.UTF-8".to_string())));
+
+        // When `LANG` is already set, do not override `LC_CTYPE`.
+        let mut cmd_with_lang = tokio::process::Command::new("git");
+        neutralize_lc_all_preserving_ctype(&mut cmd_with_lang, |k| match k {
+            "LC_ALL" => Some("en_US.UTF-8".into()),
+            "LANG" => Some("zh_CN.UTF-8".into()),
+            _ => None,
+        });
+        let envs2: std::collections::HashMap<_, _> = cmd_with_lang
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(envs2.get("LC_ALL"), Some(&None));
+        assert!(!envs2.contains_key("LC_CTYPE"));
+    }
+
+    /// Verifies creating a branch on a 0-commit (unborn) repository succeeds and preserves staged files.
+    #[tokio::test]
+    async fn create_branch_succeeds_in_unborn_zero_commit_repo_preserving_staged_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("unborn");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join("draft.txt"), "hello unborn\n").unwrap();
+        run_git(&repo, &["add", "draft.txt"]);
+
+        let (services, ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let created = services
+            .git
+            .create_branch(ExecutionRoot::new(ws_id, None), "feat/first".into(), None)
+            .await
+            .unwrap();
+        assert!(created.ok, "unexpected failure: {:?}", created.detail);
+        assert!(created.created && created.did_change);
+        assert_eq!(created.branch_name.as_deref(), Some("feat/first"));
+        assert_eq!(
+            created.summary.current_branch.as_deref(),
+            Some("feat/first")
+        );
+        assert_eq!(created.summary.staged_count, 1);
+
+        let status = services
+            .git
+            .status(ExecutionRoot::new(ws_id, None))
+            .await
+            .unwrap();
+        assert_eq!(status.summary.current_branch.as_deref(), Some("feat/first"));
+        assert!(
+            status.staged.iter().any(|entry| entry.path == "draft.txt"),
+            "staged file must survive unborn branch creation"
+        );
+    }
+
+    /// Verifies pushing a branch with a renamed non-default upstream (`origin/team-feature`) preserves
+    /// the remote target mapping while still guarding branches tracking `pamu-merge-base`.
+    #[tokio::test]
+    async fn push_preserves_renamed_non_default_upstream_mapping_and_guards_merge_base() {
+        use crate::git_delivery::{GitPushBranchRequest, GitPushPreviewRequest};
+
+        let root = tempfile::tempdir().unwrap();
+        let bare = root.path().join("remote.git");
+        let work = root.path().join("work");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        run_git(&bare, &["init", "--bare", "-b", "main"]);
+        run_git(&work, &["init", "-b", "main"]);
+        run_git(&work, &["config", "user.name", "Test"]);
+        run_git(&work, &["config", "user.email", "test@example.com"]);
+        fs::write(work.join("README.md"), "init\n").unwrap();
+        run_git(&work, &["add", "README.md"]);
+        run_git(&work, &["commit", "-m", "init"]);
+        run_git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        run_git(&work, &["push", "-u", "origin", "main"]);
+
+        // Publish `team-feature` on origin, then check it out locally under a different branch name.
+        run_git(&work, &["checkout", "-b", "team-feature"]);
+        fs::write(work.join("base.txt"), "v1\n").unwrap();
+        run_git(&work, &["add", "base.txt"]);
+        run_git(&work, &["commit", "-m", "seed team feature"]);
+        run_git(&work, &["push", "-u", "origin", "team-feature"]);
+
+        run_git(
+            &work,
+            &[
+                "checkout",
+                "-b",
+                "feat/local-alias",
+                "--track",
+                "origin/team-feature",
+            ],
+        );
+        fs::write(work.join("work.txt"), "v2\n").unwrap();
+        run_git(&work, &["add", "work.txt"]);
+        run_git(&work, &["commit", "-m", "local work on renamed upstream"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let preview = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert!(preview.available);
+        assert_eq!(preview.local_branch.as_deref(), Some("feat/local-alias"));
+        assert_eq!(preview.target_branch.as_deref(), Some("team-feature"));
+        assert!(!preview.set_upstream);
+        assert_eq!(preview.ahead_count, 1);
+
+        let pushed = services
+            .git
+            .push_git_branch(GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_name: None,
+                expected_branch: "feat/local-alias".into(),
+                set_upstream: false,
+                confirm_default_branch: false,
+                operation_id: Some("op-renamed-upstream".into()),
+            })
+            .await
+            .unwrap();
+        assert!(pushed.ok, "push failed: {:?}", pushed.message);
+        assert_eq!(pushed.target_branch.as_deref(), Some("team-feature"));
+
+        // Confirm bare remote updated `refs/heads/team-feature` and did NOT create `feat/local-alias`.
+        let bare_refs = Command::new("git")
+            .current_dir(&bare)
+            .args(["for-each-ref", "refs/heads", "--format=%(refname:short)"])
+            .output()
+            .unwrap();
+        let ref_list = String::from_utf8_lossy(&bare_refs.stdout);
+        assert!(ref_list.lines().any(|line| line == "team-feature"));
+        assert!(!ref_list.lines().any(|line| line == "feat/local-alias"));
+
+        // Guard check: when `pamu-merge-base` equals the tracked upstream (`origin/team-feature`),
+        // push must NOT overwrite the merge base and must publish under `feat/local-alias`.
+        run_git(
+            &work,
+            &[
+                "config",
+                "branch.feat/local-alias.pamu-merge-base",
+                "origin/team-feature",
+            ],
+        );
+        let guarded = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(guarded.target_branch.as_deref(), Some("feat/local-alias"));
+        assert!(guarded.set_upstream);
+    }
+
+    /// Verifies watcher disables symlink following, refreshes tracked `build`/`dist`/`target` dirs,
+    /// keeps untracked build artifacts ignored, and enforces `MAX_TRACKED_BUILD_DIRS` (512).
+    #[test]
+    fn watcher_disables_symlink_following_and_allows_only_tracked_build_dirs() {
+        use super::super::watcher::{
+            MAX_TRACKED_BUILD_DIRS, collect_tracked_build_dirs, parse_tracked_build_dirs,
+            should_trigger_watch_refresh,
+        };
+        use crate::support::observed_debouncer::build_watcher_notify_config;
+        use notify_debouncer_full::notify::{Event, EventKind, EventKindMask, event::ModifyKind};
+        use std::path::PathBuf;
+
+        let notify_cfg = build_watcher_notify_config();
+        assert!(!notify_cfg.follow_symlinks());
+        assert_eq!(notify_cfg.event_kinds(), EventKindMask::CORE);
+
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("tracked-dirs");
+        fs::create_dir_all(repo.join("build")).unwrap();
+        fs::create_dir_all(repo.join("packages").join("app").join("dist")).unwrap();
+        fs::create_dir_all(repo.join("crates").join("foo").join("src").join("target")).unwrap();
+        fs::create_dir_all(repo.join("target").join("debug")).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        fs::write(
+            repo.join("build").join("config.ts"),
+            "export const a = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("packages")
+                .join("app")
+                .join("dist")
+                .join("index.d.ts"),
+            "export {};\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates")
+                .join("foo")
+                .join("src")
+                .join("target")
+                .join("arch.rs"),
+            "pub const ARCH: &str = \"x86_64\";\n",
+        )
+        .unwrap();
+        fs::write(repo.join("target").join("debug").join("pamu"), "bin").unwrap();
+        run_git(
+            &repo,
+            &[
+                "add",
+                "build/config.ts",
+                "packages/app/dist/index.d.ts",
+                "crates/foo/src/target/arch.rs",
+            ],
+        );
+
+        let cli = GitCli::default();
+        let tracked = collect_tracked_build_dirs(&cli, &repo);
+        assert!(tracked.contains("build"));
+        assert!(tracked.contains("packages/app/dist"));
+        assert!(tracked.contains("crates/foo/src/target"));
+        assert!(!tracked.contains("target"));
+
+        let watch_roots = vec![repo.join(".git")];
+        let make_modify = |path: PathBuf| Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![path],
+            attrs: Default::default(),
+        };
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(repo.join("build").join("config.ts")),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("packages")
+                    .join("app")
+                    .join("dist")
+                    .join("index.d.ts")
+            ),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("crates")
+                    .join("foo")
+                    .join("src")
+                    .join("target")
+                    .join("arch.rs")
+            ),
+        ));
+        // Untracked root `target/debug/pamu` and `build/node_modules/x.js` must remain ignored.
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(repo.join("target").join("debug").join("pamu")),
+        ));
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("build")
+                    .join("node_modules")
+                    .join("pkg")
+                    .join("a.js")
+            ),
+        ));
+
+        // Explicit bound test: 513 distinct tracked `build` directories are capped at MAX_TRACKED_BUILD_DIRS (512).
+        let over_limit = (0..=MAX_TRACKED_BUILD_DIRS)
+            .map(|idx| format!("pkg-{idx}/build/file.ts"))
+            .collect::<Vec<_>>()
+            .join("\0");
+        let bounded = parse_tracked_build_dirs(&over_limit);
+        assert_eq!(bounded.len(), MAX_TRACKED_BUILD_DIRS);
     }
 }
