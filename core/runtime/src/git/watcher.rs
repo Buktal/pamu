@@ -535,31 +535,37 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
                 return Some(PathBuf::from(&path_norm[root_norm.len() + 1..]));
             }
         }
-        None
     }
-    #[cfg(windows)]
-    {
-        let root_raw = clean_root.to_string_lossy();
-        let path_raw = clean_path.to_string_lossy();
-        let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&root_raw)
-            .replace('/', "\\");
-        let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&path_raw)
-            .replace('/', "\\");
-        let root_lower = root_str.to_ascii_lowercase();
-        let path_lower = path_str.to_ascii_lowercase();
-        let rest = path_lower.strip_prefix(&root_lower)?;
-        if rest.is_empty() {
-            return Some(PathBuf::new());
-        }
-        if rest.starts_with('\\') {
-            return Some(PathBuf::from(&path_str[root_str.len() + 1..]));
-        }
-        None
+    strip_windows_root_prefix(&clean_root, &clean_path)
+}
+
+/// Strips Windows roots (all paths on Windows; explicit `\\...` UNC paths on non-Windows)
+/// after normalizing extended prefixes and separator style.
+fn strip_windows_root_prefix(clean_root: &Path, clean_path: &Path) -> Option<PathBuf> {
+    let root_raw = clean_root.to_string_lossy();
+    let path_raw = clean_path.to_string_lossy();
+    let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&root_raw)
+        .replace('/', "\\");
+    if !cfg!(windows) && !root_str.starts_with(r"\\") {
+        return None;
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        None
+    let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&path_raw)
+        .replace('/', "\\");
+    let root_lower = root_str.to_ascii_lowercase();
+    let path_lower = path_str.to_ascii_lowercase();
+    let rest = path_lower.strip_prefix(&root_lower)?;
+    if rest.is_empty() {
+        return Some(PathBuf::new());
     }
+    if rest.starts_with('\\') {
+        let suffix = &path_str[root_str.len() + 1..];
+        return Some(if cfg!(windows) {
+            PathBuf::from(suffix)
+        } else {
+            PathBuf::from(suffix.replace('\\', "/"))
+        });
+    }
+    None
 }
 
 /// Converts a `notify` error into a `RuntimeError::Storage`.
