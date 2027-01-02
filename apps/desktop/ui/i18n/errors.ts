@@ -69,20 +69,24 @@ const zhErrorCodes = {
     "实时引导内容无效、超出长度限制，或包含斜杠命令/技能。",
   git_push_failed: "Git 推送失败，请查看诊断信息后重试。",
   pull_request_unsupported_host:
-    "当前远端托管平台暂不支持内置 PR 集成，请通过浏览器对比链接手动创建。",
+    "当前远端托管平台暂不支持内置 PR/MR 集成，请通过浏览器对比链接手动创建。",
   pull_request_gh_not_installed:
     "未检测到本机 GitHub CLI（gh），请先安装并登录 gh 后重试。",
   pull_request_gh_unauthenticated:
     "本机 GitHub CLI（gh）尚未登录该主机，请先运行 gh auth login 后重试。",
+  pull_request_glab_not_installed:
+    "未检测到本机 GitLab CLI（glab），请先安装并登录 glab 后重试。",
+  pull_request_glab_unauthenticated:
+    "本机 GitLab CLI（glab）尚未登录该主机，请先运行 glab auth login 后重试。",
   pull_request_permission_denied:
-    "当前 GitHub CLI（gh）登录账号缺少执行该 PR 操作的权限。",
+    "当前托管平台 CLI 登录账号缺少执行该拉取/合并请求操作的权限。",
   pull_request_branch_not_pushed:
-    "当前分支尚未推送到远端，请先推送分支后再创建 PR。",
+    "当前分支尚未推送到远端，请先推送分支后再创建拉取/合并请求。",
   pull_request_head_equals_base:
-    "PR 源分支不能与目标基础分支相同，请选择其他目标分支。",
-  pull_request_empty_title: "PR 标题不能为空。",
-  pull_request_timeout: "GitHub CLI（gh）命令执行超时，请稍后重试。",
-  pull_request_command_failed: "执行 PR 操作失败，请查看详情后重试。",
+    "源分支不能与目标基础分支相同，请选择其他目标分支。",
+  pull_request_empty_title: "拉取/合并请求标题不能为空。",
+  pull_request_timeout: "拉取/合并请求 CLI 命令执行超时，请稍后重试。",
+  pull_request_command_failed: "执行拉取/合并请求操作失败，请查看详情后重试。",
   checkpoint_not_found: "找不到对应的工作区检查点记录。",
   checkpoint_unavailable:
     "该工作区检查点快照已不可用或已被清理，无法查看差异或恢复。",
@@ -341,21 +345,26 @@ const enErrorCodes = {
     "Live guidance is invalid, exceeds size limits, or includes slash commands or skills.",
   git_push_failed: "Git push failed. Inspect the details and try again.",
   pull_request_unsupported_host:
-    "Built-in pull request integration is not supported for this host. Use the browser compare link instead.",
+    "Built-in pull/merge request integration is not supported for this host. Use the browser compare link instead.",
   pull_request_gh_not_installed:
     "GitHub CLI (gh) was not detected on this machine. Install and authenticate gh to continue.",
   pull_request_gh_unauthenticated:
     "GitHub CLI (gh) is not logged into this host. Run `gh auth login` and retry.",
+  pull_request_glab_not_installed:
+    "GitLab CLI (glab) was not detected on this machine. Install and authenticate glab to continue.",
+  pull_request_glab_unauthenticated:
+    "GitLab CLI (glab) is not logged into this host. Run `glab auth login` and retry.",
   pull_request_permission_denied:
-    "Your authenticated GitHub CLI (gh) account lacks permission for this pull request operation.",
+    "Your authenticated hosting CLI account lacks permission for this pull/merge request operation.",
   pull_request_branch_not_pushed:
-    "Push the current branch to a remote before creating a pull request.",
+    "Push the current branch to a remote before creating a pull/merge request.",
   pull_request_head_equals_base:
-    "The pull request head branch cannot match the target base branch.",
-  pull_request_empty_title: "Pull request title cannot be empty.",
-  pull_request_timeout: "GitHub CLI (gh) command timed out. Please try again.",
+    "The source branch cannot match the target base branch.",
+  pull_request_empty_title: "Pull/merge request title cannot be empty.",
+  pull_request_timeout:
+    "Pull/merge request CLI command timed out. Please try again.",
   pull_request_command_failed:
-    "Pull request operation failed. Inspect the details and retry.",
+    "Pull/merge request operation failed. Inspect the details and retry.",
   checkpoint_not_found: "The requested workspace checkpoint was not found.",
   checkpoint_unavailable:
     "This workspace checkpoint snapshot is no longer available or has been pruned.",

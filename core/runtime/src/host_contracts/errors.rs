@@ -141,6 +141,8 @@ define_command_failure_codes!(
     PullRequestUnsupportedHost => "pull_request_unsupported_host",
     PullRequestGhNotInstalled => "pull_request_gh_not_installed",
     PullRequestGhUnauthenticated => "pull_request_gh_unauthenticated",
+    PullRequestGlabNotInstalled => "pull_request_glab_not_installed",
+    PullRequestGlabUnauthenticated => "pull_request_glab_unauthenticated",
     PullRequestPermissionDenied => "pull_request_permission_denied",
     PullRequestBranchNotPushed => "pull_request_branch_not_pushed",
     PullRequestHeadEqualsBase => "pull_request_head_equals_base",

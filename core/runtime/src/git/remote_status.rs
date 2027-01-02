@@ -611,6 +611,7 @@ fn resolve_pr_target_remote(
             push_repo.forge_kind,
             PullRequestForgeKind::GitHub
                 | PullRequestForgeKind::GitHubEnterprise
+                | PullRequestForgeKind::GitLab
                 | PullRequestForgeKind::Unknown
         )
     {

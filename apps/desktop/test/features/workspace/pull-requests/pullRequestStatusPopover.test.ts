@@ -84,6 +84,7 @@ function makePr(
   ];
 
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 114,
@@ -839,5 +840,102 @@ describe("ThreadPullRequestsPanelBody", () => {
     expect(staleErrHtml).toContain("refresh timed out");
     expect(staleErrHtml).toContain('data-testid="thread-linked-pr-card-114"');
     expect(staleErrHtml).toContain('data-testid="thread-linked-pr-card-98"');
+  });
+
+  test("renders GitLab MR !N references across popover, agent prompts, and custom-host linked MR cards", async () => {
+    const gitlabMr = makePr({
+      forgeKind: "gitlab",
+      host: "git.corp.example:8443",
+      repositoryKey: "team/platform/api",
+      number: 19,
+      url: "https://git.corp.example:8443/team/platform/api/-/merge_requests/19",
+      title: "feat: nested subgroup GitLab MR",
+      checks: [
+        {
+          name: "integration-job",
+          workflowName: "downstream-test",
+          status: "failure",
+          group: "attention",
+          description: "Job failed",
+          detailsUrl:
+            "https://git.corp.example:8443/team/platform/api/-/jobs/802",
+          isRequired: true,
+          startedAt: "2026-12-03T09:50:00Z",
+          completedAt: "2026-12-03T09:52:00Z",
+        },
+      ],
+    });
+    const discussion: PullRequestReviewThread = {
+      id: "disc-19",
+      path: "core/runtime/src/gitlab.rs",
+      line: 42,
+      originalLine: 42,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "note-1",
+          authorLogin: "carol",
+          authorName: "Carol",
+          body: "Preserve custom port via GITLAB_HOST",
+          url: "https://git.corp.example:8443/team/platform/api/-/merge_requests/19#note_1",
+          createdAt: "2026-12-03T09:55:00Z",
+        },
+      ],
+    };
+
+    const html = await renderPopover(
+      "en-US",
+      makeProps({
+        pullRequest: gitlabMr,
+        reviewThreads: [discussion],
+        onAutoFixAll: NOOP,
+      }),
+    );
+    expect(html).toContain("!19");
+    expect(html).not.toContain("#19");
+    expect(html).toContain("Preserve custom port via GITLAB_HOST");
+
+    const threadPrompt = buildReviewThreadPrompt(gitlabMr, discussion);
+    expect(threadPrompt).toContain("MR !19");
+    const checkPrompt = buildCheckFailurePrompt(
+      gitlabMr,
+      gitlabMr.checks[0] as PullRequestCheck,
+      null,
+    );
+    expect(checkPrompt).toContain("MR !19");
+    const autoFixPrompt = buildAutoFixAllPrompt({
+      pr: gitlabMr,
+      reviewThreads: [discussion],
+      failingChecks: gitlabMr.checks,
+      checkLogsByKey: {},
+    });
+    expect(autoFixPrompt).toContain("MR !19");
+
+    const gitlabLink: ThreadPullRequestLink = {
+      threadId: "thread-current",
+      host: "git.corp.example:8443",
+      repositoryKey: "team/platform/api",
+      prNumber: 19,
+      url: "https://git.corp.example:8443/team/platform/api/-/merge_requests/19",
+      title: "feat: nested subgroup GitLab MR",
+      state: "open",
+      headBranch: "feat/pr-panel",
+      baseBranch: "main",
+      reviewDecision: "changes_requested",
+      checksState: "failing",
+      mergeability: "mergeable",
+      source: "created",
+      linkedAt: 1_700_000_000,
+      updatedAt: 1_700_000_500,
+    };
+    const panelHtml = await renderThreadPrsPanel("en-US", {
+      links: [gitlabLink],
+      activeBranchPullRequest: gitlabMr,
+      onRefresh: NOOP,
+      onOpenExternalUrl: NOOP,
+    });
+    expect(panelHtml).toContain("!19");
+    expect(panelHtml).not.toContain("#19");
   });
 });

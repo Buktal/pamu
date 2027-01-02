@@ -18,8 +18,8 @@ use tokio_util::task::AbortOnDropHandle;
 
 use crate::{PullRequestError, RuntimeError};
 
-pub use super::github_pr_parse::{parse_gh_pr_list_json, parse_gh_pr_view_json};
-use super::types::{GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS};
+pub use super::pr_parse::{parse_gh_pr_list_json, parse_gh_pr_view_json};
+use crate::pull_requests::types::{GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS};
 
 /// Maximum bytes buffered per stdout/stderr stream for a single `gh` CLI invocation (4 MiB).
 const GH_MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;

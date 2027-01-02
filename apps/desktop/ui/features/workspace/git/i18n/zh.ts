@@ -211,10 +211,12 @@ export const gitZh = {
   composerPillCommitsToPush: "{{count}} 个待推送提交",
   composerPillAheadBadge: "↑{{count}}",
   composerPillPrBadge: "PR #{{number}}",
+  composerPillMrBadge: "MR !{{number}}",
   composerPillDirtyAria:
     "{{count}} 个文件变更，新增 {{additions}} 行，删除 {{deletions}} 行",
   composerPillAheadAria: "当前分支 {{branch}}，有 {{count}} 个待推送提交",
   composerPillPrAria: "当前分支 {{branch}}，关联拉取请求 #{{number}}",
+  composerPillMrAria: "当前分支 {{branch}}，关联合并请求 !{{number}}",
   composerPillCleanAria: "当前分支 {{branch}}，工作区干净",
   composerPillCommitCleanTooltip: "当前没有可提交的本地更改",
   composerPillAheadSummary: "当前分支有 {{count}} 个本地提交待推送",
@@ -227,6 +229,7 @@ export const gitZh = {
   publishBranchAction: "发布分支",
   createPullRequestAction: "创建 PR",
   viewPullRequestAction: "查看 PR #{{number}}",
+  viewMergeRequestAction: "查看 MR !{{number}}",
   pushDialogTitle: "推送到远端",
   pushDialogDescriptionTracked:
     "推送前核对目标远端、分支映射与待推送提交；完全复用你本机的 Git / SSH 凭据。",
@@ -271,6 +274,7 @@ export const gitZh = {
   pushSuccessNotice: "已将分支 {{branch}} 推送至 {{remote}}",
   pushOpenPrAction: "创建 PR",
   pushViewPrAction: "查看 PR #{{number}}",
+  pushViewMrAction: "查看 MR !{{number}}",
   pushCloseAction: "关闭",
   pushFailureDetailsLabel: "脱敏错误详情",
   pushFailureCopyDetails: "复制错误",

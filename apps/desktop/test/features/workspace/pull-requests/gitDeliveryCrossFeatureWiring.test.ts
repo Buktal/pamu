@@ -217,6 +217,7 @@ function makePullRequest(
     },
   ];
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 115,

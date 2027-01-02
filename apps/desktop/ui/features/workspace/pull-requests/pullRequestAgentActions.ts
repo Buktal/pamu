@@ -13,7 +13,11 @@ import { threadProjectionStore } from "@/agent/projection";
 import type { TranslationKey } from "@/i18n";
 import { isThreadWritable } from "@/lib/utils";
 import { useNavigationStore, useThreadActivityStore } from "@/state";
-import { groupPullRequestChecks } from "./pullRequestModel";
+import {
+  formatPullRequestRef,
+  groupPullRequestChecks,
+  resolvePullRequestForgeKind,
+} from "./pullRequestModel";
 import {
   buildPullRequestCheckLogKey,
   type PullRequestCheckLogSlice,
@@ -151,16 +155,28 @@ function formatCheckFailureBlock(
   return lines.join("\n");
 }
 
-// Assembles a bounded, structured prompt for addressing one unresolved PR review thread.
+// Formats a forge-aware label (`MR !19` on GitLab, `PR #42` on GitHub) for agent prompts.
+function formatPromptPullRequestLabel(
+  pr: Pick<PullRequestSnapshot, "number"> &
+    Partial<Pick<PullRequestSnapshot, "forgeKind" | "host" | "url">>,
+): string {
+  const forgeKind = resolvePullRequestForgeKind(pr);
+  const kindLabel = forgeKind === "gitlab" ? "MR" : "PR";
+  return `${kindLabel} ${formatPullRequestRef(pr.number, forgeKind)}`;
+}
+
+// Assembles a bounded, structured prompt for addressing one unresolved PR/MR review thread.
 export function buildReviewThreadPrompt(
   pr: Pick<
     PullRequestSnapshot,
     "number" | "title" | "headBranch" | "baseBranch"
-  >,
+  > &
+    Partial<Pick<PullRequestSnapshot, "forgeKind" | "host" | "url">>,
   thread: PullRequestReviewThread,
 ): string {
+  const prLabel = formatPromptPullRequestLabel(pr);
   const prompt = [
-    `Please address the following unresolved review comment on PR #${pr.number} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`):`,
+    `Please address the following unresolved review comment on ${prLabel} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`):`,
     "",
     formatReviewThreadBlock(thread),
     "",
@@ -174,12 +190,14 @@ export function buildCheckFailurePrompt(
   pr: Pick<
     PullRequestSnapshot,
     "number" | "title" | "headBranch" | "baseBranch"
-  >,
+  > &
+    Partial<Pick<PullRequestSnapshot, "forgeKind" | "host" | "url">>,
   check: PullRequestCheck,
   logResult?: PullRequestCheckLogResult | null,
 ): string {
+  const prLabel = formatPromptPullRequestLabel(pr);
   const prompt = [
-    `Please investigate and fix the following failing CI check on PR #${pr.number} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`):`,
+    `Please investigate and fix the following failing CI check on ${prLabel} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`):`,
     "",
     formatCheckFailureBlock(check, logResult, 14_000),
     "",
@@ -238,8 +256,9 @@ export function buildAutoFixAllPrompt(params: {
   checkLogsByKey: Record<string, PullRequestCheckLogSlice>;
 }): string {
   const { pr, reviewThreads, failingChecks, checkLogsByKey } = params;
+  const prLabel = formatPromptPullRequestLabel(pr);
   const sections: string[] = [
-    `Please address all open feedback and failing CI checks on PR #${pr.number} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`).`,
+    `Please address all open feedback and failing CI checks on ${prLabel} (${pr.title}, \`${pr.headBranch}\` -> \`${pr.baseBranch}\`).`,
   ];
   const hasBoth = failingChecks.length > 0 && reviewThreads.length > 0;
   const checksBudget = hasBoth

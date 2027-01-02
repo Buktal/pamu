@@ -342,6 +342,7 @@ describe("GitPushDialogBody", () => {
     expect(createPrHtml).toContain(i18n.t("git.pushOpenPrAction"));
 
     const existingPr: PullRequestSnapshot = {
+      forgeKind: "github",
       host: "github.com",
       repositoryKey: "Buktal/pamu",
       number: 204,
@@ -373,6 +374,23 @@ describe("GitPushDialogBody", () => {
     expect(viewPrHtml).toContain('data-testid="git-push-open-pr"');
     expect(viewPrHtml).toContain(
       i18n.t("git.pushViewPrAction", { number: 204 }),
+    );
+
+    const viewMrHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        pushResult,
+        activeBranchPullRequest: {
+          ...existingPr,
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+          number: 19,
+          url: "https://gitlab.com/team/platform/api/-/merge_requests/19",
+        },
+      }),
+    );
+    expect(viewMrHtml).toContain(
+      i18n.t("git.pushViewMrAction", { number: 19 }),
     );
   });
 });

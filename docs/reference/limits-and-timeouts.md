@@ -107,6 +107,10 @@
 | `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                                          | `120 s`                         |
 | `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                  | `300 s` / `2 MiB` / `50`        |
 | `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                        | `30 s` / `4`                    |
+| `GLAB_CLI_TIMEOUT_MS` / `GLAB_CLI_MAX_CONCURRENCY`                                                    | `30 s` / `4`                    |
+| `GITLAB_MAX_CHILD_PIPELINES` / `GITLAB_PIPELINE_FETCH_CONCURRENCY`                                    | `20` / `4`                      |
+| `PR_REVIEW_THREADS_MAX_ITEMS` / `PR_REVIEW_COMMENTS_PER_THREAD_MAX`                                   | `50` / `20`                     |
+| `PR_CHECK_LOG_MAX_BYTES` / `PR_CHECK_LOG_MAX_LINES`                                                   | `16 KiB` / `200` 行             |
 | `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                            | `128` / `60 s`                  |
 | `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                      | `120 s` / `4`                   |
 | `TEXT_GENERATION_MAX_PROMPT_BYTES` / `TEXT_GENERATION_MAX_OUTPUT_BYTES`                               | `64 KiB` / `32 KiB`             |

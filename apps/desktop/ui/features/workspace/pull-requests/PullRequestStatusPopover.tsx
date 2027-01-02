@@ -50,8 +50,10 @@ import {
   runLockedPullRequestAutoFixAll,
 } from "./pullRequestAgentActions";
 import {
+  formatPullRequestRef,
   groupPullRequestChecks,
   resolveChecksStateMeta,
+  resolvePullRequestForgeKind,
 } from "./pullRequestModel";
 import {
   getExecutionRootPullRequestSlice,
@@ -257,7 +259,7 @@ export function PullRequestStatusPopoverBody({
   );
 }
 
-// Renders the compact toolbar PR status pill trigger showing `#number`, review icon, and CI rollup dot.
+// Renders the compact toolbar PR/MR status pill trigger showing `#number`/`!number`, review icon, and CI rollup dot.
 function PullRequestStatusTrigger({
   pullRequest,
 }: {
@@ -265,6 +267,8 @@ function PullRequestStatusTrigger({
 }) {
   const { t } = useTranslation();
   const checksMeta = resolveChecksStateMeta(pullRequest.checksState);
+  const forgeKind = resolvePullRequestForgeKind(pullRequest);
+  const prRef = formatPullRequestRef(pullRequest.number, forgeKind);
 
   return (
     <PopoverTrigger
@@ -274,15 +278,18 @@ function PullRequestStatusTrigger({
           variant="outline"
           size="xs"
           data-testid="git-changes-pr-status-trigger"
-          aria-label={t("pullRequests.statusTriggerAria", {
-            number: pullRequest.number,
-          })}
+          aria-label={t(
+            forgeKind === "gitlab"
+              ? "pullRequests.statusTriggerMrAria"
+              : "pullRequests.statusTriggerAria",
+            { number: pullRequest.number },
+          )}
           className="gap-1.5 font-mono"
         />
       }
     >
       <GitPullRequest className="size-3 shrink-0 text-muted-foreground" />
-      <span className="tabular-nums">#{pullRequest.number}</span>
+      <span className="tabular-nums">{prRef}</span>
       <ReviewDecisionIcon decision={pullRequest.reviewDecision} />
       <span
         data-testid="git-changes-pr-checks-dot"

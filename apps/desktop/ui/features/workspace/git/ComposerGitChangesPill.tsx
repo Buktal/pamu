@@ -27,6 +27,7 @@ import {
   resolveGitBranchLabel,
 } from "@/features/workspace/git-workflow/gitWorkflowModel";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { resolvePullRequestForgeKind } from "@/features/workspace/pull-requests";
 import { useLayoutStore } from "@/state";
 import {
   ComposerGitChangesPopoverBody,
@@ -64,6 +65,14 @@ function ComposerGitPillTriggerContent({
   branchDisplay: string;
 }) {
   const { t } = useTranslation();
+  const prBadgeText = openPr
+    ? t(
+        resolvePullRequestForgeKind(openPr) === "gitlab"
+          ? "git.composerPillMrBadge"
+          : "git.composerPillPrBadge",
+        { number: openPr.number },
+      )
+    : null;
 
   if (isDirty) {
     return (
@@ -81,11 +90,9 @@ function ComposerGitPillTriggerContent({
             {t("git.composerPillAheadBadge", { count: aheadCount })}
           </span>
         )}
-        {openPr && (
+        {openPr && prBadgeText && (
           <span className="inline-flex items-center gap-1 text-sm tabular-nums text-muted-foreground">
-            <span>
-              {t("git.composerPillPrBadge", { number: openPr.number })}
-            </span>
+            <span>{prBadgeText}</span>
             <ComposerPrStatusIndicators pullRequest={openPr} />
           </span>
         )}
@@ -100,11 +107,9 @@ function ComposerGitPillTriggerContent({
         <span className="font-normal @max-[560px]/plan-dock:hidden">
           {t("git.composerPillCommitsToPush", { count: aheadCount })}
         </span>
-        {openPr && (
+        {openPr && prBadgeText && (
           <span className="inline-flex items-center gap-1 text-sm tabular-nums text-muted-foreground">
-            <span>
-              {t("git.composerPillPrBadge", { number: openPr.number })}
-            </span>
+            <span>{prBadgeText}</span>
             <ComposerPrStatusIndicators pullRequest={openPr} />
           </span>
         )}
@@ -112,14 +117,12 @@ function ComposerGitPillTriggerContent({
     );
   }
 
-  if (!openPr) return null;
+  if (!openPr || !prBadgeText) return null;
 
   return (
     <>
       <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
-      <span className="text-base font-normal tabular-nums">
-        {t("git.composerPillPrBadge", { number: openPr.number })}
-      </span>
+      <span className="text-base font-normal tabular-nums">{prBadgeText}</span>
       <ComposerPrStatusIndicators pullRequest={openPr} />
       <span className="max-w-44 truncate text-sm text-muted-foreground @max-[560px]/plan-dock:hidden">
         {branchDisplay}
@@ -172,10 +175,15 @@ export function ComposerGitChangesPillTrigger({
           count: aheadCount,
         })
       : openPr
-        ? t("git.composerPillPrAria", {
-            branch: branchDisplay,
-            number: openPr.number,
-          })
+        ? t(
+            resolvePullRequestForgeKind(openPr) === "gitlab"
+              ? "git.composerPillMrAria"
+              : "git.composerPillPrAria",
+            {
+              branch: branchDisplay,
+              number: openPr.number,
+            },
+          )
         : t("git.composerPillCleanAria", { branch: branchDisplay });
 
   const pillBaseClass =
