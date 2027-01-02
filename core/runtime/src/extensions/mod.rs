@@ -18,13 +18,17 @@ mod tests;
 pub use config_roots::ProviderConfigRoots;
 pub use contracts::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
-    GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
-    McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpOAuthStatus,
-    McpProbeResult, McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
+    GetWorkspaceExtensionsRequest, ImportLocalSkillRequest, ImportLocalSkillResult,
+    ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpConflictState,
+    McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpOAuthStatus, McpProbeResult,
+    McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
     NativeMcpImportConflictStrategy, NativeMcpImportPreview, NativeMcpKeyValueEntry,
     NativeMcpSecretFill, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
-    ProjectRuleScope, SetWorkspaceExtensionOverrideRequest, SkillEntry, SkillScope,
-    WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
+    ProjectRuleScope, SetWorkspaceExtensionOverrideRequest, SkillConflictEntry,
+    SkillConflictReason, SkillEntry, SkillManageScope, SkillMutationStatus, SkillScope,
+    SkillSyncMethod, SkillSyncTargetOutcome, SyncSkillRequest, UninstallSkillRequest,
+    UninstallSkillResult, WorkspaceExtensionKind, WorkspaceExtensionOverride,
+    WorkspaceExtensionsSnapshot,
 };
 pub use coordinator::DisabledUserSkillsProvider;
 pub use coordinator::{EXTENSIONS_DISCOVERY_CACHE_TTL_MS, MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES};
@@ -54,9 +58,15 @@ pub use scrub::scrub_text_with_external_mcp_resolver;
 pub(crate) use session_mcp::PreparedSessionMcps;
 pub use session_mcp::{MCP_COMPAT_SHIM_SUBCOMMAND, PAMU_MCP_SHIM_HEADERS_ENV};
 pub use skills::{
-    DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
-    discover_skills, discover_skills_with_roots, resolve_verified_skill_path,
-    resolve_verified_skill_path_with_roots,
+    CLI_SKILL_SYNC_MATRIX, CliSkillSyncSpec, DiscoveredSkills, HostPlatform,
+    MAX_MANAGED_SKILL_RECORDS, MAX_SKILL_ARCHIVE_BYTES, MAX_SKILL_DIRECTORY_DEPTH, MAX_SKILL_FILES,
+    MAX_SKILL_UNPACKED_BYTES, SkillSyncStrategy, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS,
+    append_provider_native_skills_bounded, discover_skills, discover_skills_with_roots,
+    discover_skills_with_roots_and_manifest, hash_skill_directory, import_local_skill_for_platform,
+    import_local_skill_with_roots, resolve_verified_skill_path,
+    resolve_verified_skill_path_with_roots, sync_canonical_skill_for_platform,
+    sync_canonical_skill_with_roots, uninstall_canonical_skill_for_platform,
+    uninstall_canonical_skill_with_roots,
 };
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, discover_workspace_mcp_declarations,

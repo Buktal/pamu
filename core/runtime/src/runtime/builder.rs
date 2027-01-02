@@ -220,7 +220,8 @@ impl RuntimeBuilder {
         let mcp_resolver: Arc<dyn ExternalMcpResolver> = self
             .external_mcp_resolver
             .unwrap_or_else(|| Arc::new(DefaultExternalMcpResolver));
-        let extensions = ExtensionsCoordinator::new(store.clone(), mcp_resolver);
+        let extensions =
+            ExtensionsCoordinator::new(store.clone(), mcp_resolver, &self.database_path);
         let disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider> =
             self.disabled_user_skills_provider
                 .unwrap_or_else(|| Arc::new(crate::extensions::NoopDisabledUserSkillsProvider));

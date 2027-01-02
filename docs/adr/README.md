@@ -16,7 +16,7 @@ AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边�
 - [ADR 0012 · 工作区检查点与安全恢复](0012-workspace-checkpoints-and-file-restore.md) — **触发域**：隐藏 ref `refs/pamu/checkpoints/...`、临时 index 预热、短原子恢复锁与 `send_turn` 拦截、统一回退、冲突分级、TOCTOU 复核、`pre-restore` 自动回滚
 - [ADR 0013 · Git 远端交付与 PR 审查](0013-git-remote-delivery-and-pull-request-review.md) — **触发域**：`GitStatusSummary`、受控推送、`GitPushFailureKind`、`GitHubCliProvider`/`gh`、CI 分组去重、`thread_pull_requests`
 - [ADR 0014 · 会话进阶操作、驻留游标与增量交接](0014-native-session-operations-and-provider-handoff.md) — **触发域**：`thread_session_cursors`、`A → B → A` `delta_resume`、`TurnInput.handoff_context`、`/compact`、分叉、安全导入、`TurnItem::SubagentSummary`、侧聊继承父权限且可自由切换
-- [ADR 0015 · 规则技能、原生项目配置透传与外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md) — **触发域**：只读规则/技能、`disabledUserSkills`、默认透传原生项目配置与 Hooks、`.mcp.json`、原生直传 MCP、工作区/全局 MCP 故障隔离、OpenCode `ServerKey`、`rmcp` 探活
+- [ADR 0015 · 规则技能发现、规范技能总库同步、原生项目配置透传与外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md) — **触发域**：只读规则、技能发现与防自重复、`.agents/skills` 规范总库本地导入与跨 CLI 同步、内容哈希归属守卫与回收站卸载、`disabledUserSkills`、默认透传原生项目配置与 Hooks、`.mcp.json`、原生直传 MCP、工作区/全局 MCP 故障隔离、OpenCode `ServerKey`、`rmcp` 探活
 - [ADR 0016 · 单源用量、动态定价与配额](0016-usage-telemetry-pricing-and-runtime-status.md) — **触发域**：`usage_records`、`models.dev` 纳美元定价、`CostConfidence`、`usage_daily_rollups`、范围索引、带内 `quota_windows`
 - [ADR 0017 · 退出屏障、快照灾备与卸载边界](0017-complete-exit-recovery-and-uninstall.md) — **触发域**：`ExitCoordinator`（退出确认不含空闲终端、短时 Git 写与定时任务等待）、`rusqlite::backup`、18 张基线表校验、冷替换、启动损坏/锁冲突原生弹窗、`hooks.nsi` 保留 `worktrees/`
 - [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise --affected`/Clippy/Biome/`ast-grep`/`gitleaks`/`knip`、`tsc -b`、CI `rust-ci`/`nextest`/`workflow_call`、`release.yml`、`xtask`

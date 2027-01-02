@@ -48,13 +48,52 @@ export const extensionsLocale = defineLocaleBundle({
         sectionNativeTitle: "智能体自带",
         emptyWorkspaceTitle: "暂无工作区技能",
         emptyWorkspaceDescription:
-          "在工作区的 .agents/skills 或 .claude/skills 下添加 SKILL.md。",
+          "导入本地技能文件夹或 .zip 压缩包到当前工作区的 .agents/skills。",
         emptyGlobalTitle: "暂无全局技能",
         emptyGlobalDescription:
-          "在用户目录的 ~/.agents/skills 或 ~/.claude/skills 下添加 SKILL.md。",
+          "导入本地技能文件夹或 .zip 压缩包到 ~/.agents/skills，供全部智能体复用。",
         noDescription: "暂无说明",
         diagnosticsBanner:
           "技能加载诊断：{{errors}} 个错误，{{warnings}} 个警告",
+        importSkill: "导入技能",
+        importAction: "导入",
+        importFolder: "从本地文件夹导入…",
+        importArchive: "从 .zip 压缩包导入…",
+        moreActions: "更多操作",
+        syncToAgents: "同步到智能体",
+        resolveSyncConflict: "处理同步冲突",
+        uninstall: "卸载",
+        syncConflictBadge: "同步冲突",
+        syncConflictDetailTitle: "检测到本地修改或未受管冲突",
+        syncConflictDetailDescription:
+          "规范技能目录或已同步副本与上次记录不一致。可重新同步并确认覆盖，或保留现有改动。",
+        importSuccess: "已导入技能「{{name}}」",
+        syncSuccess: "已同步技能「{{name}}」",
+        uninstallSuccess: "已将技能「{{name}}」移入回收站",
+        uninstallDialog: {
+          title: "卸载技能？",
+          description:
+            "将清理 Pamu 管理的智能体同步链接或副本，并把「{{name}}」移入系统回收站；外部手动创建的同名目录不会被删除。",
+          confirm: "移入回收站",
+        },
+        conflictDialog: {
+          importTitle: "确认覆盖已有技能？",
+          syncTitle: "确认覆盖同步目标？",
+          uninstallTitle: "检测到本地修改，仍要卸载？",
+          importDescription:
+            "以下目录已存在外部文件或被手动修改。确认后将用本次导入的「{{name}}」覆盖这些路径。",
+          syncDescription:
+            "以下同步目标已存在外部文件或被手动修改。确认后将用「{{name}}」重新覆盖同步。",
+          uninstallDescription:
+            "以下路径包含未受管文件或手动修改内容。确认后将清理受管副本并把「{{name}}」移入系统回收站。",
+          reasonUnmanaged: "已有外部目录或链接",
+          reasonLocallyModified: "内容已被手动修改",
+          canonicalLocation: "规范技能目录",
+          cancel: "取消",
+          confirmImport: "确认覆盖并导入",
+          confirmSync: "确认覆盖并同步",
+          confirmUninstall: "仍要移入回收站",
+        },
       },
       rules: {
         title: "规则",
@@ -371,13 +410,52 @@ export const extensionsLocale = defineLocaleBundle({
         sectionNativeTitle: "Agent built-in",
         emptyWorkspaceTitle: "No workspace skills",
         emptyWorkspaceDescription:
-          "Add a SKILL.md under .agents/skills or .claude/skills in this workspace.",
+          "Import a local skill folder or .zip archive into .agents/skills for this workspace.",
         emptyGlobalTitle: "No global skills",
         emptyGlobalDescription:
-          "Add a SKILL.md under ~/.agents/skills or ~/.claude/skills.",
+          "Import a local skill folder or .zip archive into ~/.agents/skills to share across agents.",
         noDescription: "No description",
         diagnosticsBanner:
           "Skill diagnostics: {{errors}} errors, {{warnings}} warnings",
+        importSkill: "Import skill",
+        importAction: "Import",
+        importFolder: "Import from folder…",
+        importArchive: "Import from .zip archive…",
+        moreActions: "More actions",
+        syncToAgents: "Sync to agents",
+        resolveSyncConflict: "Resolve sync conflict",
+        uninstall: "Uninstall",
+        syncConflictBadge: "Sync conflict",
+        syncConflictDetailTitle: "Local edits or unmanaged conflicts detected",
+        syncConflictDetailDescription:
+          "The skill folder or a synced copy differs from the last managed state. Re-sync and confirm overwrite, or keep your local edits.",
+        importSuccess: 'Imported skill "{{name}}"',
+        syncSuccess: 'Synced skill "{{name}}"',
+        uninstallSuccess: 'Moved skill "{{name}}" to Trash',
+        uninstallDialog: {
+          title: "Uninstall skill?",
+          description:
+            'Pamu-managed agent links and copies will be removed, and "{{name}}" will be moved to the system Trash. External directories created outside Pamu are left untouched.',
+          confirm: "Move to Trash",
+        },
+        conflictDialog: {
+          importTitle: "Overwrite existing skill?",
+          syncTitle: "Overwrite synced targets?",
+          uninstallTitle: "Local edits detected — uninstall anyway?",
+          importDescription:
+            'The paths below already exist outside Pamu or have local edits. Confirming will overwrite them with "{{name}}".',
+          syncDescription:
+            'The synced targets below already exist outside Pamu or have local edits. Confirming will overwrite them from "{{name}}".',
+          uninstallDescription:
+            'The paths below were created outside Pamu or edited locally. Confirming will clean up managed copies and move "{{name}}" to the system Trash.',
+          reasonUnmanaged: "Existing external path",
+          reasonLocallyModified: "Locally modified",
+          canonicalLocation: "Canonical skill folder",
+          cancel: "Cancel",
+          confirmImport: "Overwrite & import",
+          confirmSync: "Overwrite & sync",
+          confirmUninstall: "Move to Trash anyway",
+        },
       },
       rules: {
         title: "Rules",

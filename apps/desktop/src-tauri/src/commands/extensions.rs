@@ -7,9 +7,11 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::stage,
     extensions::{
-        GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
-        McpProbeResult, ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest,
-        WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
+        GetWorkspaceExtensionsRequest, ImportLocalSkillRequest, ImportLocalSkillResult,
+        ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpProbeResult,
+        ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest, SyncSkillRequest,
+        UninstallSkillRequest, UninstallSkillResult, WorkspaceExtensionOverride,
+        WorkspaceExtensionsSnapshot,
     },
 };
 use pamu_provider_api::{
@@ -204,6 +206,48 @@ pub async fn agent_probe_external_mcp(
     host.require_services()?
         .runtime
         .probe_external_mcp(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Imports a local skill folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs.
+#[tauri::command]
+pub async fn agent_import_local_skill(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: ImportLocalSkillRequest,
+) -> HostResult<ImportLocalSkillResult> {
+    host.require_services()?
+        .runtime
+        .import_local_skill(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Syncs an existing canonical `.agents/skills/<slug>` entry to all non-native CLIs.
+#[tauri::command]
+pub async fn agent_sync_skill(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: SyncSkillRequest,
+) -> HostResult<ImportLocalSkillResult> {
+    host.require_services()?
+        .runtime
+        .sync_skill(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Cleans up managed CLI sync targets and moves a canonical `.agents/skills/<slug>` directory to OS Trash.
+#[tauri::command]
+pub async fn agent_uninstall_skill(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: UninstallSkillRequest,
+) -> HostResult<UninstallSkillResult> {
+    host.require_services()?
+        .runtime
+        .uninstall_skill(request)
         .await
         .map_err(HostCommandError::from)
 }

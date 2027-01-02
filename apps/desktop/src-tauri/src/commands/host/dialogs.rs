@@ -41,6 +41,22 @@ pub async fn shell_pick_workspace_directory(main: MainWindow) -> HostResult<Opti
     Ok(selection.and_then(file_path_to_string))
 }
 
+/// Opens a native single-file dialog so the user can pick a local `.zip` skill archive.
+#[tauri::command]
+pub async fn shell_pick_skill_archive(main: MainWindow) -> HostResult<Option<String>> {
+    let (tx, rx) = oneshot::channel();
+    main.app_handle()
+        .dialog()
+        .file()
+        .set_parent(main.window())
+        .add_filter("Skill Archive", &["zip"])
+        .pick_file(move |selection| {
+            let _ = tx.send(selection);
+        });
+    let selection = await_dialog_selection(rx, stage::HOST, "无法读取技能压缩包选择结果").await?;
+    Ok(selection.and_then(file_path_to_string))
+}
+
 /// Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments.
 #[tauri::command]
 pub async fn shell_pick_attachments(main: MainWindow) -> HostResult<Vec<String>> {

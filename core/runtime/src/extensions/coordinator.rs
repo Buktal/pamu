@@ -5,7 +5,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
 };
@@ -14,20 +14,24 @@ use lru::LruCache;
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig, SlashCommandInfo,
 };
+use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::{
     ExtensionsError, RuntimeError,
     extensions::{
         DiscoveredProjectRules, DiscoveredSkills, DiscoveredWorkspaceMcp, ExternalMcpProber,
-        GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, McpProbeResult,
-        McpServerState, McpServerStatus, ProviderNativeMcpEntry, SkillEntry, SkillScope,
-        WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
-        append_provider_native_skills_bounded, discover_project_rules_with_roots,
-        discover_skills_with_roots, discover_workspace_mcp_declarations,
-        fingerprint_user_mcp_config, fingerprint_workspace_mcp, project_user_mcp_state,
+        GetWorkspaceExtensionsRequest, ImportLocalSkillRequest, ImportLocalSkillResult,
+        ImportNativeMcpServerRequest, McpProbeResult, McpServerState, McpServerStatus,
+        ProviderNativeMcpEntry, SkillEntry, SkillScope, SyncSkillRequest, UninstallSkillRequest,
+        UninstallSkillResult, WorkspaceExtensionKind, WorkspaceExtensionOverride,
+        WorkspaceExtensionsSnapshot, append_provider_native_skills_bounded,
+        discover_project_rules_with_roots, discover_skills_with_roots_and_manifest,
+        discover_workspace_mcp_declarations, fingerprint_user_mcp_config,
+        fingerprint_workspace_mcp, import_local_skill_with_roots, project_user_mcp_state,
         project_workspace_mcp_states, reconcile_conflict_states,
-        resolve_native_mcp_import_input_with_roots,
+        resolve_native_mcp_import_input_with_roots, sync_canonical_skill_with_roots,
+        uninstall_canonical_skill_with_roots,
     },
     storage::StoreHandle,
     support::now_epoch_millis,
@@ -70,12 +74,14 @@ impl DisabledUserSkillsProvider for NoopDisabledUserSkillsProvider {
 type DiscoveryCacheValue = (Instant, DiscoveredProjectRules, DiscoveredSkills);
 
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
-/// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
+/// `ExternalMcpProber`, managed skill ownership manifest path, and direct `StoreHandle` access.
 pub(crate) struct ExtensionsCoordinator {
     pub(super) store: StoreHandle,
     pub(super) external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
     pub(super) external_mcp_prober: Arc<ExternalMcpProber>,
     discovery_cache: StdMutex<LruCache<(String, String), DiscoveryCacheValue>>,
+    managed_skills_manifest_path: PathBuf,
+    skill_mutation_lock: AsyncMutex<()>,
 }
 
 /// Discovers workspace MCP declarations and provider/IDE native MCPs off-thread.
@@ -179,21 +185,29 @@ pub(crate) fn apply_disabled_workspace_skills(
 }
 
 impl ExtensionsCoordinator {
-    /// Initializes an `ExtensionsCoordinator` owning an immutable `ExternalMcpResolver`, prober, and LRU cache.
+    /// Initializes an `ExtensionsCoordinator` owning an immutable `ExternalMcpResolver`, prober,
+    /// discovery LRU cache, and managed-skills ownership manifest path anchored beside `database_path`.
     pub(crate) fn new(
         store: StoreHandle,
         external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
+        database_path: &Path,
     ) -> Arc<Self> {
         let external_mcp_prober = ExternalMcpProber::new(Arc::clone(&external_mcp_resolver));
         let discovery_cache = StdMutex::new(LruCache::new(
             NonZeroUsize::new(MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES)
                 .expect("extensions discovery cache cap must be non-zero"),
         ));
+        let data_dir = database_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         Arc::new(Self {
             store,
             external_mcp_resolver,
             external_mcp_prober,
             discovery_cache,
+            managed_skills_manifest_path: data_dir.join("managed-skills.json"),
+            skill_mutation_lock: AsyncMutex::new(()),
         })
     }
 
@@ -508,6 +522,99 @@ impl ExtensionsCoordinator {
         })?
     }
 
+    /// Imports a local skill folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs.
+    pub async fn import_local_skill(
+        &self,
+        request: ImportLocalSkillRequest,
+        resolved_root: Option<ResolvedExecutionRoot>,
+        config_roots: crate::extensions::ProviderConfigRoots,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        let _guard = self.skill_mutation_lock.lock().await;
+        let manifest_path = self.managed_skills_manifest_path.clone();
+        let exec_path = resolved_root.map(|r| r.execution_path);
+        let result = tokio::task::spawn_blocking(move || {
+            import_local_skill_with_roots(
+                Path::new(&request.source_path),
+                request.scope,
+                exec_path.as_deref(),
+                &config_roots,
+                &manifest_path,
+                request.overwrite_conflicts,
+            )
+            .map_err(RuntimeError::Extensions)
+        })
+        .await
+        .map_err(|_| {
+            RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                "Local skill import task interrupted".into(),
+            ))
+        })??;
+        self.invalidate_discovery_cache();
+        Ok(result)
+    }
+
+    /// Syncs an existing canonical `.agents/skills/<slug>` entry to all non-native CLIs.
+    pub async fn sync_skill(
+        &self,
+        request: SyncSkillRequest,
+        resolved_root: Option<ResolvedExecutionRoot>,
+        config_roots: crate::extensions::ProviderConfigRoots,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        let _guard = self.skill_mutation_lock.lock().await;
+        let manifest_path = self.managed_skills_manifest_path.clone();
+        let exec_path = resolved_root.map(|r| r.execution_path);
+        let result = tokio::task::spawn_blocking(move || {
+            sync_canonical_skill_with_roots(
+                &request.skill_slug,
+                request.scope,
+                exec_path.as_deref(),
+                &config_roots,
+                &manifest_path,
+                request.overwrite_conflicts,
+            )
+            .map_err(RuntimeError::Extensions)
+        })
+        .await
+        .map_err(|_| {
+            RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                "Skill sync task interrupted".into(),
+            ))
+        })??;
+        self.invalidate_discovery_cache();
+        Ok(result)
+    }
+
+    /// Removes managed CLI sync targets and moves a canonical `.agents/skills/<slug>` directory to OS Trash.
+    pub async fn uninstall_skill(
+        &self,
+        request: UninstallSkillRequest,
+        resolved_root: Option<ResolvedExecutionRoot>,
+        config_roots: crate::extensions::ProviderConfigRoots,
+    ) -> Result<UninstallSkillResult, RuntimeError> {
+        let _guard = self.skill_mutation_lock.lock().await;
+        let manifest_path = self.managed_skills_manifest_path.clone();
+        let exec_path = resolved_root.map(|r| r.execution_path);
+        let result = tokio::task::spawn_blocking(move || {
+            uninstall_canonical_skill_with_roots(
+                &request.skill_slug,
+                request.scope,
+                exec_path.as_deref(),
+                &config_roots,
+                &manifest_path,
+                request.force,
+            )
+            .map_err(RuntimeError::Extensions)
+        })
+        .await
+        .map_err(|_| {
+            RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                "Skill uninstall task interrupted".into(),
+            ))
+        })??;
+        self.invalidate_discovery_cache();
+        Ok(result)
+    }
+
     /// Loads cached rules & skills from the independent LRU lock or runs read-only discovery off-thread.
     async fn load_or_discover_rules_and_skills(
         &self,
@@ -531,6 +638,7 @@ impl ExtensionsCoordinator {
             return Ok((rules, skills));
         }
         let provider_owned = active_provider.map(str::to_string);
+        let manifest_path = self.managed_skills_manifest_path.clone();
         let computed = tokio::task::spawn_blocking(move || {
             let rules = discover_project_rules_with_roots(
                 workspace_id,
@@ -538,12 +646,13 @@ impl ExtensionsCoordinator {
                 provider_owned.as_deref(),
                 &config_roots,
             );
-            let skills = discover_skills_with_roots(
+            let skills = discover_skills_with_roots_and_manifest(
                 workspace_id,
                 execution_path.as_deref(),
                 &config_roots,
                 &[],
                 provider_owned.as_deref(),
+                Some(&manifest_path),
             );
             (rules, skills)
         })

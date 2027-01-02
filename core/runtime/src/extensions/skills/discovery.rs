@@ -6,30 +6,31 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    fs::{self, File},
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use pamu_platform::paths::{
     LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base,
 };
-use pamu_provider_api::{
-    MAX_SKILL_DESCRIPTION_CHARS, MAX_WORKSPACE_SKILLS, SlashCommandInfo, SlashCommandSource,
-};
+use pamu_provider_api::{MAX_WORKSPACE_SKILLS, SlashCommandInfo, SlashCommandSource};
 use uuid::Uuid;
 
 use crate::extensions::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
-    SkillEntry, SkillScope, diagnostics::local_path_error_diagnostic,
+    ProviderConfigRoots, SkillEntry, SkillManageScope, SkillScope,
+    diagnostics::local_path_error_diagnostic,
 };
 
 use super::{
+    frontmatter::{read_skill_file, truncate_skill_description},
+    manifest::{ManagedSkillsManifest, load_managed_skills_manifest},
     parse_skill_frontmatter,
     roots::{
         SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_root_for_spec,
         join_relative_dir,
     },
+    sync::{evaluate_canonical_skill_managed_state, is_synced_mirror_of_agents_root},
 };
 
 /// Builds a typed skill discovery diagnostic entry.
@@ -47,9 +48,6 @@ fn skill_diagnostic(
         message: message.into(),
     }
 }
-
-/// Maximum bytes read from a single `SKILL.md` file when parsing metadata (64 KiB).
-const MAX_SKILL_META_READ_BYTES: usize = 64 * 1024;
 
 /// Result returned by scanning workspace, user-global, and provider-native skills.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +111,10 @@ impl SkillScopeAccumulator {
 /// Shared immutable parameters for scanning one standard skill root directory.
 struct SkillRootScanContext<'a> {
     workspace_boundary: Option<&'a Path>,
+    canonical_scope_base: Option<&'a Path>,
+    canonical_agents_root: Option<&'a Path>,
+    roots: &'a ProviderConfigRoots,
+    manifest: Option<&'a ManagedSkillsManifest>,
     workspace_id: Option<Uuid>,
     scope: SkillScope,
     spec: &'a SkillRootSpec,
@@ -161,11 +163,34 @@ pub fn discover_skills_with_roots(
     provider_native_commands: &[SlashCommandInfo],
     active_provider: Option<&str>,
 ) -> DiscoveredSkills {
+    discover_skills_with_roots_and_manifest(
+        workspace_id,
+        execution_root,
+        roots,
+        provider_native_commands,
+        active_provider,
+        None,
+    )
+}
+
+/// Discovers skills using `ProviderConfigRoots` and an optional managed-skills ownership manifest,
+/// deduplicating managed `.agents/skills` links and Windows Antigravity real copies automatically.
+pub fn discover_skills_with_roots_and_manifest(
+    workspace_id: Option<Uuid>,
+    execution_root: Option<&Path>,
+    roots: &crate::extensions::ProviderConfigRoots,
+    provider_native_commands: &[SlashCommandInfo],
+    active_provider: Option<&str>,
+    manifest_path: Option<&Path>,
+) -> DiscoveredSkills {
+    let loaded_manifest = manifest_path.map(load_managed_skills_manifest);
     let mut out = DiscoveredSkills::default();
     let mut ws_acc = SkillScopeAccumulator::new(MAX_WORKSPACE_SKILLS);
     scan_workspace_skill_roots(
         execution_root,
         workspace_id,
+        roots,
+        loaded_manifest.as_ref(),
         active_provider,
         &mut ws_acc,
         &mut out.diagnostics,
@@ -173,7 +198,13 @@ pub fn discover_skills_with_roots(
 
     let remaining_budget = MAX_WORKSPACE_SKILLS.saturating_sub(ws_acc.skills.len());
     let mut user_acc = SkillScopeAccumulator::new(remaining_budget);
-    scan_user_skill_roots(roots, active_provider, &mut user_acc, &mut out.diagnostics);
+    scan_user_skill_roots(
+        roots,
+        loaded_manifest.as_ref(),
+        active_provider,
+        &mut user_acc,
+        &mut out.diagnostics,
+    );
 
     let mut ws_dedup = ws_acc.skills;
     let mut user_dedup = user_acc.skills;
@@ -243,6 +274,8 @@ fn prioritized_skill_roots(
 fn scan_workspace_skill_roots(
     execution_root: Option<&Path>,
     workspace_id: Option<Uuid>,
+    roots: &ProviderConfigRoots,
+    manifest: Option<&ManagedSkillsManifest>,
     active_provider: Option<&str>,
     acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
@@ -271,7 +304,13 @@ fn scan_workspace_skill_roots(
             return;
         }
     };
+    let canonical_agents_root =
+        resolve_local_canonical_path_from_base(&canonical_exec, Path::new(".agents/skills"))
+            .ok()
+            .map(|(path, _)| path)
+            .filter(|path| path.is_dir());
     let mut seen_files = HashSet::new();
+    let mut ssot_hash_cache = HashMap::new();
     for spec in prioritized_skill_roots(WORKSPACE_SKILL_ROOTS, active_provider) {
         if acc.truncated {
             break;
@@ -279,12 +318,23 @@ fn scan_workspace_skill_roots(
         let root = join_relative_dir(&canonical_exec, spec.relative_dir);
         let ctx = SkillRootScanContext {
             workspace_boundary: Some(&canonical_exec),
+            canonical_scope_base: Some(&canonical_exec),
+            canonical_agents_root: canonical_agents_root.as_deref(),
+            roots,
+            manifest,
             workspace_id,
             scope: SkillScope::Workspace,
             spec,
             display_source_label: spec.source_label.to_string(),
         };
-        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
+        scan_skill_root(
+            &root,
+            &ctx,
+            acc,
+            &mut seen_files,
+            &mut ssot_hash_cache,
+            diagnostics,
+        );
     }
 }
 
@@ -292,6 +342,7 @@ fn scan_workspace_skill_roots(
 /// `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`XDG_CONFIG_HOME`) and prioritizing `active_provider`.
 fn scan_user_skill_roots(
     roots: &crate::extensions::ProviderConfigRoots,
+    manifest: Option<&ManagedSkillsManifest>,
     active_provider: Option<&str>,
     acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
@@ -312,7 +363,14 @@ fn scan_user_skill_roots(
         },
         None => None,
     };
+    let canonical_agents_root = canonical_home.as_deref().and_then(|home| {
+        resolve_local_canonical_path_from_base(home, Path::new(".agents/skills"))
+            .ok()
+            .map(|(path, _)| path)
+            .filter(|path| path.is_dir())
+    });
     let mut seen_files = HashSet::new();
+    let mut ssot_hash_cache = HashMap::new();
     for spec in prioritized_skill_roots(USER_SKILL_ROOTS, active_provider) {
         if acc.truncated {
             break;
@@ -333,12 +391,23 @@ fn scan_user_skill_roots(
         };
         let ctx = SkillRootScanContext {
             workspace_boundary: None,
+            canonical_scope_base: canonical_home.as_deref(),
+            canonical_agents_root: canonical_agents_root.as_deref(),
+            roots,
+            manifest,
             workspace_id: None,
             scope: SkillScope::UserGlobal,
             spec,
             display_source_label,
         };
-        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
+        scan_skill_root(
+            &root,
+            &ctx,
+            acc,
+            &mut seen_files,
+            &mut ssot_hash_cache,
+            diagnostics,
+        );
     }
 }
 
@@ -430,6 +499,9 @@ fn append_provider_native_skills(
             user_invocable: true,
             user_invocation_only: false,
             recognized_by: vec![provider_label.to_string()],
+            canonical_slug: None,
+            managed_by_pamu: false,
+            sync_conflicts: Vec::new(),
         });
     }
     overflowed
@@ -442,6 +514,7 @@ fn scan_skill_root(
     ctx: &SkillRootScanContext<'_>,
     acc: &mut SkillScopeAccumulator,
     seen_files: &mut HashSet<PathBuf>,
+    ssot_hash_cache: &mut HashMap<String, Option<String>>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
     let resolved_root = match ctx.workspace_boundary.and_then(|boundary| {
@@ -503,18 +576,31 @@ fn scan_skill_root(
 
     for entry_name in entry_names {
         if acc.is_at_capacity() {
-            if matches!(
-                resolve_skill_md_file(&canonical_root, &entry_name),
-                Ok(Some(path)) if !seen_files.contains(&path)
-            ) {
+            if let Ok(Some(path)) = resolve_skill_md_file(&canonical_root, &entry_name)
+                && !seen_files.contains(&path)
+                && !is_synced_mirror_of_agents_root(
+                    ctx.spec.relative_dir,
+                    ctx.canonical_agents_root,
+                    &canonical_root,
+                    &entry_name,
+                    &path,
+                    ctx.manifest,
+                    ssot_hash_cache,
+                )
+            {
                 acc.truncated = true;
                 return;
             }
             continue;
         }
-        if let Some(entry) =
-            load_skill_folder_entry(&canonical_root, &entry_name, ctx, seen_files, diagnostics)
-        {
+        if let Some(entry) = load_skill_folder_entry(
+            &canonical_root,
+            &entry_name,
+            ctx,
+            seen_files,
+            ssot_hash_cache,
+            diagnostics,
+        ) {
             acc.push(entry);
         }
     }
@@ -546,12 +632,14 @@ fn resolve_skill_md_file(
 }
 
 /// Resolves `<canonical_root>/<entry_name>/SKILL.md` allowing local non-network symlinks/junctions
-/// while blocking UNC/network targets and deduplicating canonical file paths.
+/// while blocking UNC/network targets, skipping managed `.agents/skills` mirrors, and deduplicating paths.
 fn resolve_contained_skill_file(
     canonical_root: &Path,
     entry_name: &OsStr,
     display_rel: &str,
+    ctx: &SkillRootScanContext<'_>,
     seen_files: &mut HashSet<PathBuf>,
+    ssot_hash_cache: &mut HashMap<String, Option<String>>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<PathBuf> {
     let canonical_file = match resolve_skill_md_file(canonical_root, entry_name) {
@@ -569,6 +657,17 @@ fn resolve_contained_skill_file(
             return None;
         }
     };
+    if is_synced_mirror_of_agents_root(
+        ctx.spec.relative_dir,
+        ctx.canonical_agents_root,
+        canonical_root,
+        entry_name,
+        &canonical_file,
+        ctx.manifest,
+        ssot_hash_cache,
+    ) {
+        return None;
+    }
     seen_files
         .insert(canonical_file.clone())
         .then_some(canonical_file)
@@ -581,6 +680,7 @@ fn load_skill_folder_entry(
     entry_name: &OsStr,
     ctx: &SkillRootScanContext<'_>,
     seen_files: &mut HashSet<PathBuf>,
+    ssot_hash_cache: &mut HashMap<String, Option<String>>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<SkillEntry> {
     let folder_name = entry_name.to_string_lossy().into_owned();
@@ -589,10 +689,11 @@ fn load_skill_folder_entry(
         canonical_root,
         entry_name,
         &display_rel,
+        ctx,
         seen_files,
+        ssot_hash_cache,
         diagnostics,
     )?;
-
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,
         Err(err) => {
@@ -617,7 +718,6 @@ fn load_skill_folder_entry(
             return None;
         }
     };
-
     let (description, description_truncated) = truncate_skill_description(&parsed.description);
     let relative_path = if ctx.scope == SkillScope::Workspace && ctx.workspace_boundary.is_some() {
         Some(display_rel.clone())
@@ -630,6 +730,24 @@ fn load_skill_folder_entry(
         SkillScope::Workspace => "workspace",
         SkillScope::UserGlobal => "user",
         SkillScope::ProviderNative => "native",
+    };
+    let is_canonical_root = ctx.spec.relative_dir == ".agents/skills";
+    let (managed_by_pamu, sync_conflicts) = if is_canonical_root {
+        let manage_scope = match ctx.scope {
+            SkillScope::Workspace => SkillManageScope::Workspace,
+            _ => SkillManageScope::UserGlobal,
+        };
+        evaluate_canonical_skill_managed_state(
+            manage_scope,
+            ctx.canonical_scope_base,
+            ctx.roots,
+            canonical_root,
+            &folder_name,
+            ctx.manifest,
+            ssot_hash_cache,
+        )
+    } else {
+        (false, Vec::new())
     };
     Some(SkillEntry {
         id: format!("{scope_prefix}:{display_rel}"),
@@ -652,41 +770,10 @@ fn load_skill_folder_entry(
             .iter()
             .map(|s| (*s).to_string())
             .collect(),
+        canonical_slug: is_canonical_root.then_some(folder_name),
+        managed_by_pamu,
+        sync_conflicts,
     })
-}
-
-/// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.
-fn truncate_skill_description(raw: &str) -> (String, bool) {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = collapsed.chars();
-    let truncated_str: String = chars.by_ref().take(MAX_SKILL_DESCRIPTION_CHARS).collect();
-    if chars.next().is_some() {
-        (truncated_str, true)
-    } else {
-        (truncated_str, false)
-    }
-}
-
-/// Reads up to `MAX_SKILL_META_READ_BYTES` from a `SKILL.md` file as UTF-8.
-fn read_skill_file(path: &Path) -> io::Result<String> {
-    let file = File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_SKILL_META_READ_BYTES as u64)
-        .read_to_end(&mut bytes)?;
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
-        Err(err) => {
-            let utf8_err = err.utf8_error();
-            let raw = err.into_bytes();
-            // Tolerate a trailing incomplete UTF-8 sequence caused solely by hitting the 64 KiB read cap.
-            if raw.len() == MAX_SKILL_META_READ_BYTES && utf8_err.error_len().is_none() {
-                let valid = utf8_err.valid_up_to();
-                Ok(String::from_utf8(raw[..valid].to_vec()).unwrap_or_default())
-            } else {
-                Err(io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
-            }
-        }
-    }
 }
 
 /// Classifies an I/O error into a controlled diagnostic summary without leaking host paths.

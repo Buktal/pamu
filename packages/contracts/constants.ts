@@ -165,6 +165,10 @@ export const MAX_PROJECT_RULE_PREVIEW_BYTES = 102400;
 export const MAX_WORKSPACE_SKILLS = 128;
 export const MAX_TURN_SKILLS = 16;
 export const MAX_SKILL_DESCRIPTION_CHARS = 250;
+export const MAX_SKILL_ARCHIVE_BYTES = 33554432;
+export const MAX_SKILL_UNPACKED_BYTES = 67108864;
+export const MAX_SKILL_FILES = 500;
+export const MAX_SKILL_DIRECTORY_DEPTH = 8;
 export const EXTERNAL_MCP_STDERR_MAX_BYTES = 4096;
 export const EXTERNAL_MCP_PROBE_TIMEOUT_MS = 20000;
 export const EXTERNAL_MCP_PING_TIMEOUT_MS = 5000;
@@ -408,6 +412,14 @@ export const COMMAND_FAILURE_CODES = [
   "external_mcp_probe_timeout",
   "local_mcp_config_write_failed",
   "workspace_extension_not_ready",
+  "skill_not_found",
+  "skill_package_invalid",
+  "skill_archive_too_large",
+  "skill_unpacked_too_large",
+  "skill_too_many_files",
+  "skill_depth_exceeded",
+  "skill_unsafe_path",
+  "skill_trash_failed",
   "scheduled_task_not_found",
   "scheduled_task_limit_reached",
   "scheduled_task_empty_title",

@@ -2,6 +2,17 @@
 //! Extracts top-level `name` and `description` scalars while rejecting YAML aliases (`*anchor`)
 //! and excessive nesting to prevent alias-bomb memory exhaustion.
 
+use std::{
+    fs::File,
+    io::{self, Read as _},
+    path::Path,
+};
+
+use pamu_provider_api::MAX_SKILL_DESCRIPTION_CHARS;
+
+/// Maximum bytes read from a single `SKILL.md` file when parsing metadata (64 KiB).
+pub(super) const MAX_SKILL_META_READ_BYTES: usize = 64 * 1024;
+
 /// Maximum YAML parser events accepted inside a single `SKILL.md` frontmatter block.
 const MAX_SKILL_FRONTMATTER_EVENTS: usize = 1024;
 /// Maximum nested container depth accepted inside a single `SKILL.md` frontmatter block.
@@ -247,4 +258,38 @@ fn parse_safe_frontmatter_yaml(src: &str) -> Result<ParsedSkillFrontmatter, Stri
         user_invocable: receiver.user_invocable,
         user_invocation_only: receiver.user_invocation_only,
     })
+}
+
+/// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.
+pub(super) fn truncate_skill_description(raw: &str) -> (String, bool) {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let truncated_str: String = chars.by_ref().take(MAX_SKILL_DESCRIPTION_CHARS).collect();
+    if chars.next().is_some() {
+        (truncated_str, true)
+    } else {
+        (truncated_str, false)
+    }
+}
+
+/// Reads up to `MAX_SKILL_META_READ_BYTES` from a `SKILL.md` file as UTF-8.
+pub(super) fn read_skill_file(path: &Path) -> io::Result<String> {
+    let file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SKILL_META_READ_BYTES as u64)
+        .read_to_end(&mut bytes)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(err) => {
+            let utf8_err = err.utf8_error();
+            let raw = err.into_bytes();
+            // Tolerate a trailing incomplete UTF-8 sequence caused solely by hitting the 64 KiB read cap.
+            if raw.len() == MAX_SKILL_META_READ_BYTES && utf8_err.error_len().is_none() {
+                let valid = utf8_err.valid_up_to();
+                Ok(String::from_utf8(raw[..valid].to_vec()).unwrap_or_default())
+            } else {
+                Err(io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
+            }
+        }
+    }
 }

@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 221 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 225 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 221 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 225 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -67,6 +67,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::dialogs::shell_pick_terminal_shell,
             commands::dialogs::shell_pick_provider_executable,
             commands::dialogs::shell_pick_workspace_directory,
+            commands::dialogs::shell_pick_skill_archive,
             commands::dialogs::shell_pick_attachments,
             // Provider instances, Antigravity auth & marketplace
             commands::providers::instances::shell_create_provider_instance,
@@ -97,6 +98,9 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::extensions::agent_get_workspace_extensions,
             commands::extensions::agent_set_workspace_extension_override,
             commands::extensions::agent_probe_external_mcp,
+            commands::extensions::agent_import_local_skill,
+            commands::extensions::agent_sync_skill,
+            commands::extensions::agent_uninstall_skill,
             // Local MCP Service
             commands::local_mcp::shell_get_local_mcp_state,
             commands::local_mcp::shell_update_local_mcp_settings,
