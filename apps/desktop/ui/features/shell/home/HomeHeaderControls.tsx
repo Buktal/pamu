@@ -52,7 +52,9 @@ export interface HomeHeaderControlsProps {
   noticeText: string;
   worktreeSelection: HomeWorktreeSelection;
   worktreeDisabled?: boolean;
+  allowPullRequestCheckout?: boolean;
   onChangeWorktreeSelection: (next: HomeWorktreeSelection) => void;
+  onCheckoutPrNow?: () => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onOpenWorkspacePicker: () => void;
   onRelocateWorkspace: (workspaceId: string) => void;
@@ -222,7 +224,9 @@ export function HomeHeaderControls({
   noticeText,
   worktreeSelection,
   worktreeDisabled = false,
+  allowPullRequestCheckout = false,
   onChangeWorktreeSelection,
+  onCheckoutPrNow,
   onSelectWorkspace,
   onOpenWorkspacePicker,
   onRelocateWorkspace,
@@ -277,7 +281,9 @@ export function HomeHeaderControls({
               selection={worktreeSelection}
               disabled={worktreeDisabled}
               side="top"
+              allowPullRequestCheckout={allowPullRequestCheckout}
               onChangeSelection={onChangeWorktreeSelection}
+              onCheckoutPrNow={onCheckoutPrNow}
             />
           ) : showInteractiveBranchSwitcher ? (
             <GitBranchSwitcher variant="home" side="top" />

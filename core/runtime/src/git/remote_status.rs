@@ -7,7 +7,9 @@ use std::{collections::HashMap, path::Path};
 
 use crate::{
     RuntimeError,
-    git_delivery::{LocalPrGitContext, PullRequestForgeKind, parse_remote_repository},
+    git_delivery::{
+        CheckedOutPullRequestRef, LocalPrGitContext, PullRequestForgeKind, parse_remote_repository,
+    },
 };
 
 use super::{
@@ -477,6 +479,26 @@ fn read_pr_remote_urls(
     }
 }
 
+/// Reads Pamu branch metadata (`pamu-merge-base` and `pamu-pr-ref`) for the checked-out branch.
+fn read_branch_pamu_metadata(
+    cli: &GitCli,
+    repo_root: &Path,
+    branch: Option<&str>,
+    available_remotes: &[String],
+) -> (Option<String>, Option<CheckedOutPullRequestRef>) {
+    let Some(branch) = branch else {
+        return (None, None);
+    };
+    let merge_base =
+        read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
+            .map(|raw| normalize_base_branch_name(&raw, available_remotes))
+            .filter(|value| !value.is_empty());
+    let checked_out_pr =
+        read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-pr-ref"))
+            .and_then(|raw| CheckedOutPullRequestRef::parse_git_config_value(&raw));
+    (merge_base, checked_out_pr)
+}
+
 /// Collects pure-local Git metadata needed by `PullRequestService` without any network I/O.
 pub(crate) fn collect_local_pr_git_context(
     cli: &GitCli,
@@ -503,15 +525,12 @@ pub(crate) fn collect_local_pr_git_context(
         .as_deref()
         .or(primary_remote.as_deref());
     let default_branch = read_default_branch(cli, repo_root, target_or_primary);
-
-    let pamu_merge_base = parsed
-        .branch_name
-        .as_deref()
-        .and_then(|branch| {
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
-        })
-        .map(|raw| normalize_base_branch_name(&raw, &available_remotes))
-        .filter(|value| !value.is_empty());
+    let (pamu_merge_base, checked_out_pr) = read_branch_pamu_metadata(
+        cli,
+        repo_root,
+        parsed.branch_name.as_deref(),
+        &available_remotes,
+    );
 
     let (branch_pushed, ahead_count, behind_count, pushed_remote_branch) =
         match (parsed.branch_name.as_deref(), primary_remote.as_deref()) {
@@ -575,6 +594,7 @@ pub(crate) fn collect_local_pr_git_context(
         pushed_remote_branch,
         default_branch,
         pamu_merge_base,
+        checked_out_pr,
         branch_pushed,
         ahead_count,
         behind_count,

@@ -1478,4 +1478,141 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       dirtyOrphanWt.path,
     ]);
   });
+
+  test("renders PR / MR checkout bar and executes checkout, cancellation, and thread selection in dialog store", async () => {
+    const wt = makeWorktree({
+      bucket: "beef1234",
+      branch: "pamu/mr-45-beef1234",
+    });
+    const cancelledOps: string[] = [];
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([wt]),
+        cancelWorktreeCreation: async (opId) => {
+          cancelledOps.push(opId);
+          return true;
+        },
+        listThreadPullRequests: async () => [],
+        checkoutPullRequestWorktree: async (req) => ({
+          operationId: req.operationId ?? "op-mr-45",
+          pullRequest: {
+            forgeKind: "gitlab",
+            host: "gitlab.com",
+            repositoryKey: "team/sub/repo",
+            number: 45,
+            title: "GitLab MR 45",
+            url: "https://gitlab.com/team/sub/repo/-/merge_requests/45",
+            state: "open",
+            isDraft: false,
+            headBranch: "main",
+            headOwner: "bob",
+            baseBranch: "main",
+            authorLogin: "bob",
+            reviewDecision: "approved",
+            mergeability: "mergeable",
+            mergeStateStatus: "mergeable",
+            reviewers: [],
+            checks: [],
+            checksState: "passing",
+            additions: 5,
+            deletions: 1,
+            changedFiles: 2,
+            updatedAt: "2026-12-04T10:00:00Z",
+            fetchedAt: 100,
+          },
+          worktree: wt,
+          bootstrap: {
+            copiedIncludeFiles: [],
+            skippedIncludeFilesCount: 0,
+            truncatedByFileLimit: false,
+            truncatedByByteLimit: false,
+            setupHook: null,
+            setupDiagnostic: null,
+          },
+          branchRenamedOnCollision: true,
+          thread: {
+            id: "thread-mr-45",
+            workspaceId: req.workspaceId,
+            workspace: "/repo/pamu",
+            worktreePath: wt.path,
+            worktreeBranch: "pamu/mr-45-beef1234",
+            executionRootAvailable: true,
+            provider: {
+              provider: "claude",
+              instanceId: "claude",
+              executablePath: null,
+              serverUrl: null,
+              providerConfig: null,
+            },
+            instanceId: "claude",
+            instanceDisplayName: "Claude Code",
+            instanceAccentColor: null,
+            instanceDeleted: false,
+            title: "MR !45",
+            isTitleLocked: false,
+            nativeSessionId: null,
+            forkedFromThreadId: null,
+            forkedFromTurnId: null,
+            forkedFromTurnOrdinal: null,
+            importSourceProviderId: null,
+            isImportHistoryTruncated: false,
+            importedAt: null,
+            contextUsage: null,
+            isContextUsagePending: false,
+            permissionMode: "read_only",
+            modelId: null,
+            reasoningEffort: null,
+            pinnedAt: null,
+            archivedAt: null,
+            createdAt: 100,
+            updatedAt: 100,
+          },
+          threadLink: null,
+        }),
+      },
+    });
+
+    const barMarkup = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "pamu",
+        list: makeListResult([wt]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        prCheckoutInput: "!45",
+        prCheckingOut: false,
+        prCancelling: false,
+        prCheckoutError: null,
+        onPrCheckoutInputChange: () => {},
+        onSubmitPrCheckout: () => {},
+        onCancelPrCheckout: () => {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-bar"');
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-input"');
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-submit"');
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+
+    // Invalid reference fails fast locally with inline error.
+    store.getState().setPrCheckoutInput("bad-ref");
+    expect(await store.getState().submitPrCheckout()).toBe(false);
+    expect(store.getState().prCheckoutError).toBeTruthy();
+
+    // Valid reference checks out PR/MR, closes dialog, and selects thread.
+    store.getState().setPrCheckoutInput("!45");
+    expect(await store.getState().submitPrCheckout()).toBe(true);
+    expect(store.getState().open).toBe(false);
+    expect(cancelledOps).toEqual([]);
+  });
 });

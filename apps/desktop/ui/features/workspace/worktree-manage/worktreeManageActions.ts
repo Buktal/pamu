@@ -6,14 +6,18 @@
 
 import type {
   BulkCleanupManagedWorktreesResult,
+  CheckoutPullRequestThreadOptions,
   ManagedWorktreeInfo,
   MergeBackManagedWorktreeResult,
+  Workspace,
   WorktreeMergeStrategy,
   WorktreeRemovalBlocker,
 } from "@pamu/contracts";
 import type { StoreApi } from "zustand";
 import {
   bulkCleanupManagedWorktrees,
+  cancelWorktreeCreation,
+  checkoutPullRequestWorktree,
   listWorktreeStartRefs,
   mergeBackManagedWorktree,
 } from "@/agent/client";
@@ -21,8 +25,24 @@ import {
   buildWorktreeMergeConflictPrompt,
   dispatchGitConflictPromptToActiveThread,
 } from "@/features/workspace/delivery/gitConflictAgentActions";
-import i18n, { extractErrorMessage } from "@/i18n";
-import { appToast } from "@/state";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
+import { WORKSPACES_QUERY_KEY } from "@/features/workspace/workspaceCommands";
+import {
+  runWorktreeBootstrap,
+  validatePullRequestReferenceInput,
+} from "@/features/workspace/worktree-creation";
+import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import {
+  buildInstanceProviderSettings,
+  getInstanceExecutablePath,
+} from "@/lib/providerDescriptors";
+import { appQueryClient } from "@/lib/queryClient";
+import {
+  appToast,
+  resolveWorkspaceExecutionPreset,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import type { ManagedWorktreesDialogState } from "./managedWorktreesDialogStore";
 import {
   resolveMergeTargetOptions,
@@ -409,7 +429,166 @@ export async function executeResolveMergeBackConflictsWithAgent(
   }
 }
 
-// Builds the Zustand action slice for inline local merge-back and safe bulk cleanup.
+// Resolves default provider and workspace execution settings for opening a PR-linked thread from the dialog.
+function resolveDialogPrThreadOptions(workspaceId: string): {
+  workspace: Workspace | null;
+  thread: CheckoutPullRequestThreadOptions;
+} {
+  const workspaces =
+    appQueryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY) ?? [];
+  const workspace = workspaces.find((item) => item.id === workspaceId) ?? null;
+  const settings = useSettingsStore.getState().settings;
+  const allInstances = Object.values(settings.providerInstances);
+  const enabledInstances = allInstances.filter((item) => item.enabled);
+  const fallbackInstanceId =
+    enabledInstances[0]?.id ?? allInstances[0]?.id ?? "claude";
+  const preset = resolveWorkspaceExecutionPreset({
+    workspace,
+    fallbackInstanceId,
+    enabledInstanceIds: new Set(enabledInstances.map((item) => item.id)),
+    settings,
+  });
+  const providerInstance = settings.providerInstances[preset.instanceId];
+  const provider = providerInstance
+    ? buildInstanceProviderSettings(providerInstance)
+    : {
+        provider: preset.instanceId,
+        instanceId: preset.instanceId,
+        executablePath: getInstanceExecutablePath(providerInstance),
+        serverUrl: null,
+        providerConfig: null,
+      };
+  return {
+    workspace,
+    thread: {
+      provider,
+      instanceId: preset.instanceId,
+      permissionMode: preset.permissionMode,
+      modelId: preset.modelId,
+      reasoningEffort: preset.reasoningEffort,
+    },
+  };
+}
+
+// Executes PR / MR checkout from the Managed Worktrees dialog, links a new thread, and opens it.
+export async function executeSubmitPrCheckout(
+  get: () => ManagedWorktreesDialogState,
+  set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  getSessionGen: () => number,
+  callbacks: WorktreeMutationCallbacks,
+): Promise<boolean> {
+  const state = get();
+  const workspaceId = state.workspaceId;
+  if (
+    !workspaceId ||
+    state.prCheckingOut ||
+    state.removing ||
+    state.merging ||
+    state.bulkCleaning
+  ) {
+    return false;
+  }
+
+  const validation = validatePullRequestReferenceInput(state.prCheckoutInput);
+  if (!validation.ok) {
+    set({
+      prCheckoutError: String(
+        i18n.t(
+          validation.reason === "empty"
+            ? "worktreeFlow.prReferenceRequiredError"
+            : "worktreeFlow.prReferenceInvalidError",
+        ),
+      ),
+    });
+    return false;
+  }
+
+  const operationId = crypto.randomUUID();
+  const expectedSessionGen = getSessionGen();
+  const { workspace, thread } = resolveDialogPrThreadOptions(workspaceId);
+  set({
+    prCheckingOut: true,
+    prCancelling: false,
+    prCheckoutOperationId: operationId,
+    prCheckoutError: null,
+  });
+
+  try {
+    const result = await checkoutPullRequestWorktree({
+      workspaceId,
+      reference: validation.reference,
+      operationId,
+      thread,
+    });
+    if (result.branchRenamedOnCollision) {
+      appToast.info(
+        String(
+          i18n.t("worktreeFlow.prBranchRenamedNotice", {
+            branch: result.worktree.branch ?? result.pullRequest.headBranch,
+          }),
+        ),
+      );
+    }
+    await callbacks.invalidateQueries();
+    if (result.thread) {
+      void pullRequestStore
+        .getState()
+        .loadThreadPullRequests(result.thread.id, { silent: true });
+      useNavigationStore
+        .getState()
+        .selectThread(result.thread.id, result.thread.workspaceId);
+    }
+    if (getSessionGen() === expectedSessionGen) {
+      set({
+        prCheckingOut: false,
+        prCancelling: false,
+        prCheckoutOperationId: null,
+        prCheckoutInput: "",
+        prCheckoutError: null,
+      });
+      get().closeDialog();
+    }
+    void runWorktreeBootstrap({
+      workspaceId,
+      workspaceName: workspace?.name ?? result.worktree.repoName,
+      worktreePath: result.worktree.path,
+      bootstrap: result.bootstrap,
+    });
+    return true;
+  } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return false;
+    const parts = formatCommandFailureParts(error);
+    set({
+      prCheckingOut: false,
+      prCancelling: false,
+      prCheckoutOperationId: null,
+      prCheckoutError:
+        parts.code === "worktree_create_cancelled"
+          ? null
+          : parts.message || String(i18n.t("worktreeManage.prCheckoutFailed")),
+    });
+    return false;
+  }
+}
+
+// Requests cancellation of an in-flight PR / MR checkout started inside the dialog.
+export function executeCancelPrCheckout(
+  get: () => ManagedWorktreesDialogState,
+  set: StoreApi<ManagedWorktreesDialogState>["setState"],
+): void {
+  const state = get();
+  if (
+    !state.prCheckingOut ||
+    !state.prCheckoutOperationId ||
+    state.prCancelling
+  ) {
+    return;
+  }
+  set({ prCancelling: true });
+  void cancelWorktreeCreation(state.prCheckoutOperationId).catch(() => {});
+}
+
+// Builds the Zustand action slice for inline local merge-back, PR/MR checkout, and safe bulk cleanup.
 export function createMergeAndBulkActions(
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
@@ -428,6 +607,9 @@ export function createMergeAndBulkActions(
   | "cancelBulkCleanup"
   | "setBulkCleanupDeleteMergedBranches"
   | "confirmBulkCleanup"
+  | "setPrCheckoutInput"
+  | "submitPrCheckout"
+  | "cancelPrCheckout"
 > {
   return {
     openMergeBack: (worktree) =>
@@ -482,7 +664,14 @@ export function createMergeAndBulkActions(
       executeResolveMergeBackConflictsWithAgent(get, set),
     requestBulkCleanup: () => {
       const state = get();
-      if (state.removing || state.merging || state.bulkCleaning) return;
+      if (
+        state.removing ||
+        state.merging ||
+        state.bulkCleaning ||
+        state.prCheckingOut
+      ) {
+        return;
+      }
       set({
         bulkCleanupConfirm: {
           deleteMergedBranches: true,
@@ -508,5 +697,11 @@ export function createMergeAndBulkActions(
     },
     confirmBulkCleanup: () =>
       executeConfirmBulkCleanup(get, set, getSessionGen, callbacks),
+    setPrCheckoutInput: (prCheckoutInput) => {
+      set({ prCheckoutInput, prCheckoutError: null });
+    },
+    submitPrCheckout: () =>
+      executeSubmitPrCheckout(get, set, getSessionGen, callbacks),
+    cancelPrCheckout: () => executeCancelPrCheckout(get, set),
   };
 }

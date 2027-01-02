@@ -58,17 +58,18 @@ use pamu_agent_runtime::{
     git::{GitCommitRequest, GitDiffScope, classify_git_push_failure},
     model::CreateThread,
     pull_requests::{
-        BranchPullRequestStatusRequest, CreateProviderPullRequestParams, CreatePullRequestOutcome,
-        CreatePullRequestRequest, GhBinaryPolicy, GhCliRunner, GitDeliveryKind,
-        GitPushBranchRequest, GitPushFailureKind, GitPushPreviewRequest, GlabBinaryPolicy,
-        GlabCliRunner, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES, PR_FAILURE_BACKOFF_BASE_MS,
-        PreparePullRequestRequest, ProviderAuthProbe, PullRequestBranchRef, PullRequestCheck,
-        PullRequestCheckGroup, PullRequestCheckLogRequest, PullRequestCheckLogUnavailableReason,
-        PullRequestCheckStatus, PullRequestChecksState, PullRequestForgeKind,
-        PullRequestLinkSource, PullRequestLinkedThreadsRequest, PullRequestMergeability,
-        PullRequestProviderFuture, PullRequestReviewDecision, PullRequestReviewThreadsRequest,
-        PullRequestReviewerState, PullRequestSnapshot, PullRequestState,
-        PullRequestUnavailableReason,
+        BranchPullRequestStatusRequest, CheckoutPullRequestThreadOptions,
+        CheckoutPullRequestWorktreeRequest, CreateProviderPullRequestParams,
+        CreatePullRequestOutcome, CreatePullRequestRequest, GhBinaryPolicy, GhCliRunner,
+        GitDeliveryKind, GitPushBranchRequest, GitPushFailureKind, GitPushPreviewRequest,
+        GlabBinaryPolicy, GlabCliRunner, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES,
+        PR_FAILURE_BACKOFF_BASE_MS, PreparePullRequestRequest, ProviderAuthProbe,
+        PullRequestBranchRef, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest,
+        PullRequestCheckLogUnavailableReason, PullRequestCheckStatus, PullRequestChecksState,
+        PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThreadsRequest,
+        PullRequestMergeability, PullRequestProviderFuture, PullRequestReviewDecision,
+        PullRequestReviewThreadsRequest, PullRequestReviewerState, PullRequestSnapshot,
+        PullRequestState, PullRequestUnavailableReason,
     },
     worktrees::ThreadWorktreeStrategy,
 };
@@ -3120,4 +3121,698 @@ async fn multi_forge_gitlab_cli_acceptance_covers_auth_port_subgroups_bridges_an
             .as_deref()
             .is_some_and(|u| u.contains("bitbucket.org/team/service/pull-requests/new"))
     );
+}
+
+/// Writes a cross-platform `core.sshCommand` wrapper routing `git fetch` to a local bare repo
+/// with optional file-triggered auth failure (`ssh_fail_auth`) and delay (`ssh_delay_marker`).
+fn configure_local_ssh_fetch_transport(work_repo: &Path, bare_repo: &Path, state_dir: &Path) {
+    let ssh_script = state_dir.join("fake-ssh.sh");
+    let body = format!(
+        "#!/bin/sh\n\
+if [ -f \"{state}/ssh_fail_auth\" ]; then\n\
+  echo \"Permission denied (publickey).\" >&2\n\
+  exit 128\n\
+fi\n\
+if [ -f \"{state}/ssh_delay_marker\" ]; then\n\
+  touch \"{state}/ssh_started\"\n\
+  sleep 15\n\
+fi\n\
+exec git-upload-pack \"{bare}\"\n",
+        state = posix_path(state_dir),
+        bare = posix_path(bare_repo),
+    );
+    write_git_hook(&ssh_script, &body);
+    let ssh_cmd = format!("sh \"{}\"", posix_path(&ssh_script));
+    run_git(work_repo, &["config", "core.sshCommand", &ssh_cmd]);
+}
+
+/// Writes a cross-platform fake `gh` CLI stub backed by Node.js/Bun for PR checkout acceptance tests.
+fn write_pr_checkout_gh_stub(state_dir: &Path) -> PathBuf {
+    fs::create_dir_all(state_dir).unwrap();
+    let script_js = state_dir.join("fake-gh-checkout.mjs");
+    let js_body = r#"import fs from "node:fs";
+import path from "node:path";
+
+const stateDir = process.env.PAMU_FAKE_GH_CHECKOUT_STATE;
+const args = process.argv.slice(2);
+
+if (args[0] === "--version") {
+  process.stdout.write("gh version 2.65.0 (2026-12-01)\n");
+  process.exit(0);
+}
+
+if (args[0] === "auth" && args[1] === "status") {
+  process.stdout.write(JSON.stringify({
+    hosts: {
+      "github.com": [{ state: "success", active: true, login: "octocat" }]
+    }
+  }));
+  process.exit(0);
+}
+
+if (args[0] === "pr" && args[1] === "view") {
+  const num = Number(args[2]);
+  if (num === 404) {
+    process.stderr.write("GraphQL: Could not resolve to a PullRequest with the number of 404.\n");
+    process.exit(1);
+  }
+  const prs = JSON.parse(fs.readFileSync(path.join(stateDir, "prs.json"), "utf8"));
+  const found = prs[String(num)];
+  if (!found) {
+    process.stderr.write(`GraphQL: Could not resolve to a PullRequest with the number of ${num}.\n`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(found));
+  process.exit(0);
+}
+
+if (args[0] === "pr" && args[1] === "list") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+
+process.stderr.write(`unexpected gh args: ${args.join(" ")}\n`);
+process.exit(1);
+"#;
+    fs::write(&script_js, js_body).unwrap();
+    let js_runtime = pamu_platform::process::find_executable_in_path("node")
+        .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+        .expect("node or bun must be installed in PATH");
+
+    #[cfg(windows)]
+    {
+        let bin = state_dir.join("gh.cmd");
+        let script = format!(
+            "@echo off\r\nset \"PAMU_FAKE_GH_CHECKOUT_STATE={}\"\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        bin
+    }
+    #[cfg(not(windows))]
+    {
+        let bin = state_dir.join("gh");
+        let script = format!(
+            "#!/bin/sh\nexport PAMU_FAKE_GH_CHECKOUT_STATE=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        write_git_hook(&bin, &script);
+        bin
+    }
+}
+
+/// Writes a cross-platform fake `glab` CLI stub backed by Node.js/Bun for MR checkout acceptance tests.
+fn write_pr_checkout_glab_stub(state_dir: &Path) -> PathBuf {
+    fs::create_dir_all(state_dir).unwrap();
+    let script_js = state_dir.join("fake-glab-checkout.mjs");
+    let js_body = r#"import fs from "node:fs";
+import path from "node:path";
+
+const stateDir = process.env.PAMU_FAKE_GLAB_CHECKOUT_STATE;
+const args = process.argv.slice(2);
+
+if (args[0] === "--version") {
+  process.stdout.write("glab version 1.53.0 (2026-12-01)\n");
+  process.exit(0);
+}
+
+if (args[0] === "auth" && args[1] === "status") {
+  process.stdout.write("gitlab.example.com\n  ✓ Logged in to gitlab.example.com as dev (config)\n");
+  process.exit(0);
+}
+
+if (args[0] === "api") {
+  const endpoint = args[args.length - 1];
+  const mrMatch = endpoint.match(/^projects\/team%2Fsub%2Fservice\/merge_requests\/(\d+)$/);
+  if (mrMatch) {
+    const iid = mrMatch[1];
+    const mrs = JSON.parse(fs.readFileSync(path.join(stateDir, "mrs.json"), "utf8"));
+    const found = mrs[iid];
+    if (!found) {
+      process.stderr.write("404 Not Found\n");
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify(found));
+    process.exit(0);
+  }
+  if (endpoint.endsWith("/approvals")) {
+    process.stdout.write(JSON.stringify({ approved: true, approved_by: [{ user: { username: "reviewer" } }] }));
+    process.exit(0);
+  }
+  if (endpoint.includes("/pipelines/") && endpoint.endsWith("/jobs")) {
+    process.stdout.write(JSON.stringify([
+      { id: 101, name: "unit-tests", stage: "test", status: "success", allow_failure: false, web_url: "https://gitlab.example.com/team/sub/service/-/jobs/101" }
+    ]));
+    process.exit(0);
+  }
+  if (endpoint.includes("/pipelines/") && endpoint.endsWith("/bridges")) {
+    process.stdout.write("[]");
+    process.exit(0);
+  }
+  if (endpoint.startsWith("projects/team%2Fsub%2Fservice/merge_requests?")) {
+    process.stdout.write("[]");
+    process.exit(0);
+  }
+}
+
+process.stderr.write(`unexpected glab args: ${args.join(" ")}\n`);
+process.exit(1);
+"#;
+    fs::write(&script_js, js_body).unwrap();
+    let js_runtime = pamu_platform::process::find_executable_in_path("node")
+        .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+        .expect("node or bun must be installed in PATH");
+
+    #[cfg(windows)]
+    {
+        let bin = state_dir.join("glab.cmd");
+        let script = format!(
+            "@echo off\r\nset \"PAMU_FAKE_GLAB_CHECKOUT_STATE={}\"\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        bin
+    }
+    #[cfg(not(windows))]
+    {
+        let bin = state_dir.join("glab");
+        let script = format!(
+            "#!/bin/sh\nexport PAMU_FAKE_GLAB_CHECKOUT_STATE=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        write_git_hook(&bin, &script);
+        bin
+    }
+}
+
+/// Counts existing `refs/pamu/pr-fetch/*` refs in `repo` (must be 0 after completion/failure/cancel).
+fn count_pr_fetch_temp_refs(repo: &Path) -> usize {
+    let out = run_git(
+        repo,
+        &["for-each-ref", "--format=%(refname)", "refs/pamu/pr-fetch"],
+    );
+    out.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// End-to-end black-box acceptance test for Ticket #282 PR / MR checkout into managed worktrees:
+/// covers GitHub `#123`, full GitHub URL fork collision (`main` -> `pamu/pr-77-<hex>`) with live
+/// branch status resolution, GitLab `!45` + nested subgroup MR URL, `.worktreeinclude` & setup
+/// discovery, auto thread<->PR/MR linking (`source = Linked`), error/auth atomic rollback, and
+/// mid-fetch cooperative cancellation + `RuntimeExitSummary.active_git_deliveries` barrier.
+#[tokio::test]
+async fn pr_and_mr_worktree_checkout_acceptance_covers_github_gitlab_collisions_rollback_and_cancellation()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let wt_root = dir.path().join("managed-worktrees");
+    fs::create_dir_all(&wt_root).unwrap();
+
+    // 1. Set up GitHub local + bare repo with `refs/pull/123/head` and `refs/pull/77/head`.
+    let gh_dir = dir.path().join("gh-repo");
+    let gh_state = dir.path().join("gh-state");
+    fs::create_dir_all(&gh_dir).unwrap();
+    fs::create_dir_all(&gh_state).unwrap();
+    let (gh_bare, gh_work) =
+        init_repo_with_bare_remote(&gh_dir, Some("git@github.com:org/repo.git"));
+    configure_local_ssh_fetch_transport(&gh_work, &gh_bare, &gh_state);
+    fs::write(gh_work.join(".worktreeinclude"), ".env.local\n").unwrap();
+    fs::write(gh_work.join(".env.local"), "SECRET_DEV=1\n").unwrap();
+    fs::create_dir_all(gh_work.join(".pamu")).unwrap();
+    fs::write(
+        gh_work.join(".pamu/worktree-setup.json"),
+        r#"{"setupCommand":"echo ready"}"#,
+    )
+    .unwrap();
+    run_git(&gh_work, &["add", ".pamu/worktree-setup.json"]);
+    run_git(&gh_work, &["commit", "-m", "chore: add worktree setup"]);
+
+    let main_sha = run_git(&gh_work, &["rev-parse", "main"]);
+    // Create PR #123 commit and push into bare repo's `refs/pull/123/head` (without keeping local branch).
+    run_git(&gh_work, &["checkout", "-b", "tmp-pr-123"]);
+    fs::write(gh_work.join("pr123.txt"), "from pr 123\n").unwrap();
+    run_git(&gh_work, &["add", "pr123.txt"]);
+    run_git(&gh_work, &["commit", "-m", "feat: pr 123"]);
+    let pr123_sha = run_git(&gh_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gh_work,
+        &["push", &posix_path(&gh_bare), "HEAD:refs/pull/123/head"],
+    );
+    // Create fork PR #77 commit (headBranch == `main`!) and push to `refs/pull/77/head`.
+    run_git(&gh_work, &["checkout", "main"]);
+    run_git(&gh_work, &["checkout", "-b", "tmp-pr-77"]);
+    fs::write(gh_work.join("fork77.txt"), "from fork pr 77\n").unwrap();
+    run_git(&gh_work, &["add", "fork77.txt"]);
+    run_git(&gh_work, &["commit", "-m", "feat: fork pr 77"]);
+    let pr77_sha = run_git(&gh_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gh_work,
+        &["push", &posix_path(&gh_bare), "HEAD:refs/pull/77/head"],
+    );
+    run_git(&gh_work, &["checkout", "main"]);
+    run_git(&gh_work, &["branch", "-D", "tmp-pr-123"]);
+    run_git(&gh_work, &["branch", "-D", "tmp-pr-77"]);
+
+    fs::write(
+        gh_state.join("prs.json"),
+        serde_json::json!({
+            "123": {
+                "number": 123,
+                "title": "Add PR checkout",
+                "url": "https://github.com/org/repo/pull/123",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "feat/pr-123",
+                "baseRefName": "main",
+                "author": { "login": "octocat" },
+                "reviewDecision": "APPROVED",
+                "mergeable": "MERGEABLE",
+                "latestReviews": [],
+                "reviewRequests": [],
+                "statusCheckRollup": [
+                    { "__typename": "CheckRun", "name": "ci/test", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/org/repo/actions/runs/1/job/2" }
+                ],
+                "updatedAt": "2026-12-04T10:00:00Z"
+            },
+            "77": {
+                "number": 77,
+                "title": "Fork PR on main branch",
+                "url": "https://github.com/org/repo/pull/77",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "main",
+                "baseRefName": "main",
+                "author": { "login": "contributor" },
+                "reviewDecision": "CHANGES_REQUESTED",
+                "mergeable": "MERGEABLE",
+                "latestReviews": [],
+                "reviewRequests": [],
+                "statusCheckRollup": [
+                    { "__typename": "CheckRun", "name": "ci/lint", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://github.com/org/repo/actions/runs/3/job/4" }
+                ],
+                "updatedAt": "2026-12-04T10:05:00Z"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 2. Set up GitLab local + bare repo with nested subgroups and `refs/merge-requests/45/head`.
+    let gl_dir = dir.path().join("gl-repo");
+    let gl_state = dir.path().join("gl-state");
+    fs::create_dir_all(&gl_dir).unwrap();
+    fs::create_dir_all(&gl_state).unwrap();
+    let (gl_bare, gl_work) =
+        init_repo_with_bare_remote(&gl_dir, Some("git@gitlab.example.com:team/sub/service.git"));
+    configure_local_ssh_fetch_transport(&gl_work, &gl_bare, &gl_state);
+    run_git(&gl_work, &["checkout", "-b", "tmp-mr-45"]);
+    fs::write(gl_work.join("mr45.txt"), "from gitlab mr 45\n").unwrap();
+    run_git(&gl_work, &["add", "mr45.txt"]);
+    run_git(&gl_work, &["commit", "-m", "feat: mr 45"]);
+    let mr45_sha = run_git(&gl_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gl_work,
+        &[
+            "push",
+            &posix_path(&gl_bare),
+            "HEAD:refs/merge-requests/45/head",
+        ],
+    );
+    run_git(&gl_work, &["checkout", "main"]);
+    run_git(&gl_work, &["branch", "-D", "tmp-mr-45"]);
+
+    fs::write(
+        gl_state.join("mrs.json"),
+        serde_json::json!({
+            "45": {
+                "iid": 45,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/45",
+                "title": "GitLab nested MR 45",
+                "state": "opened",
+                "draft": false,
+                "source_branch": "feat/gitlab-45",
+                "target_branch": "main",
+                "author": { "username": "dev" },
+                "reviewers": [],
+                "has_conflicts": false,
+                "detailed_merge_status": "mergeable",
+                "updated_at": "2026-12-04T10:10:00Z",
+                "head_pipeline": { "id": 500, "project_id": 1, "status": "success" }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 3. Boot RuntimeServices with real fake `gh` + `glab` providers and managed worktree root.
+    let gh_bin = write_pr_checkout_gh_stub(&gh_state);
+    let glab_bin = write_pr_checkout_glab_stub(&gl_state);
+    let gh_provider = Arc::new(GitHubCliProvider::new(GhBinaryPolicy::Custom(gh_bin)));
+    let gl_provider = Arc::new(GitLabCliProvider::new(GlabBinaryPolicy::Custom(glab_bin)));
+    let pr_registry = PullRequestProviderRegistry::new()
+        .with_github(gh_provider)
+        .with_gitlab(gl_provider);
+
+    let services = Arc::new(
+        pamu_agent_runtime::RuntimeBuilder::new(
+            dir.path().join("runtime.sqlite3"),
+            [WritingAgentAdapter::new("noop.txt", "ok") as Arc<dyn ProviderAdapter>],
+        )
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root.clone()])))
+        .pull_request_registry(pr_registry)
+        .build_services()
+        .unwrap(),
+    );
+    let gh_ws = services
+        .runtime
+        .register_workspace(gh_work.clone())
+        .await
+        .unwrap();
+    let gl_ws = services
+        .runtime
+        .register_workspace(gl_work.clone())
+        .await
+        .unwrap();
+
+    let thread_opts = || CheckoutPullRequestThreadOptions {
+        provider: ProviderLaunchSpec {
+            provider: "delivery-agent-fixture".into(),
+            instance_id: Some("delivery-agent-fixture".into()),
+            executable_path: None,
+            server_url: None,
+            provider_config: None,
+        },
+        instance_id: Some("delivery-agent-fixture".into()),
+        permission_mode: Some(PermissionMode::ReadOnly),
+        model_id: None,
+        reasoning_effort: None,
+    };
+
+    // 4. GitHub `#123` checkout: verifies fetch, branch preservation, `.worktreeinclude`, setup discovery,
+    // auto thread link (`source = Linked`), live PR status, and zero leftover temp fetch refs.
+    let gh_123 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(gh_123.pull_request.number, 123);
+    assert_eq!(gh_123.worktree.branch.as_deref(), Some("feat/pr-123"));
+    assert!(!gh_123.branch_renamed_on_collision);
+    assert_eq!(
+        run_git(Path::new(&gh_123.worktree.path), &["rev-parse", "HEAD"]),
+        pr123_sha
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&gh_123.worktree.path).join(".env.local")).unwrap(),
+        "SECRET_DEV=1\n"
+    );
+    assert_eq!(
+        gh_123
+            .bootstrap
+            .setup_hook
+            .as_ref()
+            .map(|h| h.command.as_str()),
+        Some("echo ready")
+    );
+    let thread_123 = gh_123.thread.as_ref().expect("auto-created thread");
+    let link_123 = gh_123.thread_link.as_ref().expect("auto-created link");
+    assert_eq!(link_123.source, PullRequestLinkSource::Linked);
+    assert_eq!(link_123.pr_number, 123);
+    let linked_threads_123 = services
+        .pull_requests
+        .list_pull_request_linked_threads(PullRequestLinkedThreadsRequest {
+            workspace_id: Some(gh_ws.id),
+            host: "github.com".into(),
+            repository_key: "org/repo".into(),
+            pr_number: 123,
+        })
+        .await
+        .unwrap();
+    assert_eq!(linked_threads_123.len(), 1);
+    assert_eq!(linked_threads_123[0].thread_id, thread_123.id);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 5. Fork PR #77 via full GitHub URL whose head branch is `main` (collides with local `main`):
+    // allocates `pamu/pr-77-<hex>`, keeps local `main` intact, and live PR status resolves PR #77!
+    let gh_77 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "https://github.com/org/repo/pull/77/files".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(gh_77.branch_renamed_on_collision);
+    let gh_77_branch = gh_77.worktree.branch.as_deref().unwrap_or("");
+    assert!(
+        gh_77_branch.starts_with("pamu/pr-77-"),
+        "expected collision-free pamu/pr-77-<hex>, got {gh_77_branch}"
+    );
+    assert_eq!(
+        run_git(Path::new(&gh_77.worktree.path), &["rev-parse", "HEAD"]),
+        pr77_sha
+    );
+    assert_eq!(
+        run_git(&gh_work, &["rev-parse", "main"]),
+        main_sha,
+        "local main must never be clobbered by fork PR checkout"
+    );
+    let live_77 = services
+        .pull_requests
+        .get_branch_pull_request(BranchPullRequestStatusRequest {
+            workspace_id: gh_ws.id,
+            worktree_path: Some(gh_77.worktree.path.clone()),
+            thread_id: gh_77.thread.as_ref().map(|t| t.id),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert!(live_77.available);
+    let live_77_pr = live_77
+        .pull_request
+        .expect("renamed fork branch must still resolve PR #77 via branch.<name>.pamu-pr-ref");
+    assert_eq!(live_77_pr.number, 77);
+    assert_eq!(live_77_pr.checks_state, PullRequestChecksState::Failing);
+    assert_eq!(
+        live_77_pr.review_decision,
+        PullRequestReviewDecision::ChangesRequested
+    );
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 6. GitLab `!45` + full nested-subgroup MR URL checkout (`refs/merge-requests/45/head`).
+    let gl_45 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gl_ws.id,
+                reference: "!45".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(gl_45.pull_request.forge_kind, PullRequestForgeKind::GitLab);
+    assert_eq!(gl_45.worktree.branch.as_deref(), Some("feat/gitlab-45"));
+    assert!(!gl_45.branch_renamed_on_collision);
+    assert_eq!(
+        run_git(Path::new(&gl_45.worktree.path), &["rev-parse", "HEAD"]),
+        mr45_sha
+    );
+    assert_eq!(
+        gl_45.thread_link.as_ref().unwrap().source,
+        PullRequestLinkSource::Linked
+    );
+
+    // Second checkout of the same MR via full nested-subgroup URL collides on `feat/gitlab-45`
+    // and allocates `pamu/mr-45-<hex>`.
+    let gl_45_url = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gl_ws.id,
+                reference: "https://gitlab.example.com/team/sub/service/-/merge_requests/45".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(gl_45_url.branch_renamed_on_collision);
+    assert!(
+        gl_45_url
+            .worktree
+            .branch
+            .as_deref()
+            .is_some_and(|b| b.starts_with("pamu/mr-45-"))
+    );
+    assert_eq!(count_pr_fetch_temp_refs(&gl_work), 0);
+
+    // 7. Error & rollback matrix: invalid ref, repo mismatch, 404, and git fetch auth failure
+    // leave zero extra directories in managed worktree root and zero temp fetch refs.
+    let wt_entries_before = fs::read_dir(&wt_root).unwrap().count();
+    let invalid_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "not-a-valid-pr".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        invalid_err.code(),
+        CommandFailureCode::PullRequestInvalidReference
+    );
+
+    let mismatch_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "https://github.com/other-org/other-repo/pull/123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mismatch_err.code(),
+        CommandFailureCode::PullRequestRepositoryMismatch
+    );
+
+    let not_found_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#404".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        not_found_err.code(),
+        CommandFailureCode::PullRequestNotFound
+    );
+
+    fs::write(gh_state.join("ssh_fail_auth"), "1").unwrap();
+    let auth_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    fs::remove_file(gh_state.join("ssh_fail_auth")).unwrap();
+    assert_eq!(auth_err.code(), CommandFailureCode::GitPushAuthFailed);
+    assert_eq!(fs::read_dir(&wt_root).unwrap().count(), wt_entries_before);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 8. Mid-fetch cooperative cancellation + `RuntimeExitSummary.active_git_deliveries` barrier.
+    fs::write(gh_state.join("ssh_delay_marker"), "1").unwrap();
+    let cancel_op_id = Uuid::new_v4();
+    let services_clone = Arc::clone(&services);
+    let cancel_task = tokio::spawn(async move {
+        services_clone
+            .pull_requests
+            .checkout_pull_request_worktree(
+                &services_clone.worktrees,
+                CheckoutPullRequestWorktreeRequest {
+                    workspace_id: gh_ws.id,
+                    reference: "#123".into(),
+                    operation_id: Some(cancel_op_id),
+                    branch_name: None,
+                    thread: None,
+                },
+            )
+            .await
+    });
+
+    let started_marker = gh_state.join("ssh_started");
+    let wait_deadline = Instant::now() + Duration::from_secs(10);
+    while !started_marker.exists() && Instant::now() < wait_deadline {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        started_marker.exists(),
+        "fake ssh fetch process must start before cancellation"
+    );
+
+    let exit_summary = services.runtime.exit_summary().await;
+    let cancel_op_str = cancel_op_id.to_string();
+    assert!(
+        exit_summary.active_git_deliveries.iter().any(|item| {
+            item.operation_id == cancel_op_str && item.kind == GitDeliveryKind::CheckoutPullRequest
+        }),
+        "in-flight PR checkout fetch must appear in RuntimeExitSummary.active_git_deliveries"
+    );
+    assert!(
+        exit_summary
+            .active_worktree_creations
+            .iter()
+            .any(|item| item.operation_id == cancel_op_id),
+        "in-flight PR checkout must appear in active_worktree_creations"
+    );
+
+    assert!(services.worktrees.cancel_creation(cancel_op_id));
+    let cancel_result = tokio::time::timeout(Duration::from_secs(10), cancel_task)
+        .await
+        .expect("cancelled checkout must finish promptly")
+        .unwrap()
+        .expect_err("cancelled checkout must return WorktreeCreateCancelled");
+    fs::remove_file(gh_state.join("ssh_delay_marker")).unwrap();
+    assert_eq!(
+        cancel_result.code(),
+        CommandFailureCode::WorktreeCreateCancelled
+    );
+    let after_cancel_summary = services.runtime.exit_summary().await;
+    assert!(after_cancel_summary.active_git_deliveries.is_empty());
+    assert!(after_cancel_summary.active_worktree_creations.is_empty());
+    assert_eq!(fs::read_dir(&wt_root).unwrap().count(), wt_entries_before);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
 }

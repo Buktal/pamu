@@ -612,6 +612,12 @@ pub enum PullRequestError {
     HeadEqualsBase,
     #[error("Pull request title cannot be empty")]
     EmptyTitle,
+    #[error("Pull request or merge request reference is invalid")]
+    InvalidReference,
+    #[error("Pull request or merge request was not found on the remote host")]
+    NotFound,
+    #[error("Pull request or merge request URL does not match any Git remote in this workspace")]
+    RepositoryMismatch,
     #[error("Pull request provider command timed out: {0}")]
     Timeout(String),
     #[error("Pull request provider command failed: {0}")]
@@ -631,6 +637,9 @@ impl PullRequestError {
             Self::BranchNotPushed => CommandFailureCode::PullRequestBranchNotPushed,
             Self::HeadEqualsBase => CommandFailureCode::PullRequestHeadEqualsBase,
             Self::EmptyTitle => CommandFailureCode::PullRequestEmptyTitle,
+            Self::InvalidReference => CommandFailureCode::PullRequestInvalidReference,
+            Self::NotFound => CommandFailureCode::PullRequestNotFound,
+            Self::RepositoryMismatch => CommandFailureCode::PullRequestRepositoryMismatch,
             Self::Timeout(_) => CommandFailureCode::PullRequestTimeout,
             Self::CommandFailed(_) => CommandFailureCode::PullRequestCommandFailed,
         }
@@ -648,6 +657,11 @@ impl PullRequestError {
             Self::BranchNotPushed => "Branch must be pushed before creating a pull request",
             Self::HeadEqualsBase => "Pull request head branch cannot match base branch",
             Self::EmptyTitle => "Pull request title cannot be empty",
+            Self::InvalidReference => "Pull request or merge request reference is invalid",
+            Self::NotFound => "Pull request or merge request was not found on the remote host",
+            Self::RepositoryMismatch => {
+                "Pull request or merge request URL does not match this workspace's Git remotes"
+            }
             Self::Timeout(_) => "Pull request command timed out",
             Self::CommandFailed(_) => "Pull request command failed",
         }

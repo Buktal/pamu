@@ -535,7 +535,7 @@ impl ManagedWorktreeService {
     }
 
     /// Reserves a fresh `<active_root>/<8-hex>/<repoName>` bucket directory and computes its execution path.
-    async fn allocate_creation_paths(
+    pub(super) async fn allocate_creation_paths(
         &self,
         active_root: &Path,
         source: &SourceRepo,
@@ -579,7 +579,7 @@ impl ManagedWorktreeService {
 
     /// Runs `.worktreeinclude` copy and setup hook discovery lock-free, then probes dirty status
     /// under shared `read_common_dir` so concurrent `git config` writes cannot race on Windows NTFS.
-    async fn bootstrap_and_probe_worktree(
+    pub(super) async fn bootstrap_and_probe_worktree(
         &self,
         workspace_id: Uuid,
         source: &SourceRepo,

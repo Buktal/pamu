@@ -3,11 +3,14 @@
 //! cache with failure backoff, active delivery exit registry, and `PullRequestService`.
 
 pub mod cache;
+mod checkout;
+mod checkout_status;
 pub mod checks;
 pub mod github;
 pub mod gitlab;
 mod prepare;
 pub mod provider;
+pub mod reference;
 mod router;
 mod service;
 mod support;
@@ -48,16 +51,22 @@ pub use provider::{
     CreateProviderPullRequestParams, ProviderAuthProbe, PullRequestProvider,
     PullRequestProviderFuture, PullRequestProviderRegistry,
 };
+pub use reference::{
+    MAX_PR_REFERENCE_CHARS, ParsedPullRequestRef, PullRequestRefForgeHint,
+    parse_pull_request_reference,
+};
 pub use service::{PullRequestClock, PullRequestService};
 pub use types::{
-    BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
-    CreatePullRequestRequest, CreatePullRequestResult, GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS,
-    GITLAB_MAX_CHILD_PIPELINES, GITLAB_PIPELINE_FETCH_CONCURRENCY, GLAB_CLI_MAX_CONCURRENCY,
-    GLAB_CLI_TIMEOUT_MS, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PR_CHECK_LOG_MAX_BYTES,
-    PR_CHECK_LOG_MAX_LINES, PR_REVIEW_COMMENTS_PER_THREAD_MAX, PR_REVIEW_THREADS_MAX_ITEMS,
-    PreparePullRequestRequest, PreparePullRequestResult, PullRequestCheck, PullRequestCheckGroup,
-    PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason,
-    PullRequestCheckStatus, PullRequestChecksState, PullRequestLinkSource, PullRequestLinkedThread,
+    BranchPullRequestStatus, BranchPullRequestStatusRequest, CheckoutPullRequestThreadOptions,
+    CheckoutPullRequestWorktreeRequest, CheckoutPullRequestWorktreeResult,
+    CreatePullRequestOutcome, CreatePullRequestRequest, CreatePullRequestResult,
+    GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, GITLAB_MAX_CHILD_PIPELINES,
+    GITLAB_PIPELINE_FETCH_CONCURRENCY, GLAB_CLI_MAX_CONCURRENCY, GLAB_CLI_TIMEOUT_MS,
+    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES,
+    PR_REVIEW_COMMENTS_PER_THREAD_MAX, PR_REVIEW_THREADS_MAX_ITEMS, PreparePullRequestRequest,
+    PreparePullRequestResult, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest,
+    PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason, PullRequestCheckStatus,
+    PullRequestChecksState, PullRequestLinkSource, PullRequestLinkedThread,
     PullRequestLinkedThreadsRequest, PullRequestMergeability, PullRequestReviewComment,
     PullRequestReviewDecision, PullRequestReviewThread, PullRequestReviewThreadsRequest,
     PullRequestReviewThreadsResult, PullRequestReviewer, PullRequestReviewerState,

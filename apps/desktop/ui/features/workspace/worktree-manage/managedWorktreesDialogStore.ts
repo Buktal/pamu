@@ -81,6 +81,11 @@ export interface ManagedWorktreesDialogState {
   bulkCleanupConfirm: BulkCleanupConfirmState | null;
   bulkCleaning: boolean;
   togglingAutoRun: boolean;
+  prCheckoutInput: string;
+  prCheckoutOperationId: string | null;
+  prCheckingOut: boolean;
+  prCancelling: boolean;
+  prCheckoutError: string | null;
   openDialog: (workspaceId: string) => Promise<void>;
   closeDialog: () => void;
   reload: () => Promise<void>;
@@ -101,6 +106,9 @@ export interface ManagedWorktreesDialogState {
   cancelBulkCleanup: () => void;
   setBulkCleanupDeleteMergedBranches: (checked: boolean) => void;
   confirmBulkCleanup: () => Promise<boolean>;
+  setPrCheckoutInput: (value: string) => void;
+  submitPrCheckout: () => Promise<boolean>;
+  cancelPrCheckout: () => void;
   toggleAutoRunWorktreeSetup: (next: boolean) => Promise<boolean>;
   reset: () => void;
 }
@@ -166,6 +174,11 @@ function createIdleDialogSlice(): Pick<
   | "bulkCleanupConfirm"
   | "bulkCleaning"
   | "togglingAutoRun"
+  | "prCheckoutInput"
+  | "prCheckoutOperationId"
+  | "prCheckingOut"
+  | "prCancelling"
+  | "prCheckoutError"
 > {
   return {
     open: false,
@@ -183,6 +196,11 @@ function createIdleDialogSlice(): Pick<
     bulkCleanupConfirm: null,
     bulkCleaning: false,
     togglingAutoRun: false,
+    prCheckoutInput: "",
+    prCheckoutOperationId: null,
+    prCheckingOut: false,
+    prCancelling: false,
+    prCheckoutError: null,
   };
 }
 
@@ -545,14 +563,15 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
       await get().reload();
     },
 
-    // Closes the dialog unless a removal, prune, merge-back, or bulk-cleanup operation is actively running.
+    // Closes the dialog unless a removal, prune, merge-back, bulk-cleanup, or PR checkout operation is running.
     closeDialog: () => {
       const state = get();
       if (
         state.removing ||
         state.pruningPath !== null ||
         state.merging ||
-        state.bulkCleaning
+        state.bulkCleaning ||
+        state.prCheckingOut
       ) {
         return;
       }
