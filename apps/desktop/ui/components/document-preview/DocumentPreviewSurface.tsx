@@ -10,6 +10,7 @@ import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSpinner } from "@/components/Spinner";
 import {
+  buildDocumentPreviewResetKeys,
   type DocumentPreviewKind,
   decodeBase64ToBytes,
 } from "./documentPreviewModel";
@@ -95,11 +96,15 @@ export function DocumentPreviewSurface({
     );
   }
 
-  const resetKey = `${documentKind}:${relativePath ?? fileName}:${dataBase64.length}`;
+  const resetKeys = buildDocumentPreviewResetKeys(
+    documentKind,
+    relativePath ?? fileName,
+    decoded.bytes,
+  );
 
   return (
     <ErrorBoundary
-      resetKeys={[resetKey]}
+      resetKeys={[...resetKeys]}
       fallbackRender={({ error }) => (
         <DocumentPreviewFallback
           description={error instanceof Error ? error.message : String(error)}

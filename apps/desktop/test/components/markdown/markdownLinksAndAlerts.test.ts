@@ -21,13 +21,16 @@ import {
   resolveWorkspaceLinkEntry,
 } from "@/components/markdown/links";
 import {
+  clearWorkspaceMarkdownImageCache,
   getWorkspaceImageCacheSize,
+  invalidateWorkspaceMarkdownImages,
   loadWorkspaceMarkdownImageDataUrl,
   MAX_WORKSPACE_IMAGE_CACHE,
 } from "@/components/markdown/MarkdownExternalImageCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { resolveToolPrimaryWorkspaceTarget } from "@/features/threads/turn/tool-detail";
 import type { ToolCallTurnItem } from "@/features/threads/turn/turnWorkModel";
+import { refreshWorkspaceFiles } from "@/features/workspace/file-preview/workspaceFileSync";
 import { useLayoutStore, useWorkbenchSyncStore } from "@/state";
 
 const WORKSPACE_CTX: MarkdownWorkspaceContextValue = {
@@ -360,5 +363,91 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
       await loadWorkspaceMarkdownImageDataUrl(imgCtx, `assets/img-${i}.png`);
     }
     expect(getWorkspaceImageCacheSize()).toBe(MAX_WORKSPACE_IMAGE_CACHE);
+  });
+
+  test("never caches failed local image reads and invalidates cached images on workspace file changes", async () => {
+    clearWorkspaceMarkdownImageCache();
+    let payloadByPath: Record<string, string | null> = {
+      "assets/chart.png": null,
+      "other/logo.png": "TE9HTw==",
+    };
+    let readCount = 0;
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) => {
+          readCount += 1;
+          const b64 = payloadByPath[relativePath];
+          if (!b64) {
+            throw new Error("not found");
+          }
+          return {
+            kind: "image",
+            relativePath,
+            mimeType: "image/png",
+            byteLength: 4,
+            dataBase64: b64,
+          };
+        },
+      },
+    });
+
+    const ctx: MarkdownWorkspaceContextValue = {
+      ...WORKSPACE_CTX,
+      rootKey: "ws-img-inv::main",
+    };
+
+    // Failed load must return null without poisoning the cache.
+    expect(
+      await loadWorkspaceMarkdownImageDataUrl(ctx, "assets/chart.png"),
+    ).toBeNull();
+    expect(getWorkspaceImageCacheSize()).toBe(0);
+
+    // Once the file appears, a fresh read succeeds and caches the data URL.
+    payloadByPath = {
+      ...payloadByPath,
+      "assets/chart.png": "VjE=",
+    };
+    expect(
+      await loadWorkspaceMarkdownImageDataUrl(ctx, "assets/chart.png"),
+    ).toBe("data:image/png;base64,VjE=");
+    expect(await loadWorkspaceMarkdownImageDataUrl(ctx, "other/logo.png")).toBe(
+      "data:image/png;base64,TE9HTw==",
+    );
+    const readsAfterInitial = readCount;
+
+    // Cached reads hit LRU without invoking transport.
+    expect(
+      await loadWorkspaceMarkdownImageDataUrl(ctx, "assets/chart.png"),
+    ).toBe("data:image/png;base64,VjE=");
+    expect(readCount).toBe(readsAfterInitial);
+
+    // Scoped directory refresh invalidates only `assets/*`, preserving `other/logo.png`.
+    payloadByPath = {
+      ...payloadByPath,
+      "assets/chart.png": "VjI=",
+    };
+    refreshWorkspaceFiles(ctx.rootKey, ["assets"]);
+    expect(await loadWorkspaceMarkdownImageDataUrl(ctx, "other/logo.png")).toBe(
+      "data:image/png;base64,TE9HTw==",
+    );
+    expect(readCount).toBe(readsAfterInitial);
+    expect(
+      await loadWorkspaceMarkdownImageDataUrl(ctx, "assets/chart.png"),
+    ).toBe("data:image/png;base64,VjI=");
+    expect(readCount).toBe(readsAfterInitial + 1);
+
+    // Full root invalidation clears all cached entries for that root.
+    invalidateWorkspaceMarkdownImages(ctx.rootKey);
+    expect(getWorkspaceImageCacheSize()).toBe(0);
+  });
+
+  test("renders read-only .git/<file> Markdown links and inline code paths", () => {
+    const html = renderMarkdown(
+      "Inspect [.git/config](.git/config) and `.git/hooks/pre-commit`, while [.git](.git) stays blocked.",
+      WORKSPACE_CTX,
+    );
+    expect(html).toContain('data-workspace-ref=".git/config"');
+    expect(html).toContain('data-workspace-ref=".git/hooks/pre-commit"');
+    expect(html).toContain('data-markdown-blocked-link=""');
   });
 });

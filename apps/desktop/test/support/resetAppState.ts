@@ -9,6 +9,7 @@ import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
 import { clearDocumentAttachmentPreviewCache } from "@/components/document-preview/documentPreviewModel";
 import { clearCodeHighlightCache } from "@/components/markdown/code/shikiHighlighter";
+import { clearWorkspaceMarkdownImageCache } from "@/components/markdown/MarkdownExternalImageCard";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
   createInitialUpdateState,
@@ -206,6 +207,7 @@ export function resetAppStateForTests(): void {
   clearTurnAttachmentPreviewCache();
   clearDocumentAttachmentPreviewCache();
   clearCodeHighlightCache();
+  clearWorkspaceMarkdownImageCache();
   clearAllBrowserSessionState();
   disposeDiffWorkerPool();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
