@@ -5983,6 +5983,91 @@ fn list_archived_threads_and_ids_normalize_windows_roots_and_include_path_matche
         store.list_archived_thread_ids(&unassigned_query).unwrap(),
         vec![t_unassigned_win, t_unassigned_slash, t_unassigned_mixed]
     );
+
+    // WSL2 UNC casing and Windows verbatim prefixes collapse to the same archive root key.
+    let wsl_ws_id = Uuid::new_v4();
+    let t_wsl_bound = Uuid::new_v4();
+    let t_wsl_verbatim = Uuid::new_v4();
+    let t_wsl_case = Uuid::new_v4();
+    let t_verbatim_drive = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1000, 1000, 1000)",
+            params![
+                wsl_ws_id,
+                r"\\wsl.localhost\Ubuntu\home\dev\Repo",
+                "//wsl.localhost/ubuntu/home/dev/repo",
+                "WSL Repo"
+            ],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', ?4, 'read_only', ?5, ?5, ?5)",
+            )
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_bound,
+                Some(wsl_ws_id),
+                r"\\wsl.localhost\Ubuntu\home\dev\Repo",
+                "WSL Bound",
+                9500_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_verbatim,
+                None::<Uuid>,
+                r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\Repo\",
+                "WSL Verbatim Orphan",
+                9400_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_case,
+                None::<Uuid>,
+                r"\\wsl.localhost\ubuntu\home\dev\repo",
+                "WSL Case Orphan",
+                9300_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_verbatim_drive,
+                None::<Uuid>,
+                r"\\?\C:\Repos\Alpha",
+                "Verbatim Drive Orphan",
+                8950_i64
+            ])
+            .unwrap();
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    let wsl_query = ArchivedThreadsQuery {
+        workspace_id: Some(wsl_ws_id),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_archived_thread_ids(&wsl_query).unwrap(),
+        vec![t_wsl_bound, t_wsl_verbatim, t_wsl_case]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_query).unwrap(),
+        vec![
+            t_bound,
+            t_verbatim_drive,
+            t_orphan_ws_slash,
+            t_orphan_ws_upper
+        ]
+    );
 }
 
 /// Verifies `threads` baseline v1 exposes `origin`, `mcp_caller_label`, and `mcp_parent_thread_id`

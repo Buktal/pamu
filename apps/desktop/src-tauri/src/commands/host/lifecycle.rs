@@ -55,7 +55,7 @@ pub fn shell_confirm_exit(
     host: State<'_, DesktopHost>,
     prompt_id: u64,
 ) -> HostResult<()> {
-    if !host.exit.is_prompting() || !host.exit.try_confirm_prompt(prompt_id) {
+    if !host.exit.try_confirm_prompt(prompt_id) {
         return Ok(());
     }
     exit::execute_shutdown_confirmed(main.app_handle().clone());
