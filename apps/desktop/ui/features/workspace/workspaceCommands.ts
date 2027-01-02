@@ -211,23 +211,44 @@ async function purgeThreadRendererState(threadId: string): Promise<void> {
   useDraftStore.getState().clearThreadEphemeralState(threadId);
 }
 
-// Purges renderer caches for a single removed/archived thread and advances active selection to the next fallback thread.
-async function purgeThreadAndSelectFallback(
-  thread: Thread,
+// Purges renderer caches for one or more removed/archived threads and advances active selection past all of them.
+async function purgeThreadsAndSelectFallback(
+  removedThreads: readonly Thread[],
   queryClient: QueryClient,
 ): Promise<void> {
-  await purgeThreadRendererState(thread.id);
+  for (const thread of removedThreads) {
+    await purgeThreadRendererState(thread.id);
+  }
   const nav = useNavigationStore.getState();
-  if (nav.activeThreadId !== thread.id) return;
+  if (nav.activeThreadId === null) return;
+  const activeRemoved = removedThreads.find(
+    (thread) => thread.id === nav.activeThreadId,
+  );
+  if (!activeRemoved) return;
 
-  const currentThreads =
-    queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY) ?? [];
-  const fallback = selectNextActiveThreadAfterRemoval(currentThreads, thread);
+  const removedIdSet = new Set(removedThreads.map((thread) => thread.id));
+  const survivingThreads = (
+    queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY) ?? []
+  ).filter(
+    (thread) => thread.id === activeRemoved.id || !removedIdSet.has(thread.id),
+  );
+  const fallback = selectNextActiveThreadAfterRemoval(
+    survivingThreads,
+    activeRemoved,
+  );
   if (fallback.nextThreadId !== null) {
     nav.selectThread(fallback.nextThreadId, fallback.workspaceId);
   } else {
     nav.startNewThread(fallback.workspaceId);
   }
+}
+
+// Purges renderer caches for a single removed/archived thread and advances active selection to the next fallback thread.
+async function purgeThreadAndSelectFallback(
+  thread: Thread,
+  queryClient: QueryClient,
+): Promise<void> {
+  await purgeThreadsAndSelectFallback([thread], queryClient);
 }
 
 // Invalidates all workspace, active-thread, archived-thread, queries in parallel.
@@ -537,6 +558,131 @@ export async function deleteArchivedWorkspaceThreads(
     await invalidateWorkspaceThreadQueries(queryClient);
     return result;
   });
+}
+
+// Executes a batch of per-item workspace mutations under one shared busy scope and unified error toast.
+async function runBatchThreadMutation<TItem, TResult>(
+  items: readonly TItem[],
+  getId: (item: TItem) => string,
+  fallbackErrorKey: NoticeErrorKey,
+  mutate: (item: TItem) => Promise<TResult>,
+): Promise<{ succeeded: TResult[]; failedIds: string[] }> {
+  const store = useWorkspaceCommandStore.getState();
+  store.beginCommand();
+  const seen = new Set<string>();
+  const succeeded: TResult[] = [];
+  const failedIds: string[] = [];
+  let firstError: unknown = null;
+  try {
+    for (const item of items) {
+      const id = getId(item);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      try {
+        succeeded.push(await mutate(item));
+      } catch (error) {
+        failedIds.push(id);
+        if (firstError === null) firstError = error;
+      }
+    }
+    if (firstError !== null) {
+      appToast.errorFromUnknown(firstError, fallbackErrorKey);
+    }
+    return { succeeded, failedIds };
+  } finally {
+    store.endCommand();
+  }
+}
+
+// Pins or unpins a batch of active threads with a single query invalidation.
+export async function setWorkspaceThreadsPinnedBatch(
+  threadIds: readonly string[],
+  pinned: boolean,
+  deps?: WorkspaceCommandOptions,
+): Promise<{ succeededIds: string[]; failedIds: string[] }> {
+  const queryClient = resolveQueryClient(deps);
+  const { succeeded, failedIds } = await runBatchThreadMutation(
+    threadIds,
+    (id) => id,
+    "errors.pinThreadFailed",
+    async (threadId) => {
+      await setThreadPinned({ threadId, pinned });
+      return threadId;
+    },
+  );
+  if (succeeded.length > 0) {
+    await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+  }
+  return { succeededIds: succeeded, failedIds };
+}
+
+// Archives a batch of idle threads, purges caches once, advances active selection, and refreshes queries.
+export async function archiveWorkspaceThreadsBatch(
+  threads: readonly Thread[],
+  deps?: WorkspaceCommandOptions,
+): Promise<{ archivedThreads: Thread[]; failedIds: string[] }> {
+  const queryClient = resolveQueryClient(deps);
+  const { succeeded, failedIds } = await runBatchThreadMutation(
+    threads,
+    (thread) => thread.id,
+    "errors.archiveThreadFailed",
+    (thread) => archiveThread(thread.id),
+  );
+  if (succeeded.length > 0) {
+    await purgeThreadsAndSelectFallback(succeeded, queryClient);
+    await invalidateWorkspaceThreadQueries(queryClient);
+  }
+  return { archivedThreads: succeeded, failedIds };
+}
+
+// Restores a batch of archived threads back to active workspace lists in one refresh cycle.
+export async function restoreWorkspaceThreadsBatch(
+  threadIds: readonly string[],
+  deps?: WorkspaceCommandOptions,
+): Promise<{ restoredIds: string[]; failedIds: string[] }> {
+  const queryClient = resolveQueryClient(deps);
+  const { succeeded, failedIds } = await runBatchThreadMutation(
+    threadIds,
+    (id) => id,
+    "errors.restoreThreadFailed",
+    async (threadId) => {
+      const restored = await restoreThread(threadId);
+      return restored.id;
+    },
+  );
+  if (succeeded.length > 0) {
+    await invalidateWorkspaceThreadQueries(queryClient);
+    const activeThreadId = useNavigationStore.getState().activeThreadId;
+    if (activeThreadId !== null && succeeded.includes(activeThreadId)) {
+      await threadProjectionStore.getState().syncActiveThreadSnapshot();
+    }
+  }
+  return { restoredIds: succeeded, failedIds };
+}
+
+// Permanently deletes a batch of active threads via `deleteThread` cascading cleanup and refreshes once.
+export async function deleteWorkspaceThreadsBatch(
+  threads: readonly Thread[],
+  deps?: WorkspaceCommandOptions,
+): Promise<{ deletedIds: string[]; failedIds: string[] }> {
+  const queryClient = resolveQueryClient(deps);
+  const { succeeded, failedIds } = await runBatchThreadMutation(
+    threads,
+    (thread) => thread.id,
+    "errors.deleteThreadFailed",
+    async (thread) => {
+      await deleteThread(thread.id);
+      return thread;
+    },
+  );
+  if (succeeded.length > 0) {
+    await purgeThreadsAndSelectFallback(succeeded, queryClient);
+    await invalidateWorkspaceThreadQueries(queryClient);
+  }
+  return {
+    deletedIds: succeeded.map((thread) => thread.id),
+    failedIds,
+  };
 }
 
 // Re-checks workspace availability, Git branch state, thread lists from the host.

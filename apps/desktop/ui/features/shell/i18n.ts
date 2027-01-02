@@ -117,6 +117,18 @@ export const shellLocale = defineLocaleBundle({
       notifyFailedBody: "对话「{{title}}」执行失败，请查看详情。",
       notifyJumpAction: "查看对话",
       showMoreThreads: "显示更多（剩余 {{count}} 条）",
+      attentionFilter: "待处理/未读",
+      attentionEmptyTitle: "暂无待处理或未读对话",
+      attentionEmptyReset: "显示全部对话",
+      batchActionsRegion: "对话批量操作",
+      batchSelectedCount: "已选 {{count}} 项",
+      batchClearSelection: "取消选择",
+      batchMarkRead: "标记已读",
+      batchMarkReadEmpty: "所选对话均已读",
+      batchArchivedToast_one: "已归档 {{count}} 个对话",
+      batchArchivedToast_other: "已归档 {{count}} 个对话",
+      batchDeleteTargetTitle_one: "已选择的 {{count}} 个对话",
+      batchDeleteTargetTitle_other: "已选择的 {{count}} 个对话",
       renameInputLabel: "重命名对话",
       renameEmptyError: "对话标题不能为空",
       renameTooLongError: "对话标题不能超过 {{max}} 个字符",
@@ -331,10 +343,23 @@ export const shellLocale = defineLocaleBundle({
       title: "永久删除所选归档对话？",
       description:
         "将从 Pamu 永久删除所选归档对话，不影响外部对话历史。此操作不可撤销。",
+      activeTitle: "永久删除所选对话？",
+      activeDescription:
+        "将从 Pamu 永久删除所选对话，不影响外部对话历史。此操作不可撤销。",
       archivedChatsCount_one: "共 {{count}} 个归档对话",
       archivedChatsCount_other: "共 {{count}} 个归档对话",
+      activeChatsCount_one: "共 {{count}} 个对话",
+      activeChatsCount_other: "共 {{count}} 个对话",
       summaryTurnsCount_one: "{{count}} 条回复",
       summaryTurnsCount_other: "{{count}} 条回复",
+      activeTurnsWarning_one:
+        "包含 {{count}} 个正在运行的任务，删除前将先停止。",
+      activeTurnsWarning_other:
+        "包含 {{count}} 个正在运行的任务，删除前将先停止。",
+      pendingInteractionsWarning_one:
+        "同时关闭 {{count}} 项待处理的审批或问答请求。",
+      pendingInteractionsWarning_other:
+        "同时关闭 {{count}} 项待处理的审批或问答请求。",
       confirm: "永久删除（{{count}}）",
     },
     workspaceRemove: {
@@ -460,6 +485,18 @@ export const shellLocale = defineLocaleBundle({
       notifyFailedBody: 'Chat "{{title}}" failed. Open to inspect details.',
       notifyJumpAction: "Open chat",
       showMoreThreads: "Show more ({{count}} remaining)",
+      attentionFilter: "Pending / Unread",
+      attentionEmptyTitle: "No pending or unread chats",
+      attentionEmptyReset: "Show all chats",
+      batchActionsRegion: "Batch chat actions",
+      batchSelectedCount: "{{count}} selected",
+      batchClearSelection: "Clear selection",
+      batchMarkRead: "Mark as read",
+      batchMarkReadEmpty: "No unread chats selected",
+      batchArchivedToast_one: "Archived {{count}} chat",
+      batchArchivedToast_other: "Archived {{count}} chats",
+      batchDeleteTargetTitle_one: "{{count}} selected chat",
+      batchDeleteTargetTitle_other: "{{count}} selected chats",
       renameInputLabel: "Rename chat",
       renameEmptyError: "Title cannot be empty",
       renameTooLongError: "Title cannot exceed {{max}} characters",
@@ -687,10 +724,23 @@ export const shellLocale = defineLocaleBundle({
       title: "Permanently delete archived chats?",
       description:
         "Permanently deletes the selected archived chats from Pamu without affecting external chat history. This cannot be undone.",
+      activeTitle: "Permanently delete selected chats?",
+      activeDescription:
+        "Permanently deletes the selected chats from Pamu without affecting external chat history. This cannot be undone.",
       archivedChatsCount_one: "{{count}} archived chat",
       archivedChatsCount_other: "{{count}} archived chats",
+      activeChatsCount_one: "{{count}} chat",
+      activeChatsCount_other: "{{count}} chats",
       summaryTurnsCount_one: "{{count}} reply",
       summaryTurnsCount_other: "{{count}} replies",
+      activeTurnsWarning_one:
+        "Includes {{count}} active task that will be stopped before deletion.",
+      activeTurnsWarning_other:
+        "Includes {{count}} active tasks that will be stopped before deletion.",
+      pendingInteractionsWarning_one:
+        "{{count}} pending approval or question request will also be closed.",
+      pendingInteractionsWarning_other:
+        "{{count}} pending approval or question requests will also be closed.",
       confirm: "Delete permanently ({{count}})",
     },
     workspaceRemove: {

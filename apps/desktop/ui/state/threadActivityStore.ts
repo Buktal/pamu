@@ -54,6 +54,7 @@ export interface ThreadActivityStoreState {
     hasPending: boolean,
   ) => ThreadActivitySnapshotOutcome;
   markThreadViewed: (threadId: string) => void;
+  markThreadsViewed: (threadIds: readonly string[]) => void;
   clearThreadActivity: (threadId: string) => void;
 }
 
@@ -304,6 +305,26 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
           threadId,
         ),
       );
+    },
+
+    markThreadsViewed: (threadIds) => {
+      if (threadIds.length === 0) return;
+      const state = get();
+      const targetIds = new Set<string>();
+      for (const threadId of threadIds) {
+        if (state.unreadOutcomeByThreadId[threadId]) {
+          targetIds.add(threadId);
+        }
+      }
+      if (targetIds.size === 0) return;
+      const nextOutcomes = { ...state.unreadOutcomeByThreadId };
+      for (const threadId of targetIds) {
+        delete nextOutcomes[threadId];
+      }
+      set({
+        unreadOutcomeByThreadId: nextOutcomes,
+        unreadOrder: state.unreadOrder.filter((id) => !targetIds.has(id)),
+      });
     },
 
     clearThreadActivity: (threadId) => {

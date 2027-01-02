@@ -12,8 +12,8 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Archive, Pin, Plug } from "lucide-react";
-import { memo, useState } from "react";
+import { Archive, Check, Pin, Plug } from "lucide-react";
+import { type MouseEvent, memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
@@ -79,6 +79,8 @@ interface SidebarThreadRowProps {
   thread: Thread;
   workspace?: Workspace;
   isSelected: boolean;
+  isMultiSelected?: boolean;
+  isMultiSelectMode?: boolean;
   liveStatus?: ThreadLiveStatus;
   platform?: HostPlatform;
   logFilePath?: string | null;
@@ -94,7 +96,7 @@ interface SidebarThreadRowProps {
   isExporting?: boolean;
   locale: string;
   nowMs?: number;
-  onSelect: (thread: Thread) => void;
+  onSelect: (thread: Thread, event?: MouseEvent<HTMLButtonElement>) => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
@@ -104,13 +106,15 @@ interface SidebarThreadRowProps {
   onRequestDelete: (thread: Thread) => void;
 }
 
-// Renders the leading live activity dot or pinned badge slot for a sidebar thread row.
+// Renders the leading live activity dot, selection check, or pinned badge slot for a sidebar thread row.
 function SidebarThreadLeadingIcon({
   liveStatus,
   isPinned,
+  isMultiSelected,
 }: {
   liveStatus: ThreadLiveStatus;
   isPinned: boolean;
+  isMultiSelected: boolean;
 }) {
   const { t } = useTranslation();
   if (liveStatus === "running") {
@@ -159,6 +163,14 @@ function SidebarThreadLeadingIcon({
       </Tooltip>
     );
   }
+  if (isMultiSelected) {
+    return (
+      <Check
+        aria-hidden="true"
+        className="size-3.5 shrink-0 text-primary-surface-foreground"
+      />
+    );
+  }
   if (isPinned) {
     return (
       <Pin
@@ -172,6 +184,8 @@ function SidebarThreadLeadingIcon({
 
 const TIMESTAMP_CLASS_NAME =
   "mr-1 font-sans text-sm text-subtle-foreground tabular-nums transition-opacity group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:pointer-events-none group-has-[:focus-visible]/thread:opacity-0";
+const TIMESTAMP_STATIC_CLASS_NAME =
+  "mr-1 font-sans text-sm text-subtle-foreground tabular-nums";
 
 // Renders one formatted relative-time span for a resolved timestamp snapshot.
 function TimestampText({
@@ -179,11 +193,13 @@ function TimestampText({
   liveStatus,
   locale,
   nowMs,
+  keepVisible = false,
 }: {
   updatedAt: number;
   liveStatus: ThreadLiveStatus;
   locale: string;
   nowMs: number;
+  keepVisible?: boolean;
 }) {
   const effectiveUpdatedAt = resolveSidebarThreadTimestamp(
     updatedAt,
@@ -193,7 +209,9 @@ function TimestampText({
   return (
     <span
       data-testid="sidebar-thread-timestamp"
-      className={TIMESTAMP_CLASS_NAME}
+      className={
+        keepVisible ? TIMESTAMP_STATIC_CLASS_NAME : TIMESTAMP_CLASS_NAME
+      }
     >
       {formatRelativeTime(effectiveUpdatedAt, locale, nowMs)}
     </span>
@@ -205,10 +223,12 @@ function LiveSidebarThreadTimestamp({
   updatedAt,
   liveStatus,
   locale,
+  keepVisible = false,
 }: {
   updatedAt: number;
   liveStatus: ThreadLiveStatus;
   locale: string;
+  keepVisible?: boolean;
 }) {
   const nowMs = useRelativeTimeNow();
   return (
@@ -217,6 +237,7 @@ function LiveSidebarThreadTimestamp({
       liveStatus={liveStatus}
       locale={locale}
       nowMs={nowMs}
+      keepVisible={keepVisible}
     />
   );
 }
@@ -227,11 +248,13 @@ function SidebarThreadTimestamp({
   liveStatus,
   locale,
   nowMs,
+  keepVisible = false,
 }: {
   updatedAt: number;
   liveStatus: ThreadLiveStatus;
   locale: string;
   nowMs?: number;
+  keepVisible?: boolean;
 }) {
   if (nowMs === undefined) {
     return (
@@ -239,6 +262,7 @@ function SidebarThreadTimestamp({
         updatedAt={updatedAt}
         liveStatus={liveStatus}
         locale={locale}
+        keepVisible={keepVisible}
       />
     );
   }
@@ -248,6 +272,7 @@ function SidebarThreadTimestamp({
       liveStatus={liveStatus}
       locale={locale}
       nowMs={nowMs}
+      keepVisible={keepVisible}
     />
   );
 }
@@ -259,6 +284,7 @@ function SidebarThreadTrailingSlot({
   locale,
   nowMs,
   archiveBlocked,
+  hideQuickArchive = false,
   onArchive,
 }: {
   updatedAt: number;
@@ -266,6 +292,7 @@ function SidebarThreadTrailingSlot({
   locale: string;
   nowMs?: number;
   archiveBlocked: boolean;
+  hideQuickArchive?: boolean;
   onArchive: () => void;
 }) {
   const { t } = useTranslation();
@@ -280,38 +307,41 @@ function SidebarThreadTrailingSlot({
         liveStatus={liveStatus}
         locale={locale}
         nowMs={nowMs}
+        keepVisible={hideQuickArchive}
       />
 
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid="sidebar-thread-hover-archive"
-              aria-label={t("sidebar.archiveThread")}
-              aria-disabled={archiveBlocked || undefined}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (archiveBlocked) return;
-                onArchive();
-              }}
-              className={cn(
-                "absolute right-0 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/thread:opacity-100 focus-visible:opacity-100",
-                archiveBlocked
-                  ? "cursor-not-allowed group-hover/thread:opacity-40"
-                  : "hover:text-foreground group-hover/thread:opacity-100",
-              )}
-            />
-          }
-        >
-          <Archive className="size-3.5" />
-        </TooltipTrigger>
-        <AppTooltipContent side="top">
-          <span className="text-sm">{tooltipLabel}</span>
-        </AppTooltipContent>
-      </Tooltip>
+      {!hideQuickArchive && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="sidebar-thread-hover-archive"
+                aria-label={t("sidebar.archiveThread")}
+                aria-disabled={archiveBlocked || undefined}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (archiveBlocked) return;
+                  onArchive();
+                }}
+                className={cn(
+                  "absolute right-0 text-muted-foreground opacity-0 transition-opacity group-has-[:focus-visible]/thread:opacity-100 focus-visible:opacity-100",
+                  archiveBlocked
+                    ? "cursor-not-allowed group-hover/thread:opacity-40"
+                    : "hover:text-foreground group-hover/thread:opacity-100",
+                )}
+              />
+            }
+          >
+            <Archive className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">{tooltipLabel}</span>
+          </AppTooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -436,6 +466,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
   thread,
   workspace,
   isSelected,
+  isMultiSelected = false,
+  isMultiSelectMode = false,
   liveStatus: liveStatusOverride,
   platform = "windows",
   logFilePath = null,
@@ -491,22 +523,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
 
   const rowContent = (
     <div
+      data-thread-row-id={thread.id}
+      data-multi-selected={isMultiSelected ? "true" : undefined}
       className={cn(
         "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-foreground transition-colors",
-        isSelected
-          ? "bg-selected"
-          : contextMenuOpen
-            ? "bg-sidebar-accent"
-            : "hover:bg-sidebar-accent",
+        isMultiSelected
+          ? "bg-primary-surface ring-1 ring-inset ring-primary/30"
+          : isSelected
+            ? "bg-selected"
+            : contextMenuOpen
+              ? "bg-sidebar-accent"
+              : "hover:bg-sidebar-accent",
       )}
     >
       <Pressable
         type="button"
+        aria-selected={isMultiSelected || undefined}
         onClick={(event) => {
-          if (event.detail > 1) return;
-          onSelect(thread);
+          const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
+          if (event.detail > 1 && !hasModifier) return;
+          if (event.shiftKey) event.preventDefault();
+          onSelect(thread, event);
         }}
-        onDoubleClick={rename.beginRename}
+        onDoubleClick={(event) => {
+          if (
+            isMultiSelectMode ||
+            event.shiftKey ||
+            event.ctrlKey ||
+            event.metaKey
+          ) {
+            return;
+          }
+          rename.beginRename();
+        }}
         title={displayTitle}
         className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -514,6 +563,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
           <SidebarThreadLeadingIcon
             liveStatus={liveStatus}
             isPinned={isPinned}
+            isMultiSelected={isMultiSelected}
           />
         </span>
         <span className="pamu-sidebar-fade-mask min-w-0 flex-1 overflow-hidden text-base font-normal whitespace-nowrap text-foreground">
@@ -530,6 +580,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         locale={locale}
         nowMs={nowMs}
         archiveBlocked={archiveBlocked}
+        hideQuickArchive={isMultiSelectMode}
         onArchive={() => void onArchive(thread)}
       />
     </div>

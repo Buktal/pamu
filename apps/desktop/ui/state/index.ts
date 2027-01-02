@@ -154,6 +154,7 @@ export {
   resolveThreadLiveStatus,
   type ThreadLiveStatus,
   type ThreadNotificationKind,
+  type ThreadUnreadOutcome,
   useThreadActivityStore,
 } from "./threadActivityStore";
 export {

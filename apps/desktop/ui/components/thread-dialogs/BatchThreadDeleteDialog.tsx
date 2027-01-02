@@ -4,7 +4,7 @@
  */
 
 import type { BatchThreadDeletePreview } from "@pamu/contracts";
-import { Trash2 } from "lucide-react";
+import { AlertTriangle, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -18,16 +18,116 @@ export interface BatchDeleteTarget {
   threadIds: string[];
 }
 
+export type BatchDeleteScope = "archived" | "active";
+
 interface BatchThreadDeleteDialogProps {
   target: BatchDeleteTarget | null;
+  scope?: BatchDeleteScope;
   onInspectImpact: (threadIds: string[]) => Promise<BatchThreadDeletePreview>;
   onConfirmDelete: (threadIds: string[]) => Promise<boolean>;
   onClose: () => void;
 }
 
-// Renders the aggregated impact confirmation dialog before permanently deleting multiple archived sessions.
+// Pure dialog body shared between BatchThreadDeleteDialog and static-markup unit tests.
+export function BatchThreadDeleteDialogBody({
+  target,
+  scope = "archived",
+  preview,
+  loadingPreview,
+  previewError,
+  onRetryPreview,
+}: {
+  target: BatchDeleteTarget;
+  scope?: BatchDeleteScope;
+  preview: BatchThreadDeletePreview | null;
+  loadingPreview: boolean;
+  previewError: string | null;
+  onRetryPreview?: () => void;
+}) {
+  const { t } = useTranslation();
+  const sessionCount = preview?.threadCount ?? target.threadIds.length;
+  const isActiveScope = scope === "active";
+  const hasLiveWork =
+    preview !== null &&
+    (preview.activeTurnCount > 0 || preview.pendingInteractionCount > 0);
+
+  return (
+    <div className="flex flex-col gap-3 py-1">
+      <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-3">
+        <span className="text-sm font-medium text-foreground">
+          {target.title}
+        </span>
+
+        {loadingPreview ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <AppSpinner className="size-3.5" />
+            <span>{t("deleteThreadDialog.loading")}</span>
+          </div>
+        ) : previewError ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
+              {previewError}
+            </p>
+            {onRetryPreview && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={onRetryPreview}
+              >
+                {t("common.retry")}
+              </Button>
+            )}
+          </div>
+        ) : preview ? (
+          <span className="text-sm text-muted-foreground">
+            {isActiveScope
+              ? t("batchDeleteDialog.activeChatsCount", {
+                  count: sessionCount,
+                })
+              : t("batchDeleteDialog.archivedChatsCount", {
+                  count: sessionCount,
+                })}{" "}
+            ·{" "}
+            {t("batchDeleteDialog.summaryTurnsCount", {
+              count: preview.totalLocalTurnCount,
+            })}
+          </span>
+        ) : null}
+
+        {hasLiveWork && preview && (
+          <div
+            data-testid="batch-delete-live-work-warning"
+            className="mt-2 flex items-start gap-2 border-t border-border/50 pt-2 text-xs text-warning-surface-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              {preview.activeTurnCount > 0 && (
+                <span>
+                  {t("batchDeleteDialog.activeTurnsWarning", {
+                    count: preview.activeTurnCount,
+                  })}
+                </span>
+              )}
+              {preview.pendingInteractionCount > 0 && (
+                <span>
+                  {t("batchDeleteDialog.pendingInteractionsWarning", {
+                    count: preview.pendingInteractionCount,
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Renders the aggregated impact confirmation dialog before permanently deleting multiple sessions.
 export function BatchThreadDeleteDialog({
   target,
+  scope = "archived",
   onInspectImpact,
   onConfirmDelete,
   onClose,
@@ -108,6 +208,7 @@ export function BatchThreadDeleteDialog({
   };
 
   const sessionCount = preview?.threadCount ?? target?.threadIds.length ?? 0;
+  const isActiveScope = scope === "active";
 
   return (
     <ConfirmDialog
@@ -117,8 +218,16 @@ export function BatchThreadDeleteDialog({
       tone="destructive"
       icon={<Trash2 />}
       contentClassName="max-w-md"
-      title={t("batchDeleteDialog.title")}
-      description={t("batchDeleteDialog.description")}
+      title={
+        isActiveScope
+          ? t("batchDeleteDialog.activeTitle")
+          : t("batchDeleteDialog.title")
+      }
+      description={
+        isActiveScope
+          ? t("batchDeleteDialog.activeDescription")
+          : t("batchDeleteDialog.description")
+      }
       footer={
         <>
           <Button
@@ -155,44 +264,14 @@ export function BatchThreadDeleteDialog({
       }
     >
       {target && (
-        <div className="flex flex-col gap-3 py-1">
-          <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-3">
-            <span className="text-sm font-medium text-foreground">
-              {target.title}
-            </span>
-
-            {loadingPreview ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <AppSpinner className="size-3.5" />
-                <span>{t("deleteThreadDialog.loading")}</span>
-              </div>
-            ) : previewError ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
-                  {previewError}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={() => loadPreview(target)}
-                >
-                  {t("common.retry")}
-                </Button>
-              </div>
-            ) : preview ? (
-              <span className="text-sm text-muted-foreground">
-                {t("batchDeleteDialog.archivedChatsCount", {
-                  count: sessionCount,
-                })}{" "}
-                ·{" "}
-                {t("batchDeleteDialog.summaryTurnsCount", {
-                  count: preview.totalLocalTurnCount,
-                })}
-              </span>
-            ) : null}
-          </div>
-        </div>
+        <BatchThreadDeleteDialogBody
+          target={target}
+          scope={scope}
+          preview={preview}
+          loadingPreview={loadingPreview}
+          previewError={previewError}
+          onRetryPreview={() => loadPreview(target)}
+        />
       )}
     </ConfirmDialog>
   );
