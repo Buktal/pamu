@@ -13,6 +13,8 @@ import type {
   BranchPullRequestStatusRequest,
   BulkCleanupManagedWorktreesRequest,
   BulkCleanupManagedWorktreesResult,
+  CheckoutPullRequestWorktreeRequest,
+  CheckoutPullRequestWorktreeResult,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
@@ -513,6 +515,9 @@ export interface AgentTransport {
   getPullRequestCheckLog(
     request: PullRequestCheckLogRequest,
   ): Promise<PullRequestCheckLogResult>;
+  checkoutPullRequestWorktree(
+    request: CheckoutPullRequestWorktreeRequest,
+  ): Promise<CheckoutPullRequestWorktreeResult>;
   listManagedWorktrees(
     workspaceId: string,
     options?: {

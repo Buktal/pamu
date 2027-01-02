@@ -2,11 +2,11 @@
 //! duplicate-safe PR creation, per-thread PR links, and reverse PR-to-linked-thread lookup.
 
 use pamu_agent_runtime::pull_requests::{
-    BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestRequest,
-    CreatePullRequestResult, PreparePullRequestRequest, PreparePullRequestResult,
-    PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestLinkedThread,
-    PullRequestLinkedThreadsRequest, PullRequestReviewThreadsRequest,
-    PullRequestReviewThreadsResult, ThreadPullRequestLink,
+    BranchPullRequestStatus, BranchPullRequestStatusRequest, CheckoutPullRequestWorktreeRequest,
+    CheckoutPullRequestWorktreeResult, CreatePullRequestRequest, CreatePullRequestResult,
+    PreparePullRequestRequest, PreparePullRequestResult, PullRequestCheckLogRequest,
+    PullRequestCheckLogResult, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
+    PullRequestReviewThreadsRequest, PullRequestReviewThreadsResult, ThreadPullRequestLink,
 };
 use tauri::State;
 use uuid::Uuid;
@@ -108,6 +108,23 @@ pub async fn agent_pr_get_check_log(
     host.require_services()?
         .pull_requests
         .get_pull_request_check_log(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Resolves a GitHub PR or GitLab MR by shorthand or URL, fetches its commit via controlled
+/// cancellable `git fetch`, checks out into a fresh managed worktree, and optionally creates
+/// and immediately links a local thread.
+#[tauri::command]
+pub async fn agent_pr_checkout_worktree(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: CheckoutPullRequestWorktreeRequest,
+) -> HostResult<CheckoutPullRequestWorktreeResult> {
+    let services = host.require_services()?;
+    services
+        .pull_requests
+        .checkout_pull_request_worktree(&services.worktrees, request)
         .await
         .map_err(HostCommandError::from)
 }

@@ -26,6 +26,9 @@ export { canRebuildMissingWorktree, isThreadWorktreeMissing };
 /** Maximum length permitted for user-entered custom Git branch names in the Home selector. */
 export const MAX_WORKTREE_BRANCH_NAME_CHARS = 120;
 
+/** Maximum length permitted for user-entered PR / MR references or URLs. */
+export const MAX_PR_REFERENCE_CHARS = 512;
+
 /** Discriminated selection state held by one Home draft for managed worktree placement. */
 export type HomeWorktreeSelection =
   | { enabled: false }
@@ -39,10 +42,26 @@ export type HomeWorktreeSelection =
     }
   | {
       enabled: true;
+      mode: "pr";
+      /** Raw PR/MR reference (`#123`, `!45`, number, or GitHub PR / GitLab MR URL). */
+      prReference: string;
+    }
+  | {
+      enabled: true;
       mode: "existing";
       /** Selected managed worktree path to reuse, or `null` when none chosen yet. */
       worktreePath: string | null;
     };
+
+/** Structured validation outcome for PR / MR reference inputs (mirrors Rust `parse_pull_request_reference`). */
+export type PullRequestReferenceValidation =
+  | {
+      ok: true;
+      reference: string;
+      kind: "github" | "gitlab" | "number";
+      number: number;
+    }
+  | { ok: false; reason: "empty" | "invalid" };
 
 /** Structured validation outcome for optional custom Git branch names. */
 export type WorktreeBranchNameValidation =
@@ -70,6 +89,7 @@ export interface PendingWorktreeCreationState {
   workspace: Workspace;
   startRef: string | null;
   branchName: string | null;
+  prReference?: string | null;
   promptText: string;
   richDraft: ComposerRichDraftPayload | null;
   hasDraft: boolean;
@@ -148,6 +168,100 @@ export function validateWorktreeCustomBranchName(
   return { ok: true, branchName: trimmed };
 }
 
+// Parses a positive PR/MR number token without leading zeros or overflow.
+function parsePositivePrNumber(digits: string): number | null {
+  if (!/^[1-9]\d{0,9}$/.test(digits)) return null;
+  const parsed = Number.parseInt(digits, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+// Validates a PR/MR reference (`#123`, `!45`, number, or GitHub PR / GitLab MR URL).
+// Mirrors `core/runtime/src/pull_requests/reference.rs` for instant inline UI validation.
+export function validatePullRequestReferenceInput(
+  raw: string,
+): PullRequestReferenceValidation {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, reason: "empty" };
+  }
+  if (trimmed.length > MAX_PR_REFERENCE_CHARS || /\s/.test(trimmed)) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (trimmed.startsWith("#")) {
+    const num = parsePositivePrNumber(trimmed.slice(1));
+    return num
+      ? { ok: true, reference: trimmed, kind: "github", number: num }
+      : { ok: false, reason: "invalid" };
+  }
+  if (trimmed.startsWith("!")) {
+    const num = parsePositivePrNumber(trimmed.slice(1));
+    return num
+      ? { ok: true, reference: trimmed, kind: "gitlab", number: num }
+      : { ok: false, reason: "invalid" };
+  }
+  const plain = parsePositivePrNumber(trimmed);
+  if (plain) {
+    return { ok: true, reference: trimmed, kind: "number", number: plain };
+  }
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+  if (
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
+    url.username !== "" ||
+    url.password !== "" ||
+    !url.hostname
+  ) {
+    return { ok: false, reason: "invalid" };
+  }
+  const segments = url.pathname.split("/").filter(Boolean);
+  if (segments.some((seg) => seg === "." || seg === "..")) {
+    return { ok: false, reason: "invalid" };
+  }
+  const ghIndex = segments.indexOf("pull");
+  if (ghIndex === 2 && segments.length >= 4) {
+    const num = parsePositivePrNumber(segments[3] ?? "");
+    if (num) {
+      return { ok: true, reference: trimmed, kind: "github", number: num };
+    }
+  }
+  const glDashIndex = segments.findIndex(
+    (seg, idx) => seg === "-" && segments[idx + 1] === "merge_requests",
+  );
+  if (glDashIndex >= 2 && segments.length >= glDashIndex + 3) {
+    const num = parsePositivePrNumber(segments[glDashIndex + 2] ?? "");
+    if (num) {
+      return { ok: true, reference: trimmed, kind: "gitlab", number: num };
+    }
+  }
+  const glLegacyIndex = segments.indexOf("merge_requests");
+  if (glLegacyIndex >= 2 && segments.length >= glLegacyIndex + 2) {
+    const num = parsePositivePrNumber(segments[glLegacyIndex + 1] ?? "");
+    if (num) {
+      return { ok: true, reference: trimmed, kind: "gitlab", number: num };
+    }
+  }
+  return { ok: false, reason: "invalid" };
+}
+
+// Formats a concise trigger pill label (`PR #123` / `MR !45` / `#123`) for a PR/MR checkout selection.
+export function formatPullRequestSelectionTriggerLabel(
+  raw: string,
+): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = validatePullRequestReferenceInput(trimmed);
+  if (parsed.ok) {
+    if (parsed.kind === "github") return `PR #${parsed.number}`;
+    if (parsed.kind === "gitlab") return `MR !${parsed.number}`;
+    return `#${parsed.number}`;
+  }
+  return trimmed;
+}
+
 // Filters reconciled managed worktrees down to healthy entries that can safely host a new thread.
 export function filterReusableWorktrees(
   worktrees: readonly ManagedWorktreeInfo[],
@@ -166,7 +280,7 @@ export function buildThreadWorktreeStrategy(
   selection: HomeWorktreeSelection,
   operationId?: string | null,
 ): ThreadWorktreeStrategy {
-  if (!selection.enabled) {
+  if (!selection.enabled || selection.mode === "pr") {
     return { mode: "workspace_root" };
   }
   if (selection.mode === "existing") {

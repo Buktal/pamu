@@ -85,6 +85,12 @@ const zhErrorCodes = {
   pull_request_head_equals_base:
     "源分支不能与目标基础分支相同，请选择其他目标分支。",
   pull_request_empty_title: "拉取/合并请求标题不能为空。",
+  pull_request_invalid_reference:
+    "PR / MR 编号或链接格式无效，请输入 #123、!45 或完整的 GitHub PR / GitLab MR 链接。",
+  pull_request_not_found:
+    "在远端仓库中找不到该 PR / MR，请确认编号、链接与访问权限后重试。",
+  pull_request_repository_mismatch:
+    "该 PR / MR 链接所属仓库与当前工作区的 Git 远端不匹配，请切换对应工作区或添加该远端。",
   pull_request_timeout: "拉取/合并请求 CLI 命令执行超时，请稍后重试。",
   pull_request_command_failed: "执行拉取/合并请求操作失败，请查看详情后重试。",
   checkpoint_not_found: "找不到对应的工作区检查点记录。",
@@ -376,6 +382,12 @@ const enErrorCodes = {
   pull_request_head_equals_base:
     "The source branch cannot match the target base branch.",
   pull_request_empty_title: "Pull/merge request title cannot be empty.",
+  pull_request_invalid_reference:
+    "Invalid PR or MR reference. Enter #123, !45, or a full GitHub PR / GitLab MR URL.",
+  pull_request_not_found:
+    "Pull request or merge request was not found on the remote host. Check the number, URL, and permissions.",
+  pull_request_repository_mismatch:
+    "This PR or MR URL belongs to a different repository than this workspace's Git remotes.",
   pull_request_timeout:
     "Pull/merge request CLI command timed out. Please try again.",
   pull_request_command_failed:

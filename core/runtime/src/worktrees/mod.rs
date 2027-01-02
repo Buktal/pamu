@@ -10,6 +10,7 @@ mod creation;
 mod fork_carry;
 mod git_ops;
 mod merge_back;
+mod pr_checkout;
 mod reconcile;
 mod removal;
 pub mod removal_gate;
@@ -29,6 +30,8 @@ pub use self::bootstrap::{
     MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
 };
 pub(crate) use self::fork_carry::AllocatedWorktree;
+pub(crate) use self::pr_checkout::PrWorktreeCheckoutSpec;
+pub use self::pr_checkout::resolve_pr_branch_name_against_existing;
 pub use self::reconcile::{WORKTREE_PROBE_CONCURRENCY, WorktreeProbeTarget};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub(crate) use self::service::ExecutionRootWatcherControl;

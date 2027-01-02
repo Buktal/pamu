@@ -24,9 +24,10 @@ use super::{
     provider::{CreateProviderPullRequestParams, PullRequestProvider, PullRequestProviderRegistry},
     router::{HostForgeCache, resolve_provider_for_feedback, resolve_provider_for_repo},
     support::{
-        ResolvedPrRemotes, extract_branch_and_remote, git_unavailable_message,
-        is_already_exists_pr_error, is_known_unsupported_forge, map_git_unavailable_to_error,
-        map_provider_error, resolve_pr_remotes, unavailable_branch_status,
+        ResolvedPrRemotes, build_thread_pull_request_link, extract_branch_and_remote,
+        git_unavailable_message, is_already_exists_pr_error, is_known_unsupported_forge,
+        map_git_unavailable_to_error, map_provider_error, resolve_pr_remotes,
+        unavailable_branch_status,
     },
     types::{
         BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
@@ -302,6 +303,19 @@ impl PullRequestService {
                 ));
             }
         };
+        if !ctx.detached_head
+            && ctx.current_branch.is_some()
+            && let Some(checked_out_pr) = ctx.checked_out_pr.clone()
+        {
+            return Ok(self
+                .get_checked_out_pr_status(
+                    &ctx,
+                    checked_out_pr,
+                    request.thread_id,
+                    request.force_refresh,
+                )
+                .await);
+        }
 
         let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx) {
             Ok(parts) => parts,
@@ -324,7 +338,7 @@ impl PullRequestService {
             .pushed_remote_branch
             .clone()
             .unwrap_or_else(|| branch.clone());
-        let mut lookup = BranchStatusLookupContext {
+        let lookup = BranchStatusLookupContext {
             key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &lookup_head),
             repo,
             branch,
@@ -341,6 +355,15 @@ impl PullRequestService {
             return Ok(cached);
         }
 
+        Ok(self.resolve_provider_and_fetch_status(&ctx, lookup).await)
+    }
+
+    /// Resolves the matching forge provider, updates compare URLs for probed hosts, and fetches status.
+    async fn resolve_provider_and_fetch_status(
+        &self,
+        ctx: &LocalPrGitContext,
+        mut lookup: BranchStatusLookupContext,
+    ) -> BranchPullRequestStatus {
         let resolved = match resolve_provider_for_repo(
             &self.inner.registry,
             &self.inner.host_forges,
@@ -363,13 +386,13 @@ impl PullRequestService {
                         message.clone(),
                         lookup.now_ms,
                     );
-                return Ok(lookup.unavailable_status(
+                return lookup.unavailable_status(
                     lookup.repo.forge_kind,
                     reason,
                     message,
                     false,
                     Some(backoff_ms),
-                ));
+                );
             }
         };
 
@@ -387,9 +410,8 @@ impl PullRequestService {
             );
         }
 
-        Ok(self
-            .fetch_and_cache_branch_status(lookup, resolved.provider)
-            .await)
+        self.fetch_and_cache_branch_status(lookup, resolved.provider)
+            .await
     }
 
     /// Creates a PR/MR (or returns `opened_existing` if an open PR/MR already exists),
@@ -764,26 +786,5 @@ async fn execute_create_or_reuse(
             Err(error)
         }
         Err(error) => Err(error),
-    }
-}
-
-/// Builds a persisted `ThreadPullRequestLink` record from a `ThreadLinkSync` payload.
-fn build_thread_pull_request_link(sync: &ThreadLinkSync<'_>) -> ThreadPullRequestLink {
-    ThreadPullRequestLink {
-        thread_id: sync.thread_id,
-        host: sync.snapshot.host.clone(),
-        repository_key: sync.snapshot.repository_key.clone(),
-        pr_number: sync.snapshot.number,
-        url: sync.snapshot.url.clone(),
-        title: sync.snapshot.title.clone(),
-        state: sync.snapshot.state,
-        head_branch: sync.snapshot.head_branch.clone(),
-        base_branch: sync.snapshot.base_branch.clone(),
-        review_decision: sync.snapshot.review_decision,
-        checks_state: sync.snapshot.checks_state,
-        mergeability: sync.snapshot.mergeability,
-        source: sync.source,
-        linked_at: sync.now_ms,
-        updated_at: sync.now_ms,
     }
 }

@@ -19,7 +19,10 @@ import {
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
 } from "@/features/workspace/workspaceCommands";
-import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
+import {
+  validatePullRequestReferenceInput,
+  WorktreeCreationStage,
+} from "@/features/workspace/worktree-creation";
 import { useSelectionQuoteStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeStarterChips } from "./HomeStarterChips";
@@ -70,6 +73,13 @@ export function HomeView() {
     handlePermissionModeChange,
     handleExecutionSettingsChange,
   } = useHomeComposerState();
+
+  const isPrCheckoutReady =
+    worktreeState.worktreeSelection.enabled &&
+    worktreeState.worktreeSelection.mode === "pr" &&
+    validatePullRequestReferenceInput(
+      worktreeState.worktreeSelection.prReference,
+    ).ok;
 
   if (worktreeState.pendingCreation) {
     return (
@@ -125,10 +135,12 @@ export function HomeView() {
             noticeText={noticeText}
             worktreeSelection={worktreeState.worktreeSelection}
             worktreeDisabled={busy}
+            allowPullRequestCheckout
             onChangeWorktreeSelection={(next) => {
               worktreeState.setWorktreeSelection(next);
               if (composerError) setComposerError(null);
             }}
+            onCheckoutPrNow={() => void handleCreateOrPrompt()}
             onSelectWorkspace={(id) => {
               selectWorkspace(id);
               setNoticeVisible(false);
@@ -202,7 +214,7 @@ export function HomeView() {
               }
             }}
             onSubmit={() => {
-              if (hasDraft) void handleCreateOrPrompt();
+              if (hasDraft || isPrCheckoutReady) void handleCreateOrPrompt();
             }}
             onPermissionModeChange={handlePermissionModeChange}
             onExecutionSettingsChange={handleExecutionSettingsChange}
@@ -222,7 +234,7 @@ export function HomeView() {
                         busy ||
                         workspaceMissing ||
                         !attachments.guard.canSubmit ||
-                        !hasDraft
+                        (!hasDraft && !isPrCheckoutReady)
                       }
                       onClick={() => void handleCreateOrPrompt()}
                       className="shrink-0 rounded-full"

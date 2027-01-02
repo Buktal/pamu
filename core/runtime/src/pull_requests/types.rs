@@ -1,10 +1,15 @@
 //! Public remote-delivery push and pull-request DTOs, single-source cross-layer enums,
 //! and explicit capacity/timeout bounds exported to TypeScript via `specta`.
 
+use pamu_provider_api::{PermissionMode, ProviderLaunchSpec};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::git_delivery::PullRequestForgeKind;
+use crate::{
+    git_delivery::PullRequestForgeKind,
+    model::Thread,
+    worktrees::{ManagedWorktreeInfo, WorktreeBootstrapSummary},
+};
 
 /// Hard timeout (30 seconds) for a single `gh` CLI invocation.
 pub const GH_CLI_TIMEOUT_MS: u64 = 30_000;
@@ -574,4 +579,48 @@ pub struct PullRequestCheckLogResult {
     pub truncated: bool,
     pub total_lines: Option<u32>,
     pub fetched_at: i64,
+}
+
+/// Optional thread creation settings bundled into `CheckoutPullRequestWorktreeRequest`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutPullRequestThreadOptions {
+    pub provider: ProviderLaunchSpec,
+    #[serde(default)]
+    pub instance_id: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+}
+
+/// Request payload for resolving a GitHub PR or GitLab MR by shorthand or URL, fetching its commit
+/// via controlled cancellable `git fetch`, checking out into a new managed worktree, and optionally
+/// creating and immediately linking a local thread.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutPullRequestWorktreeRequest {
+    pub workspace_id: Uuid,
+    pub reference: String,
+    #[serde(default)]
+    pub operation_id: Option<Uuid>,
+    #[serde(default)]
+    pub branch_name: Option<String>,
+    #[serde(default)]
+    pub thread: Option<CheckoutPullRequestThreadOptions>,
+}
+
+/// Outcome returned after checking out a GitHub PR or GitLab MR into a managed worktree.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutPullRequestWorktreeResult {
+    pub operation_id: Uuid,
+    pub worktree: ManagedWorktreeInfo,
+    pub bootstrap: WorktreeBootstrapSummary,
+    pub pull_request: PullRequestSnapshot,
+    pub branch_renamed_on_collision: bool,
+    pub thread: Option<Thread>,
+    pub thread_link: Option<ThreadPullRequestLink>,
 }

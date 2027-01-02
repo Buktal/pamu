@@ -32,6 +32,7 @@ import {
   cancelGitRemoteSync,
   cancelStagedAttachment,
   cancelWorktreeCreation,
+  checkoutPullRequestWorktree,
   clearTerminal,
   closeTerminal,
   commitGitChanges,
@@ -429,6 +430,11 @@ describe("generated IPC bindings dispatch coverage", () => {
       checkName: "CI",
       detailsUrl: "https://github.com/org/repo/actions/runs/100/job/200",
     });
+    await checkoutPullRequestWorktree({
+      workspaceId: "ws-1",
+      reference: "#123",
+      operationId: "op-pr-1",
+    });
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_workspaces",
@@ -467,6 +473,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_pr_list_linked_threads",
       "agent_pr_list_review_threads",
       "agent_pr_get_check_log",
+      "agent_pr_checkout_worktree",
     ]);
   });
 

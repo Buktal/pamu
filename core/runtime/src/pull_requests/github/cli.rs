@@ -477,6 +477,13 @@ pub fn classify_gh_cli_failure(stderr: &str) -> PullRequestError {
     {
         return PullRequestError::PermissionDenied;
     }
+    if lower.contains("could not resolve to a pullrequest")
+        || lower.contains("no pull requests found")
+        || lower.contains("http 404")
+        || lower.contains("404 not found")
+    {
+        return PullRequestError::NotFound;
+    }
     PullRequestError::CommandFailed(if redacted.is_empty() {
         "gh command exited with non-zero status".to_string()
     } else {

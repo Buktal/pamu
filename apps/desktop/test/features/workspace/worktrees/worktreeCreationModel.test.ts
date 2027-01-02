@@ -12,7 +12,10 @@ import type {
   WorkspaceReference,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
-import { executeHomeNewWorktreeSubmission } from "@/features/shell/home/useHomeSubmission";
+import {
+  executeHomeNewWorktreeSubmission,
+  executeHomePrCheckoutSubmission,
+} from "@/features/shell/home/useHomeSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 import { resolveInitialWorktreeSelection } from "@/features/workspace/worktree-creation/useHomeWorktreeState";
 import {
@@ -21,10 +24,12 @@ import {
   canRebuildMissingWorktree,
   createDefaultHomeWorktreeSelection,
   filterReusableWorktrees,
+  formatPullRequestSelectionTriggerLabel,
   formatWorktreeDisplayLabel,
   isThreadWorktreeMissing,
   isWorktreeToggleEligible,
   type PendingWorktreeCreationState,
+  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation/worktreeCreationModel";
 import { useWorkbenchSyncStore } from "@/state";
@@ -478,5 +483,129 @@ describe("worktree handoffs in workbenchSyncStore", () => {
     });
     expect(await third).toBe(true);
     expect(creationCalls).toBe(2);
+  });
+
+  test("validates and formats PR / MR shorthand and full GitHub/GitLab URLs and guards PR checkout submission", async () => {
+    expect(validatePullRequestReferenceInput("#123")).toEqual({
+      ok: true,
+      reference: "#123",
+      kind: "github",
+      number: 123,
+    });
+    expect(validatePullRequestReferenceInput("!45")).toEqual({
+      ok: true,
+      reference: "!45",
+      kind: "gitlab",
+      number: 45,
+    });
+    expect(validatePullRequestReferenceInput("77")).toEqual({
+      ok: true,
+      reference: "77",
+      kind: "number",
+      number: 77,
+    });
+    expect(
+      validatePullRequestReferenceInput(
+        "https://github.com/org/repo/pull/88/files#diff-1",
+      ),
+    ).toMatchObject({ ok: true, kind: "github", number: 88 });
+    expect(
+      validatePullRequestReferenceInput(
+        "https://gitlab.corp.internal:8443/team/sub/deep/repo/-/merge_requests/91/diffs",
+      ),
+    ).toMatchObject({ ok: true, kind: "gitlab", number: 91 });
+    expect(validatePullRequestReferenceInput("")).toEqual({
+      ok: false,
+      reason: "empty",
+    });
+    for (const invalid of [
+      "#0",
+      "!0",
+      "0",
+      "https://github.com/org/repo/issues/12",
+      "https://user:pass@github.com/org/repo/pull/12",
+      "ftp://github.com/org/repo/pull/12",
+      "not a pr ref",
+    ]) {
+      expect(validatePullRequestReferenceInput(invalid)).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+    }
+
+    expect(formatPullRequestSelectionTriggerLabel("#123")).toBe("PR #123");
+    expect(formatPullRequestSelectionTriggerLabel("!45")).toBe("MR !45");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://gitlab.com/team/sub/repo/-/merge_requests/9",
+      ),
+    ).toBe("MR !9");
+    expect(formatPullRequestSelectionTriggerLabel("   ")).toBeNull();
+    expect(
+      buildThreadWorktreeStrategy({
+        enabled: true,
+        mode: "pr",
+        prReference: "#123",
+      }),
+    ).toEqual({ mode: "workspace_root" });
+
+    const guard = new TurnSubmitGuard(() => "turn-pr-1");
+    const launched: Array<{ prReference?: string | null; hasDraft: boolean }> =
+      [];
+    const errors: Array<string | null> = [];
+    const workspace = makeWorkspace();
+
+    const invalidOk = await executeHomePrCheckoutSubmission({
+      activeWorkspace: workspace,
+      hasDraft: false,
+      draft: "",
+      richDraft: null,
+      instanceId: "claude",
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      prReference: "bad-ref",
+      guard,
+      editorHandle: null,
+      onStartNewWorktreeCreation: (req) => launched.push(req),
+      setComposerError: (err) => errors.push(err),
+      setIsSubmitting: () => {},
+      messages: {
+        prReferenceRequired: "required",
+        prReferenceInvalid: "invalid",
+      },
+    });
+    expect(invalidOk).toBe(false);
+    expect(errors).toEqual(["invalid"]);
+    expect(launched).toHaveLength(0);
+
+    const validOk = await executeHomePrCheckoutSubmission({
+      activeWorkspace: workspace,
+      hasDraft: false,
+      draft: "",
+      richDraft: null,
+      instanceId: "claude",
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      prReference: " !45 ",
+      guard,
+      editorHandle: null,
+      onStartNewWorktreeCreation: (req) => launched.push(req),
+      setComposerError: (err) => errors.push(err),
+      setIsSubmitting: () => {},
+      messages: {
+        prReferenceRequired: "required",
+        prReferenceInvalid: "invalid",
+      },
+    });
+    expect(validOk).toBe(true);
+    expect(launched).toEqual([
+      expect.objectContaining({
+        prReference: "!45",
+        hasDraft: false,
+        promptText: "",
+      }),
+    ]);
   });
 });

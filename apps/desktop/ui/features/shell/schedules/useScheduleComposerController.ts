@@ -179,7 +179,7 @@ export function worktreeConfigToSelection(
 export function selectionToWorktreeConfig(
   selection: HomeWorktreeSelection,
 ): ScheduledTaskWorktreeConfig {
-  if (!selection.enabled) {
+  if (!selection.enabled || selection.mode === "pr") {
     return { mode: "workspace_root" };
   }
   if (selection.mode === "existing") {

@@ -14,9 +14,10 @@ use super::{
         ParsedRemoteRepository, ProviderAuthProbe, build_compare_url_for_head,
         parse_remote_repository,
     },
+    service::ThreadLinkSync,
     types::{
         BranchPullRequestStatus, PreparePullRequestResult, PullRequestSnapshot,
-        PullRequestTargetRemote, PullRequestUnavailableReason,
+        PullRequestTargetRemote, PullRequestUnavailableReason, ThreadPullRequestLink,
     },
 };
 
@@ -485,5 +486,26 @@ impl PreparedOutcomeFields {
             gh_version,
             gh_account,
         }
+    }
+}
+
+/// Builds a persisted `ThreadPullRequestLink` record from a `ThreadLinkSync` payload.
+pub(super) fn build_thread_pull_request_link(sync: &ThreadLinkSync<'_>) -> ThreadPullRequestLink {
+    ThreadPullRequestLink {
+        thread_id: sync.thread_id,
+        host: sync.snapshot.host.clone(),
+        repository_key: sync.snapshot.repository_key.clone(),
+        pr_number: sync.snapshot.number,
+        url: sync.snapshot.url.clone(),
+        title: sync.snapshot.title.clone(),
+        state: sync.snapshot.state,
+        head_branch: sync.snapshot.head_branch.clone(),
+        base_branch: sync.snapshot.base_branch.clone(),
+        review_decision: sync.snapshot.review_decision,
+        checks_state: sync.snapshot.checks_state,
+        mergeability: sync.snapshot.mergeability,
+        source: sync.source,
+        linked_at: sync.now_ms,
+        updated_at: sync.now_ms,
     }
 }

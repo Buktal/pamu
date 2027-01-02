@@ -630,6 +630,13 @@ pub fn classify_glab_cli_failure(stderr: &str) -> PullRequestError {
     {
         return PullRequestError::PermissionDenied;
     }
+    if lower.contains("404 not found")
+        || lower.contains("http 404")
+        || lower.contains("404 merge request")
+        || lower.contains("404 project not found")
+    {
+        return PullRequestError::NotFound;
+    }
     PullRequestError::CommandFailed(if redacted.is_empty() {
         "glab command exited with non-zero status".to_string()
     } else {

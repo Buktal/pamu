@@ -37,6 +37,7 @@ import {
 import { RemoveWorktreeConfirmDialog } from "./RemoveWorktreeConfirmDialog";
 import { useManagedWorktreesNavigationHandlers } from "./useManagedWorktreesNavigation";
 import { WorktreeManageRow } from "./WorktreeManageRow";
+import { WorktreePrCheckoutBar } from "./WorktreePrCheckoutBar";
 import { classifyBulkCleanupCandidates } from "./worktreeManageModel";
 
 export interface ManagedWorktreesDialogBodyProps {
@@ -55,6 +56,13 @@ export interface ManagedWorktreesDialogBodyProps {
   autoRunWorktreeSetup?: boolean;
   togglingAutoRun?: boolean;
   onToggleAutoRunWorktreeSetup?: (next: boolean) => void;
+  prCheckoutInput?: string;
+  prCheckingOut?: boolean;
+  prCancelling?: boolean;
+  prCheckoutError?: string | null;
+  onPrCheckoutInputChange?: (value: string) => void;
+  onSubmitPrCheckout?: () => void;
+  onCancelPrCheckout?: () => void;
   onReload: () => void;
   onOpenThread: (thread: ManagedWorktreeThreadRef) => void;
   onStartThreadInWorktree: (worktree: ManagedWorktreeInfo) => void;
@@ -153,6 +161,13 @@ export function ManagedWorktreesDialogBody({
   autoRunWorktreeSetup,
   togglingAutoRun,
   onToggleAutoRunWorktreeSetup,
+  prCheckoutInput = "",
+  prCheckingOut = false,
+  prCancelling = false,
+  prCheckoutError = null,
+  onPrCheckoutInputChange,
+  onSubmitPrCheckout,
+  onCancelPrCheckout,
   onReload,
   onOpenThread,
   onStartThreadInWorktree,
@@ -184,6 +199,19 @@ export function ManagedWorktreesDialogBody({
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+        {onPrCheckoutInputChange && onSubmitPrCheckout && (
+          <WorktreePrCheckoutBar
+            value={prCheckoutInput}
+            checkingOut={prCheckingOut}
+            cancelling={prCancelling}
+            errorMessage={prCheckoutError}
+            disabled={busy}
+            onChange={onPrCheckoutInputChange}
+            onSubmit={onSubmitPrCheckout}
+            onCancel={onCancelPrCheckout ?? (() => {})}
+          />
+        )}
+
         {onToggleAutoRunWorktreeSetup && (
           <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-recessed px-3.5 py-2.5">
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -310,7 +338,8 @@ export function ManagedWorktreesDialog() {
     dialog.removing ||
     dialog.pruningPath !== null ||
     dialog.merging ||
-    dialog.bulkCleaning;
+    dialog.bulkCleaning ||
+    dialog.prCheckingOut;
   const bulkCleanupPlan = classifyBulkCleanupCandidates(
     dialog.list?.worktrees ?? [],
   );
@@ -352,6 +381,13 @@ export function ManagedWorktreesDialog() {
             onToggleAutoRunWorktreeSetup={(next) =>
               void dialog.toggleAutoRunWorktreeSetup(next)
             }
+            prCheckoutInput={dialog.prCheckoutInput}
+            prCheckingOut={dialog.prCheckingOut}
+            prCancelling={dialog.prCancelling}
+            prCheckoutError={dialog.prCheckoutError}
+            onPrCheckoutInputChange={dialog.setPrCheckoutInput}
+            onSubmitPrCheckout={() => void dialog.submitPrCheckout()}
+            onCancelPrCheckout={dialog.cancelPrCheckout}
             onReload={() => void dialog.reload()}
             onOpenThread={handleOpenThread}
             onStartThreadInWorktree={handleStartThreadInWorktree}

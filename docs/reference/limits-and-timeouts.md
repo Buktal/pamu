@@ -112,6 +112,7 @@
 | `PR_REVIEW_THREADS_MAX_ITEMS` / `PR_REVIEW_COMMENTS_PER_THREAD_MAX`                                   | `50` / `20`                     |
 | `PR_CHECK_LOG_MAX_BYTES` / `PR_CHECK_LOG_MAX_LINES`                                                   | `16 KiB` / `200` 行             |
 | `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                            | `128` / `60 s`                  |
+| `MAX_PR_REFERENCE_CHARS`（`pull_requests/reference.rs`）                                              | `2,048` 字符                    |
 | `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                      | `120 s` / `4`                   |
 | `TEXT_GENERATION_MAX_PROMPT_BYTES` / `TEXT_GENERATION_MAX_OUTPUT_BYTES`                               | `64 KiB` / `32 KiB`             |
 | `GIT_AI_STAT_MAX_BYTES` / `GIT_AI_DIFF_MAX_BYTES` / `GIT_AI_COMMIT_LOG_MAX_BYTES`                     | `6 KiB` / `36 KiB` / `12 KiB`   |

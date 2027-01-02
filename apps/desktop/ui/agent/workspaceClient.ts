@@ -459,6 +459,12 @@ export const getPullRequestCheckLog = bindCommand(
   (request) => unwrapCommand(() => ipcCommands.agentPrGetCheckLog(request)),
 );
 
+export const checkoutPullRequestWorktree = bindCommand(
+  "checkoutPullRequestWorktree",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentPrCheckoutWorktree(request)),
+);
+
 // Managed worktrees
 export const listManagedWorktrees = bindCommand(
   "listManagedWorktrees",

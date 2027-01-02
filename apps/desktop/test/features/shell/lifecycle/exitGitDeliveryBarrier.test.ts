@@ -109,6 +109,12 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
           branchName: "feat/pr-review",
           remoteName: null,
         }),
+        makeGitDeliverySummary({
+          operationId: "git-delivery-3",
+          kind: "checkout_pull_request",
+          branchName: "#42",
+          remoteName: "origin",
+        }),
       ],
       activeCompactions: [],
     };
@@ -125,10 +131,12 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
     expect(zhHtml).toContain('data-testid="exit-git-deliveries-section"');
     expect(zhHtml).toContain('data-testid="exit-git-delivery-git-delivery-1"');
     expect(zhHtml).toContain('data-testid="exit-git-delivery-git-delivery-2"');
+    expect(zhHtml).toContain('data-testid="exit-git-delivery-git-delivery-3"');
     expect(zhHtml).toContain("feat/remote-push");
     expect(zhHtml).toContain("origin");
     expect(zhHtml).toContain("推送中");
     expect(zhHtml).toContain("创建 PR 中");
+    expect(zhHtml).toContain("检出 PR/MR 中");
 
     const enHtml = await renderInLocale(
       "en-US",
@@ -139,10 +147,11 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
         onConfirmExit: () => {},
       }),
     );
-    expect(enHtml).toContain("Remote Git deliveries in progress (2)");
+    expect(enHtml).toContain("Remote Git deliveries in progress (3)");
     expect(enHtml).toContain("feat/remote-push");
     expect(enHtml).toContain("Pushing");
     expect(enHtml).toContain("Creating PR");
+    expect(enHtml).toContain("Checking out PR/MR");
   });
 
   test("UpdateStatusDialogBody and useUpdaterStore surface activeGitDeliveries on needs_confirmation", async () => {

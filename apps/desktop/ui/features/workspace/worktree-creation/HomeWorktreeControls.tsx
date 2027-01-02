@@ -16,7 +16,7 @@ import {
   ChevronDown,
   FolderGit2,
   GitBranch,
-  Plus,
+  GitPullRequest,
   Search,
   X,
 } from "lucide-react";
@@ -48,10 +48,14 @@ import {
   handleImeSafeSearchEscape,
 } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
+import { ExistingWorktreeSection } from "./HomeWorktreeExistingSection";
+import { HomeWorktreePrSection } from "./HomeWorktreePrSection";
 import { useHomeWorktreeOptions } from "./useHomeWorktreeOptions";
 import {
+  formatPullRequestSelectionTriggerLabel,
   type HomeWorktreeSelection,
   MAX_WORKTREE_BRANCH_NAME_CHARS,
+  validatePullRequestReferenceInput,
   validateWorktreeCustomBranchName,
 } from "./worktreeCreationModel";
 
@@ -114,22 +118,56 @@ export interface HomeWorktreePickerPanelProps {
   reusableWorktrees: readonly ManagedWorktreeInfo[];
   loading: boolean;
   loadError?: string | null;
+  allowPullRequestCheckout?: boolean;
   onRetryLoad?: () => void;
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
+  onCheckoutPrNow?: () => void;
   onClose: () => void;
 }
 
-// Renders the New / Reuse mode switcher header using the shared SegmentedControl primitive.
+// Renders the New / PR-MR / Reuse mode switcher header using the shared SegmentedControl primitive.
 function WorktreeModeTabs({
   mode,
   reusableWorktrees,
+  allowPullRequestCheckout,
   onChangeSelection,
 }: {
   mode: EnabledWorktreeSelection["mode"];
   reusableWorktrees: readonly ManagedWorktreeInfo[];
+  allowPullRequestCheckout: boolean;
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
 }) {
   const { t } = useTranslation();
+  const options: Array<{
+    value: EnabledWorktreeSelection["mode"];
+    label: string;
+    testId: string;
+  }> = [
+    {
+      value: "new",
+      label: t("worktreeFlow.modeNew"),
+      testId: "worktree-mode-new",
+    },
+    ...(allowPullRequestCheckout
+      ? [
+          {
+            value: "pr" as const,
+            label: t("worktreeFlow.modePr"),
+            testId: "worktree-mode-pr",
+          },
+        ]
+      : []),
+    {
+      value: "existing",
+      label:
+        reusableWorktrees.length > 0
+          ? t("worktreeFlow.modeExistingCount", {
+              count: reusableWorktrees.length,
+            })
+          : t("worktreeFlow.modeExisting"),
+      testId: "worktree-mode-existing",
+    },
+  ];
   return (
     <div className="border-b border-border-subtle p-1.5">
       <SegmentedControl
@@ -137,23 +175,7 @@ function WorktreeModeTabs({
         ariaLabel={t("worktreeFlow.pickerAria")}
         size="sm"
         fullWidth
-        options={[
-          {
-            value: "new",
-            label: t("worktreeFlow.modeNew"),
-            testId: "worktree-mode-new",
-          },
-          {
-            value: "existing",
-            label:
-              reusableWorktrees.length > 0
-                ? t("worktreeFlow.modeExistingCount", {
-                    count: reusableWorktrees.length,
-                  })
-                : t("worktreeFlow.modeExisting"),
-            testId: "worktree-mode-existing",
-          },
-        ]}
+        options={options}
         onValueChange={(nextMode) => {
           if (nextMode === mode) return;
           if (nextMode === "new") {
@@ -162,6 +184,12 @@ function WorktreeModeTabs({
               mode: "new",
               startRef: null,
               branchName: "",
+            });
+          } else if (nextMode === "pr") {
+            onChangeSelection({
+              enabled: true,
+              mode: "pr",
+              prReference: "",
             });
           } else {
             onChangeSelection({
@@ -204,8 +232,10 @@ export function HomeWorktreePickerPanel({
   reusableWorktrees,
   loading,
   loadError = null,
+  allowPullRequestCheckout = false,
   onRetryLoad,
   onChangeSelection,
+  onCheckoutPrNow,
   onClose,
 }: HomeWorktreePickerPanelProps) {
   const { t } = useTranslation();
@@ -221,56 +251,74 @@ export function HomeWorktreePickerPanel({
       <WorktreeModeTabs
         mode={selection.mode}
         reusableWorktrees={reusableWorktrees}
+        allowPullRequestCheckout={allowPullRequestCheckout}
         onChangeSelection={onChangeSelection}
       />
 
-      {!loading && loadError && (
-        <StatusAlert
-          tone="destructive"
-          density="compact"
-          data-testid="worktree-options-load-error"
-          description={
-            <span className="min-w-0 whitespace-pre-wrap break-words">
-              {loadError}
-            </span>
-          }
-          action={
-            onRetryLoad ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={onRetryLoad}
-              >
-                {t("worktreeFlow.retryLoadOptions")}
-              </Button>
-            ) : undefined
-          }
-          className="mx-2 mt-2"
-        />
-      )}
-
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-          <AppSpinner className="size-3.5" />
-          <span>{t("worktreeFlow.loadingOptions")}</span>
-        </div>
-      ) : selection.mode === "new" ? (
-        <NewWorktreeSection
+      {selection.mode === "pr" ? (
+        <HomeWorktreePrSection
           selection={selection}
-          headRefLabel={headRefLabel}
-          startRefs={startRefs}
-          branchErrorText={branchErrorText}
           onChangeSelection={onChangeSelection}
-          onClose={onClose}
+          onCheckoutNow={
+            onCheckoutPrNow
+              ? () => {
+                  onClose();
+                  onCheckoutPrNow();
+                }
+              : undefined
+          }
         />
       ) : (
-        <ExistingWorktreeSection
-          selection={selection}
-          reusableWorktrees={reusableWorktrees}
-          onChangeSelection={onChangeSelection}
-          onClose={onClose}
-        />
+        <>
+          {!loading && loadError && (
+            <StatusAlert
+              tone="destructive"
+              density="compact"
+              data-testid="worktree-options-load-error"
+              description={
+                <span className="min-w-0 whitespace-pre-wrap break-words">
+                  {loadError}
+                </span>
+              }
+              action={
+                onRetryLoad ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={onRetryLoad}
+                  >
+                    {t("worktreeFlow.retryLoadOptions")}
+                  </Button>
+                ) : undefined
+              }
+              className="mx-2 mt-2"
+            />
+          )}
+
+          {loading ? (
+            <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
+              <AppSpinner className="size-3.5" />
+              <span>{t("worktreeFlow.loadingOptions")}</span>
+            </div>
+          ) : selection.mode === "new" ? (
+            <NewWorktreeSection
+              selection={selection}
+              headRefLabel={headRefLabel}
+              startRefs={startRefs}
+              branchErrorText={branchErrorText}
+              onChangeSelection={onChangeSelection}
+              onClose={onClose}
+            />
+          ) : (
+            <ExistingWorktreeSection
+              selection={selection}
+              reusableWorktrees={reusableWorktrees}
+              onChangeSelection={onChangeSelection}
+              onClose={onClose}
+            />
+          )}
+        </>
       )}
     </div>
   );
@@ -548,134 +596,15 @@ function StartRefOptionRow({
   );
 }
 
-// Renders one selectable reusable managed worktree row inside Existing Worktree mode.
-function ExistingWorktreeOptionRow({
-  item,
-  selected,
-  onSelect,
-}: {
-  item: ManagedWorktreeInfo;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const { t } = useTranslation();
-  const shortLabel = formatWorktreeLabel(item.path) ?? item.repoName;
-  return (
-    <Pressable
-      type="button"
-      onClick={onSelect}
-      className={cn(
-        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-hover",
-        selected ? "bg-selected text-foreground" : "text-popover-foreground",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
-          <span
-            title={item.branch ?? shortLabel}
-            className="truncate font-mono text-sm font-medium"
-          >
-            {item.branch ?? shortLabel}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="truncate font-mono">{shortLabel}</span>
-          {item.dirty?.isDirty && (
-            <span className="shrink-0 font-mono text-git-modified">
-              {t("worktreeFlow.existingDirtyBadge", {
-                count: item.dirty.totalCount,
-              })}
-            </span>
-          )}
-        </div>
-      </div>
-      {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-    </Pressable>
-  );
-}
-
-// Renders the list of reusable managed worktrees or a guided empty state for Reuse Existing mode.
-function ExistingWorktreeSection({
-  selection,
-  reusableWorktrees,
-  onChangeSelection,
-  onClose,
-}: {
-  selection: Extract<EnabledWorktreeSelection, { mode: "existing" }>;
-  reusableWorktrees: readonly ManagedWorktreeInfo[];
-  onChangeSelection: (next: EnabledWorktreeSelection) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-
-  if (reusableWorktrees.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-2.5 px-4 py-6 text-center">
-        <FolderGit2 className="size-5 text-subtle-foreground" />
-        <p className="text-sm text-muted-foreground">
-          {t("worktreeFlow.existingEmptyTitle")}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={() =>
-            onChangeSelection({
-              enabled: true,
-              mode: "new",
-              startRef: null,
-              branchName: "",
-            })
-          }
-          className="gap-1.5"
-        >
-          <Plus />
-          <span>{t("worktreeFlow.existingEmptyAction")}</span>
-        </Button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col">
-      <div className="max-h-60 overflow-y-auto p-1.5">
-        <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
-          {t("worktreeFlow.existingWorktreesHeading")}
-        </div>
-        {reusableWorktrees.map((item) => (
-          <ExistingWorktreeOptionRow
-            key={item.path}
-            item={item}
-            selected={selection.worktreePath === item.path}
-            onSelect={() => {
-              onChangeSelection({
-                enabled: true,
-                mode: "existing",
-                worktreePath: item.path,
-              });
-              onClose();
-            }}
-          />
-        ))}
-      </div>
-
-      <div className="border-t border-border-subtle px-3 py-2">
-        <p className="text-xs leading-relaxed text-subtle-foreground">
-          {t("worktreeFlow.existingWorktreeNote")}
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export interface HomeWorktreePickerProps {
   workspaceId: string;
   currentBranchLabel: string;
   selection: EnabledWorktreeSelection;
   disabled?: boolean;
   side?: "top" | "bottom";
+  allowPullRequestCheckout?: boolean;
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
+  onCheckoutPrNow?: () => void;
   className?: string;
 }
 
@@ -686,15 +615,26 @@ export function HomeWorktreePicker({
   selection,
   disabled = false,
   side = "top",
+  allowPullRequestCheckout = false,
   onChangeSelection,
+  onCheckoutPrNow,
   className,
 }: HomeWorktreePickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const { loading, startRefs, reusableWorktrees, loadError, retry } =
-    useHomeWorktreeOptions(workspaceId, open || selection.mode === "existing");
+    useHomeWorktreeOptions(
+      workspaceId,
+      (open && selection.mode !== "pr") || selection.mode === "existing",
+    );
 
   const triggerLabel = useMemo(() => {
+    if (selection.mode === "pr") {
+      return (
+        formatPullRequestSelectionTriggerLabel(selection.prReference) ??
+        t("worktreeFlow.prTriggerPlaceholder")
+      );
+    }
     if (selection.mode === "existing") {
       if (!selection.worktreePath) {
         return t("worktreeFlow.existingSelectPlaceholder");
@@ -711,9 +651,12 @@ export function HomeWorktreePicker({
     return selection.startRef ?? currentBranchLabel;
   }, [currentBranchLabel, reusableWorktrees, selection, t]);
 
-  const branchInvalid =
-    selection.mode === "new" &&
-    !validateWorktreeCustomBranchName(selection.branchName).ok;
+  const selectionInvalid =
+    (selection.mode === "new" &&
+      !validateWorktreeCustomBranchName(selection.branchName).ok) ||
+    (selection.mode === "pr" &&
+      selection.prReference.trim().length > 0 &&
+      !validatePullRequestReferenceInput(selection.prReference).ok);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -726,13 +669,15 @@ export function HomeWorktreePicker({
             aria-label={t("worktreeFlow.pickerAria")}
             className={cn(
               "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg pr-2 pl-3 text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-              branchInvalid && "text-destructive-surface-foreground",
+              selectionInvalid && "text-destructive-surface-foreground",
               className,
             )}
           />
         }
       >
-        {selection.mode === "existing" ? (
+        {selection.mode === "pr" ? (
+          <GitPullRequest className="size-4 shrink-0 text-subtle-foreground" />
+        ) : selection.mode === "existing" ? (
           <FolderGit2 className="size-4 shrink-0 text-subtle-foreground" />
         ) : (
           <GitBranch className="size-4 shrink-0 text-subtle-foreground" />
@@ -755,8 +700,10 @@ export function HomeWorktreePicker({
           reusableWorktrees={reusableWorktrees}
           loading={loading}
           loadError={loadError}
+          allowPullRequestCheckout={allowPullRequestCheckout}
           onRetryLoad={retry}
           onChangeSelection={onChangeSelection}
+          onCheckoutPrNow={onCheckoutPrNow}
           onClose={() => setOpen(false)}
         />
       </AppPopoverContent>

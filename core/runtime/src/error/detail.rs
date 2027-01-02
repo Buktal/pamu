@@ -163,7 +163,10 @@ impl PullRequestError {
             | Self::PermissionDenied
             | Self::BranchNotPushed
             | Self::HeadEqualsBase
-            | Self::EmptyTitle => None,
+            | Self::EmptyTitle
+            | Self::InvalidReference
+            | Self::NotFound
+            | Self::RepositoryMismatch => None,
         }
     }
 }

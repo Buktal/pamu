@@ -2972,4 +2972,125 @@ broken.example.com
             .expect_err("slow glab child must time out and be reclaimed");
         assert_eq!(timeout_err.code(), CommandFailureCode::PullRequestTimeout);
     }
+
+    /// Verifies PR/MR reference parsing across shorthands, GitHub/GHE/GitLab URLs, nested subgroups,
+    /// ported hosts, and malformed/credential-bearing inputs.
+    #[test]
+    fn parses_pr_and_mr_references_across_shorthands_urls_and_rejects_malformed_inputs() {
+        use super::super::reference::{
+            ParsedPullRequestRef, PullRequestRefForgeHint, parse_pull_request_reference,
+        };
+
+        assert_eq!(
+            parse_pull_request_reference("#123").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 123,
+                forge_hint: PullRequestRefForgeHint::GitHub,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference("!45").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 45,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(" 77 ").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 77,
+                forge_hint: PullRequestRefForgeHint::Auto,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference("https://github.com/org/repo/pull/88/files#diff-1")
+                .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "github.com".into(),
+                repository_key: "org/repo".into(),
+                number: 88,
+                forge_hint: PullRequestRefForgeHint::GitHub,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(
+                "https://gitlab.corp.internal:8443/team/sub1/sub2/repo/-/merge_requests/45/diffs"
+            )
+            .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "gitlab.corp.internal:8443".into(),
+                repository_key: "team/sub1/sub2/repo".into(),
+                number: 45,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(
+                "https://gitlab.example.com/team/sub/repo/merge_requests/19"
+            )
+            .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "gitlab.example.com".into(),
+                repository_key: "team/sub/repo".into(),
+                number: 19,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+
+        for invalid in [
+            "",
+            "   ",
+            "#0",
+            "!0",
+            "0",
+            "#abc",
+            "https://github.com/org/repo/issues/12",
+            "https://user:pass@github.com/org/repo/pull/12",
+            "ftp://github.com/org/repo/pull/12",
+            "https://github.com/org/../repo/pull/12",
+            "https://gitlab.com/onlyone/-/merge_requests/12",
+        ] {
+            let err = parse_pull_request_reference(invalid)
+                .expect_err(&format!("expected invalid reference for {invalid:?}"));
+            assert!(matches!(err, PullRequestError::InvalidReference));
+        }
+    }
+
+    /// Verifies `CheckedOutPullRequestRef` Git branch config serialization round-trips safely and
+    /// GitHub/GitLab 404 stderr outputs map to `PullRequestError::NotFound`.
+    #[test]
+    fn round_trips_checked_out_pr_ref_and_classifies_404_not_found() {
+        use super::super::github::classify_gh_cli_failure;
+        use super::super::gitlab::classify_glab_cli_failure;
+        use crate::git_delivery::CheckedOutPullRequestRef;
+
+        let encoded = CheckedOutPullRequestRef {
+            forge_kind: PullRequestForgeKind::GitLab,
+            host: "gitlab.corp.internal:8443".into(),
+            repository_key: "team/sub/service".into(),
+            pr_number: 45,
+        }
+        .format_git_config_value();
+        assert_eq!(
+            encoded,
+            "gitlab|gitlab.corp.internal:8443|team/sub/service|45"
+        );
+        let decoded = CheckedOutPullRequestRef::parse_git_config_value(&encoded).unwrap();
+        assert_eq!(decoded.forge_kind, PullRequestForgeKind::GitLab);
+        assert_eq!(decoded.host, "gitlab.corp.internal:8443");
+        assert_eq!(decoded.repository_key, "team/sub/service");
+        assert_eq!(decoded.pr_number, 45);
+        assert!(CheckedOutPullRequestRef::parse_git_config_value("invalid|value").is_none());
+
+        assert!(matches!(
+            classify_gh_cli_failure(
+                "GraphQL: Could not resolve to a PullRequest with the number of 999."
+            ),
+            PullRequestError::NotFound
+        ));
+        assert!(matches!(
+            classify_glab_cli_failure("glab: 404 Not Found - Merge Request not found"),
+            PullRequestError::NotFound
+        ));
+    }
 }
