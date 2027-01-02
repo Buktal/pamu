@@ -19,7 +19,9 @@ use super::records::{ARCHIVED_THREAD_SELECT, read_archived_thread};
 /// Normalizes an execution root path into a separator- and Windows-case-insensitive key
 /// matching `normalizeExecutionRootPathKey` in `apps/desktop/ui/lib/executionRoot.ts`.
 fn normalize_archive_root_key(raw: &str) -> String {
-    let unified = raw.trim().replace('\\', "/");
+    let trimmed = raw.trim();
+    let without_verbatim = pamu_platform::paths::strip_windows_extended_prefix_for_compare(trimmed);
+    let unified = without_verbatim.replace('\\', "/");
     if unified.is_empty() {
         return String::new();
     }
@@ -32,7 +34,7 @@ fn normalize_archive_root_key(raw: &str) -> String {
         return format!("{}:/", (bytes[0] as char).to_ascii_lowercase());
     }
     let stripped = unified.trim_end_matches('/');
-    if is_windows_drive {
+    if is_windows_drive || stripped.starts_with("//") {
         stripped.to_lowercase()
     } else {
         stripped.to_string()

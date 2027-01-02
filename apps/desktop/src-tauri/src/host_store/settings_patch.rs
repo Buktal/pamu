@@ -229,11 +229,7 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                     precomputed_rule_scope_key.as_ref(),
                 )?;
                 if let Some(prepared) = prepared_proxy {
-                    let validated_proxy = prepared
-                        .settings
-                        .normalize_and_validate()
-                        .map_err(SettingsPatchError::ProxyApplyFailed)?;
-                    current.outbound_proxy = validated_proxy;
+                    current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
                     if let Err(reason) =
                         apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
