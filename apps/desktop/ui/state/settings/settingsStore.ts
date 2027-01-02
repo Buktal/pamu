@@ -128,6 +128,7 @@ export const INITIAL_HOST_INFO: HostInfo = {
   version: "0.1.0",
   platform: "windows",
   logDir: null,
+  trayAvailable: true,
 };
 
 const THEME_CYCLE: readonly ThemePreference[] = ["system", "light", "dark"];

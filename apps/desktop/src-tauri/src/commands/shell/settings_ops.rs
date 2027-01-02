@@ -43,6 +43,7 @@ pub async fn shell_update_settings(
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
     let language_changed = patch.language.is_some();
+    let shortcut_overrides_changed = patch.shortcut_overrides.is_some();
     let close_to_tray_update = patch.close_to_tray;
     let auto_download_turned_on = patch.auto_download_updates == Some(true);
     let auto_archive_changed =
@@ -75,7 +76,12 @@ pub async fn shell_update_settings(
     if language_changed {
         let english = resolve_is_english(updated.language);
         crate::lifecycle::tray::refresh_tray_menu_language(main.app_handle(), english);
-        crate::lifecycle::window::refresh_macos_menu_language(main.app_handle(), english);
+    }
+    if language_changed || shortcut_overrides_changed {
+        crate::lifecycle::window::refresh_macos_menu(
+            main.app_handle(),
+            host.is_shortcut_recording(),
+        );
     }
     commit.effects.apply(services).await;
     if auto_download_turned_on && let Some(updater) = host.updater() {
@@ -109,19 +115,36 @@ pub fn shell_get_terminal_shell_info(
     Ok(resolve_terminal_shell(configured.as_deref()))
 }
 
-/// Returns application version, runtime OS identifier, and the writable log directory if available.
+/// Pauses or resumes native macOS menu accelerators while the user records a shortcut override.
 #[tauri::command]
-pub fn shell_host_info(main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<HostInfo> {
+pub fn shell_set_shortcut_recording(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+    recording: bool,
+) -> HostResult<()> {
+    host.set_shortcut_recording(recording);
+    crate::lifecycle::window::refresh_macos_menu(main.app_handle(), host.is_shortcut_recording());
+    Ok(())
+}
+
+/// Returns application version, runtime OS identifier, log directory, and system tray availability.
+#[tauri::command]
+pub async fn shell_host_info(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<HostInfo> {
     let app = main.app_handle();
     let log_dir = host
         .local_logs()
         .and_then(|logs| logs.directory.as_ref())
         .map(|path| path.to_string_lossy().into_owned());
+    let tray_available = crate::lifecycle::tray::probe_tray_availability(app).await;
     Ok(HostInfo {
         version: app.package_info().version.to_string(),
         platform: HostPlatform::current(),
         log_dir,
         windows_build_number: pamu_platform::host::windows_build_number(),
+        tray_available,
     })
 }
 

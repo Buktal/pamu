@@ -1,13 +1,12 @@
-//! Typed `tauri-specta` v2 backend push event wrappers matching all 15 `pamu://*` host event names.
+//! Typed `tauri-specta` v2 backend push event wrappers matching all 16 `pamu://*` host event names.
 
 use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
-        AntigravityAuthEventPayload, BrowserPreviewEventPayload, MenuAction,
-        NotificationClickedEvent, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
-        ThreadActivityEvent, ThreadsAutoArchivedEvent,
+        AntigravityAuthEventPayload, BrowserPreviewEventPayload, ExitPromptDismissedPayload,
+        ExitPromptPayload, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
+        ScheduledTasksChangedEvent, ThreadActivityEvent, ThreadsAutoArchivedEvent,
     },
-    model::RuntimeExitSummary,
     updater::DesktopUpdateState,
     usage::RuntimeQuotaUpdatedEvent,
     workspace_files::WorkspaceDirectoriesChangedEvent,
@@ -29,7 +28,12 @@ pub struct BrowserPreviewPushEvent(pub BrowserPreviewEventPayload);
 /// Typed backend push event for `pamu://exit-requested`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://exit-requested")]
-pub struct ExitPromptEvent(pub RuntimeExitSummary);
+pub struct ExitPromptEvent(pub ExitPromptPayload);
+
+/// Typed backend push event for `pamu://exit-prompt-dismissed`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://exit-prompt-dismissed")]
+pub struct ExitPromptDismissedEvent(pub ExitPromptDismissedPayload);
 
 /// Typed backend push event for `pamu://exit-settling`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
@@ -91,12 +95,13 @@ pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
 
-/// Collects all 15 authoritative typed backend push events for both production and mock runtimes.
+/// Collects all 16 authoritative typed backend push events for both production and mock runtimes.
 pub(crate) fn collect_ipc_events() -> Events {
     collect_events![
         AntigravityAuthPushEvent,
         BrowserPreviewPushEvent,
         ExitPromptEvent,
+        ExitPromptDismissedEvent,
         ExitSettlingEvent,
         GitChangedPushEvent,
         MenuActionEvent,

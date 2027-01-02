@@ -694,6 +694,7 @@ describe("navigationStore.openProviderSettings & keyed ephemeral cleaner registr
           platform: "windows",
           version: "0.1.0",
           logDir: "/logs",
+          trayAvailable: true,
         }),
         updateDesktopSettings: async (patch) => {
           await new Promise((resolve) => setTimeout(resolve, 10));
@@ -771,7 +772,20 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
 
     try {
       useDraftStore.getState().reset();
-      useLifecycleStore.setState({ exitPrompt: null, exitSettling: false });
+      useLifecycleStore.setState({
+        exitPrompt: {
+          shuttingDown: false,
+          activeTurns: [],
+          pendingInteractions: [],
+          activeWorktreeCreations: [],
+          activeCheckpointRestores: [],
+          activeGitDeliveries: [],
+          activeCompactions: [],
+        },
+        exitPromptId: 1,
+        dismissedExitPromptId: 0,
+        exitSettling: false,
+      });
 
       useDraftStore.getState().setThreadDraft("t-flush-1", "first unsent");
       useDraftStore.getState().setThreadDraft("t-flush-2", "second unsent");

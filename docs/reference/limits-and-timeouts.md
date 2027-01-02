@@ -199,16 +199,16 @@
 
 ### 诊断包、自动更新、日志与启停预算
 
-| 常量 / 项                                                                              | 值                                            |
-| -------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                          | `10 MiB`                                      |
-| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                       | `15 s` / `6 h`                                |
-| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT`        | `512 MiB` / `60 s` / `600 s`                  |
-| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                         | `5 MiB` / `9` / `7` 天 / `50 MiB`             |
-| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                       | `5 MiB` / `2` / `64 KiB`                      |
-| 启动与退出（`startup/` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms` |
-| `HEADLESS_IDLE_EXIT_TIMEOUT`（`lifecycle/idle_exit.rs`）                               | `15 min`                                      |
-| 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`           | `5` 份 / `2 GiB`                              |
+| 常量 / 项                                                                              | 值                                                                |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                          | `10 MiB`                                                          |
+| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                       | `15 s` / `6 h`                                                    |
+| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT`        | `512 MiB` / `60 s` / `600 s`                                      |
+| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                         | `5 MiB` / `9` / `7` 天 / `50 MiB`                                 |
+| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                       | `5 MiB` / `2` / `64 KiB`                                          |
+| 启动与退出（`startup/` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms`（隐藏唤醒 `2.5 s`） |
+| `HEADLESS_IDLE_EXIT_TIMEOUT`（`lifecycle/idle_exit.rs`）                               | `15 min`                                                          |
+| 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`           | `5` 份 / `2 GiB`                                                  |
 
 ## 默认远端端点
 

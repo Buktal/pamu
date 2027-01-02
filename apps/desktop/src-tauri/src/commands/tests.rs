@@ -1325,6 +1325,16 @@ mod ipc_glue_and_state_injection_tests {
             _f: F,
         ) {
         }
+        fn check_sync_state_1<
+            'a,
+            S: Send + Sync + 'static,
+            A,
+            R,
+            F: Fn(MainWindow, State<'a, S>, A) -> HostResult<R>,
+        >(
+            _f: F,
+        ) {
+        }
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
@@ -1355,8 +1365,8 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         check_sync::<(), _>(shell_request_exit);
-        check_sync_state_0::<DesktopHost, (), _>(shell_cancel_exit);
-        check_sync::<(), _>(shell_confirm_exit);
+        check_sync_state_1::<DesktopHost, u64, (), _>(shell_cancel_exit);
+        check_sync_state_1::<DesktopHost, u64, (), _>(shell_confirm_exit);
         check_sync_state_0::<
             DesktopHost,
             pamu_agent_runtime::host_contracts::StartupRecoveryState,
@@ -1451,13 +1461,15 @@ mod ipc_glue_and_state_injection_tests {
             CommandFailureCode::HostOpenFailed
         );
 
-        // Exit prompt -> cancel -> re-prompt -> begin_shutdown matches `shell_{request,cancel,confirm}_exit`.
+        // Exit prompt -> cancel -> re-prompt -> try_confirm_prompt matches `shell_{request,cancel,confirm}_exit`.
         let coordinator = ExitCoordinator::default();
-        assert!(coordinator.begin_prompt());
-        assert!(!coordinator.begin_prompt());
-        assert!(coordinator.cancel_prompt());
-        assert!(coordinator.begin_prompt());
-        assert!(coordinator.begin_shutdown());
+        let first_id = coordinator.begin_prompt().expect("first prompt");
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(coordinator.cancel_prompt_for(first_id));
+        let second_id = coordinator.begin_prompt().expect("second prompt");
+        assert_eq!(second_id, first_id + 1);
+        assert!(!coordinator.try_confirm_prompt(first_id));
+        assert!(coordinator.try_confirm_prompt(second_id));
         assert!(coordinator.is_shutting_down());
     }
 

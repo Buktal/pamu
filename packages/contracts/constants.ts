@@ -202,6 +202,7 @@ export const INTERRUPTED_UNSTARTED_BY_EXIT_REASON = "Pamu 退出时该消息尚�
 export const ANTIGRAVITY_AUTH_EVENT = "pamu://antigravity-auth-event";
 export const BROWSER_PREVIEW_EVENT = "pamu://browser-preview-event";
 export const EXIT_PROMPT_EVENT = "pamu://exit-requested";
+export const EXIT_PROMPT_DISMISSED_EVENT = "pamu://exit-prompt-dismissed";
 export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
