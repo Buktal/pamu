@@ -2876,6 +2876,11 @@ mod settings_transfer_tests {
     fn export_redacts_all_secret_refs_and_omits_machine_local_fields() {
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
+        let old_worktrees = dir
+            .path()
+            .join("old-worktrees")
+            .to_string_lossy()
+            .into_owned();
         store
             .update(|cfg| {
                 cfg.theme = ThemePreference::Dark;
@@ -2886,7 +2891,7 @@ mod settings_transfer_tests {
                     y: 50,
                     maximized: false,
                 });
-                cfg.previous_worktrees_directories = vec!["/tmp/old-worktrees".to_string()];
+                cfg.previous_worktrees_directories = vec![old_worktrees.clone()];
                 cfg.outbound_proxy = OutboundProxySettings {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some("http://proxy.local:8080".to_string()),
