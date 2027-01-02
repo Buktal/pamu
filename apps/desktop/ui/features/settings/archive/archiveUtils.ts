@@ -92,7 +92,7 @@ function resolveArchiveGroupIdentity(
   return { key, matchedWorkspace };
 }
 
-// Collects unfiltered workspace group keys from SQLite per-workspace counts plus any loaded orphan threads.
+// Collects unfiltered workspace group keys from SQLite per-workspace/root counts plus loaded threads.
 export function collectArchiveWorkspaceGroupKeysFromCounts(
   workspaces: readonly Workspace[],
   workspaceCounts: readonly ArchivedWorkspaceCount[],
@@ -100,16 +100,34 @@ export function collectArchiveWorkspaceGroupKeysFromCounts(
 ): ReadonlySet<string> {
   const { workspaceById, workspaceByPath } = buildWorkspaceLookup(workspaces);
   const keys = new Set<string>();
+  let hasAnonymousUnassignedCount = false;
   for (const entry of workspaceCounts) {
-    if (entry.workspaceId && entry.count > 0) {
+    if (entry.count <= 0) continue;
+    if (entry.workspaceId) {
       const matched = workspaceById.get(entry.workspaceId);
       keys.add(`ws:${matched?.id ?? entry.workspaceId}`);
+    } else if (entry.executionRootPath) {
+      const normalized = normalizeExecutionRootPathKey(entry.executionRootPath);
+      const matched = workspaceByPath.get(normalized);
+      keys.add(matched ? `ws:${matched.id}` : `path:${normalized}`);
+    } else {
+      hasAnonymousUnassignedCount = true;
     }
   }
+  let hasLoadedUnassigned = false;
   for (const thread of loadedThreads) {
-    keys.add(
-      resolveArchiveGroupIdentity(thread, workspaceById, workspaceByPath).key,
+    const identity = resolveArchiveGroupIdentity(
+      thread,
+      workspaceById,
+      workspaceByPath,
     );
+    keys.add(identity.key);
+    if (!identity.matchedWorkspace && thread.workspaceId === null) {
+      hasLoadedUnassigned = true;
+    }
+  }
+  if (hasAnonymousUnassignedCount && !hasLoadedUnassigned) {
+    keys.add("ws:unassigned");
   }
   return keys;
 }
@@ -123,10 +141,30 @@ export function groupArchivedThreadsByWorkspace(
 ): ArchiveWorkspaceGroup[] {
   const { workspaceById, workspaceByPath } = buildWorkspaceLookup(workspaces);
   const countByWorkspaceId = new Map<string, number>();
+  const countByUnassignedPath = new Map<string, number>();
   if (workspaceCounts) {
     for (const entry of workspaceCounts) {
       if (entry.workspaceId) {
-        countByWorkspaceId.set(entry.workspaceId, entry.count);
+        countByWorkspaceId.set(
+          entry.workspaceId,
+          (countByWorkspaceId.get(entry.workspaceId) ?? 0) + entry.count,
+        );
+      } else if (entry.executionRootPath) {
+        const normalized = normalizeExecutionRootPathKey(
+          entry.executionRootPath,
+        );
+        const matched = workspaceByPath.get(normalized);
+        if (matched) {
+          countByWorkspaceId.set(
+            matched.id,
+            (countByWorkspaceId.get(matched.id) ?? 0) + entry.count,
+          );
+        } else {
+          countByUnassignedPath.set(
+            normalized,
+            (countByUnassignedPath.get(normalized) ?? 0) + entry.count,
+          );
+        }
       }
     }
   }
@@ -159,9 +197,12 @@ export function groupArchivedThreadsByWorkspace(
   const groups = Array.from(groupsByKey.values());
   for (const group of groups) {
     group.threads.sort((a, b) => compareArchivedThreads(a, b, sort));
-    const reportedCount = group.workspaceId
-      ? countByWorkspaceId.get(group.workspaceId)
-      : undefined;
+    const reportedCount =
+      group.workspaceId !== null
+        ? countByWorkspaceId.get(group.workspaceId)
+        : countByUnassignedPath.get(
+            normalizeExecutionRootPathKey(group.workspacePath),
+          );
     group.totalCount = Math.max(group.threads.length, reportedCount ?? 0);
   }
 

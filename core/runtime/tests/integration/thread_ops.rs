@@ -712,11 +712,8 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
     // CreatedAt DESC: t3 was created last, then t2, then t1.
     let by_created = runtime
         .list_archived_threads(ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
-            limit: None,
-            offset: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -727,10 +724,7 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
     let alpha_only = runtime
         .list_archived_threads(ArchivedThreadsQuery {
             workspace_id: Some(ws_a_id),
-            query: None,
-            sort: ArchivedThreadSort::UpdatedAt,
-            limit: None,
-            offset: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -740,11 +734,9 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
     // Filter by CJK keyword across workspaces.
     let keyword_hits = runtime
         .list_archived_threads(ArchivedThreadsQuery {
-            workspace_id: None,
             query: Some("支付".into()),
             sort: ArchivedThreadSort::CreatedAt,
-            limit: None,
-            offset: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -780,10 +772,7 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
     let remaining_archived = runtime
         .list_archived_threads(ArchivedThreadsQuery {
             workspace_id: Some(ws_b_id),
-            query: None,
-            sort: ArchivedThreadSort::UpdatedAt,
-            limit: None,
-            offset: None,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -1142,11 +1131,10 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
 
     let page1 = runtime
         .list_archived_threads(ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
             limit: Some(2),
             offset: Some(0),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -1157,11 +1145,10 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
 
     let page2 = runtime
         .list_archived_threads(ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
             limit: Some(2),
             offset: Some(2),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -1170,11 +1157,10 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
 
     let page3 = runtime
         .list_archived_threads(ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
             limit: Some(2),
             offset: Some(4),
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -1185,10 +1171,8 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
     let alpha_ids = runtime
         .list_archived_thread_ids(ArchivedThreadsQuery {
             workspace_id: Some(ws_a_id),
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
-            limit: None,
-            offset: None,
+            ..Default::default()
         })
         .await
         .unwrap();

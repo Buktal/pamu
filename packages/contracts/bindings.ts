@@ -997,15 +997,18 @@ export type ArchivedThreadsPage = {
 /**  Filter, ordering, and pagination parameters for listing archived threads. */
 export type ArchivedThreadsQuery = {
 	workspaceId?: string | null,
+	/**  Filters strictly `workspace_id IS NULL` threads matching one exact `execution_root_path`. */
+	unassignedExecutionRoot?: string | null,
 	query?: string | null,
 	sort?: ArchivedThreadSort,
 	limit?: number | null,
 	offset?: number | null,
 };
 
-/**  Per-workspace archived thread count entry returned alongside a paginated archive page. */
+/**  Per-workspace (or per-unassigned execution root) archived thread count entry returned alongside a page. */
 export type ArchivedWorkspaceCount = {
 	workspaceId: string | null,
+	executionRootPath?: string | null,
 	count: number,
 };
 

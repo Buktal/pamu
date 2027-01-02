@@ -138,6 +138,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         args: {
           query: {
             workspaceId: null,
+            unassignedExecutionRoot: null,
             query: null,
             sort: "updatedAt",
             limit: null,
@@ -150,6 +151,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         args: {
           query: {
             workspaceId: "ws-1",
+            unassignedExecutionRoot: null,
             query: null,
             sort: "updatedAt",
             limit: null,

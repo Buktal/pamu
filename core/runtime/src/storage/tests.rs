@@ -5300,11 +5300,10 @@ fn list_archived_threads_paginates_2000_rows_uses_indexes_and_skips_config_json(
     // Page 1 reads at most 50 rows, skips instance_config_json (provider_config is None), and reports full totals.
     let page1 = store
         .list_archived_threads(&ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::UpdatedAt,
             limit: Some(50),
             offset: Some(0),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(page1.items.len(), 50);
@@ -5336,11 +5335,10 @@ fn list_archived_threads_paginates_2000_rows_uses_indexes_and_skips_config_json(
     // Final page sets has_more = false.
     let last_page = store
         .list_archived_threads(&ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::UpdatedAt,
             limit: Some(50),
             offset: Some(1_950),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(last_page.items.len(), 50);
@@ -5354,11 +5352,10 @@ fn list_archived_threads_paginates_2000_rows_uses_indexes_and_skips_config_json(
     // limit = 0 acts as a lightweight summary query reading 0 thread rows.
     let summary_only = store
         .list_archived_threads(&ArchivedThreadsQuery {
-            workspace_id: None,
-            query: None,
             sort: ArchivedThreadSort::CreatedAt,
             limit: Some(0),
             offset: Some(0),
+            ..Default::default()
         })
         .unwrap();
     assert!(summary_only.items.is_empty());
@@ -5486,6 +5483,123 @@ fn list_archived_threads_sql_keyword_escaping_matches_literals_across_fields() {
         })
         .unwrap();
     assert_eq!(ws_name_hits, vec![t_ws_name]);
+}
+
+/// Verifies `unassigned_execution_root` filters strictly `workspace_id IS NULL` archived threads
+/// by exact execution root path and `list_archived_thread_ids` enforces `MAX_ARCHIVED_BATCH_IDS`.
+#[test]
+fn list_archived_thread_ids_filters_unassigned_and_enforces_batch_cap() {
+    use crate::model::{ArchivedThreadsQuery, MAX_ARCHIVED_BATCH_IDS};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("archive-cap.sqlite3")).unwrap();
+    let ws_id = Uuid::new_v4();
+    let unassigned_match = Uuid::new_v4();
+    let unassigned_other = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, '/repos/bound', '/repos/bound', 'Bound', 1000, 1000, 1000)",
+            params![ws_id],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', ?4, 'read_only', ?5, ?5, ?5)",
+            )
+            .unwrap();
+        insert
+            .execute(params![
+                unassigned_match,
+                Option::<Uuid>::None,
+                "/scratch/a",
+                "Scratch alpha",
+                20_000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                unassigned_other,
+                Option::<Uuid>::None,
+                "/scratch/b",
+                "Scratch beta",
+                19_999_i64
+            ])
+            .unwrap();
+        // Exceed MAX_ARCHIVED_BATCH_IDS in total archived threads to verify the hard LIMIT.
+        for i in 0..(MAX_ARCHIVED_BATCH_IDS + 5) {
+            let ts = 1_000 + i as i64;
+            insert
+                .execute(params![
+                    Uuid::new_v4(),
+                    Some(ws_id),
+                    "/repos/bound",
+                    format!("Bound #{i}"),
+                    ts
+                ])
+                .unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    // Counts partition `workspace_id IS NULL` rows strictly by `execution_root_path`.
+    let summary = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            limit: Some(0),
+            ..Default::default()
+        })
+        .unwrap();
+    let scratch_a_count = summary
+        .workspace_counts
+        .iter()
+        .find(|c| {
+            c.workspace_id.is_none() && c.execution_root_path.as_deref() == Some("/scratch/a")
+        })
+        .map(|c| c.count);
+    let scratch_b_count = summary
+        .workspace_counts
+        .iter()
+        .find(|c| {
+            c.workspace_id.is_none() && c.execution_root_path.as_deref() == Some("/scratch/b")
+        })
+        .map(|c| c.count);
+    assert_eq!(scratch_a_count, Some(1));
+    assert_eq!(scratch_b_count, Some(1));
+
+    let unassigned_root_a = store
+        .list_archived_thread_ids(&ArchivedThreadsQuery {
+            unassigned_execution_root: Some("/scratch/a".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(unassigned_root_a, vec![unassigned_match]);
+
+    let unassigned_root_b = store
+        .list_archived_thread_ids(&ArchivedThreadsQuery {
+            unassigned_execution_root: Some("/scratch/b".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(unassigned_root_b, vec![unassigned_other]);
+
+    let unassigned_filtered = store
+        .list_archived_thread_ids(&ArchivedThreadsQuery {
+            unassigned_execution_root: Some("/scratch/a".into()),
+            query: Some("alpha".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(unassigned_filtered, vec![unassigned_match]);
+
+    let capped = store
+        .list_archived_thread_ids(&ArchivedThreadsQuery::default())
+        .unwrap();
+    assert_eq!(capped.len(), MAX_ARCHIVED_BATCH_IDS);
 }
 
 /// Verifies `threads` baseline v1 exposes `origin`, `mcp_caller_label`, and `mcp_parent_thread_id`

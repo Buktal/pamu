@@ -65,6 +65,7 @@ describe("client entry defaults", () => {
       offset: 100,
     });
     await listArchivedThreadIds({ workspaceId: "ws-2", query: "pay" });
+    await listArchivedThreadIds({ unassignedExecutionRoot: "/scratch/a" });
     await getThreadHistoryPage({ threadId: "t-1", cursor: "c-1" });
     await getThreadHistoryPage({
       threadId: "t-1",
@@ -75,6 +76,7 @@ describe("client entry defaults", () => {
     expect(archivedQueries).toEqual([
       {
         workspaceId: null,
+        unassignedExecutionRoot: null,
         query: null,
         sort: "updatedAt",
         limit: null,
@@ -82,6 +84,7 @@ describe("client entry defaults", () => {
       },
       {
         workspaceId: "ws-2",
+        unassignedExecutionRoot: null,
         query: null,
         sort: "createdAt",
         limit: 50,
@@ -91,7 +94,16 @@ describe("client entry defaults", () => {
     expect(archivedIdQueries).toEqual([
       {
         workspaceId: "ws-2",
+        unassignedExecutionRoot: null,
         query: "pay",
+        sort: "updatedAt",
+        limit: null,
+        offset: null,
+      },
+      {
+        workspaceId: null,
+        unassignedExecutionRoot: "/scratch/a",
+        query: null,
         sort: "updatedAt",
         limit: null,
         offset: null,
