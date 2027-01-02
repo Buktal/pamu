@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, WorkspaceFilesService,
+    error::RuntimeCoreError,
     host_contracts::ScheduledTasksChangedEvent,
     scheduled_tasks::{
         CreateScheduledTaskInput, ScheduledTask, ScheduledTaskDestinationMode, ScheduledTaskError,
@@ -210,7 +211,7 @@ impl ScheduledTaskService {
             .await
     }
 
-    /// Returns the earliest pending `next_run_at` timestamp, serving idle wakeups from memory without querying SQLite.
+    /// Returns the earliest pending `next_run_at` timestamp excluding running tasks (both SQL and in-memory).
     pub async fn earliest_due_at(&self) -> Result<Option<i64>, RuntimeError> {
         if let Some((_, cached)) = *self
             .inner
@@ -221,10 +222,18 @@ impl ScheduledTaskService {
             return Ok(cached);
         }
         let gen_before = self.inner.due_cache_gen.load(Ordering::Acquire);
+        let active_ids: Vec<Uuid> = self
+            .inner
+            .active_tasks
+            .lock()
+            .expect("lock poisoned")
+            .keys()
+            .copied()
+            .collect();
         let due = self
             .inner
             .store
-            .read(|store| store.earliest_scheduled_task_due_at())
+            .read(move |store| store.earliest_scheduled_task_due_at_excluding(&active_ids))
             .await?;
         if self.inner.due_cache_gen.load(Ordering::Acquire) == gen_before {
             *self
@@ -351,20 +360,36 @@ impl ScheduledTaskService {
         Ok(updated)
     }
 
-    /// Hard-deletes a scheduled task and cascades its persisted run ledger.
+    /// Hard-deletes a scheduled task, cancels any in-flight run for it, and cascades its persisted run ledger.
     pub async fn delete(&self, task_id: Uuid) -> Result<bool, RuntimeError> {
+        self.cancel_active_task(task_id);
         let deleted = self
             .inner
             .store
             .write(move |store| store.delete_scheduled_task(task_id))
             .await?;
+        self.cancel_active_task(task_id);
         if deleted {
             self.notify_changed(Some(task_id));
         }
         Ok(deleted)
     }
 
-    /// Spawns one already-claimed task execution and waits until its `Running` row is persisted.
+    /// Cancels the active run token for `task_id` if one is currently executing.
+    fn cancel_active_task(&self, task_id: Uuid) {
+        let token = self
+            .inner
+            .active_tasks
+            .lock()
+            .expect("lock poisoned")
+            .get(&task_id)
+            .map(|entry| entry.cancel.clone());
+        if let Some(cancel) = token {
+            cancel.cancel();
+        }
+    }
+
+    /// Spawns one already-claimed task execution and waits until its `Running` row persists or fails.
     async fn spawn_claimed_run(
         &self,
         task: ScheduledTask,
@@ -372,11 +397,12 @@ impl ScheduledTaskService {
         trigger: ScheduledTaskRunTrigger,
         scheduled_for_ms: Option<i64>,
         next_run_at_update: Option<Option<i64>>,
-    ) -> Uuid {
+    ) -> Result<Uuid, RuntimeError> {
         let task_id = task.id;
         let run_id = Uuid::new_v4();
         let inner = Arc::clone(&self.inner);
-        let (persisted_tx, persisted_rx) = tokio::sync::oneshot::channel::<()>();
+        let (persisted_tx, persisted_rx) =
+            tokio::sync::oneshot::channel::<Result<(), RuntimeError>>();
         self.inner.task_tracker.spawn(async move {
             let mut tx_opt = Some(persisted_tx);
             let inner_for_release = Arc::clone(&inner);
@@ -389,14 +415,24 @@ impl ScheduledTaskService {
                 Arc::clone(&inner.pre_turn_count),
                 run_id,
                 task_cancel,
-                || {
+                |persist_result| {
+                    if persist_result.is_err() {
+                        inner
+                            .active_tasks
+                            .lock()
+                            .expect("lock poisoned")
+                            .remove(&task_id);
+                        inner.task_settled.notify_waiters();
+                    }
                     inner.due_cache_gen.fetch_add(1, Ordering::AcqRel);
                     *inner.cached_earliest_due.lock().expect("lock poisoned") = None;
-                    let _ = inner.changed_tx.send(ScheduledTasksChangedEvent {
-                        task_id: Some(task_id),
-                    });
+                    if persist_result.is_ok() {
+                        let _ = inner.changed_tx.send(ScheduledTasksChangedEvent {
+                            task_id: Some(task_id),
+                        });
+                    }
                     if let Some(tx) = tx_opt.take() {
-                        let _ = tx.send(());
+                        let _ = tx.send(persist_result);
                     }
                 },
                 move || {
@@ -422,12 +458,18 @@ impl ScheduledTaskService {
             });
             inner.wakeup.notify_one();
         });
-        let _ = persisted_rx.await;
-        run_id
+        match persisted_rx.await {
+            Ok(Ok(())) => Ok(run_id),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown)),
+        }
     }
 
     /// Triggers an immediate manual run without consuming one-shot schedules or advancing `next_run_at`.
     pub async fn run_now(&self, task_id: Uuid) -> Result<Uuid, RuntimeError> {
+        if self.inner.shutdown.is_cancelled() {
+            return Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown));
+        }
         let task = self
             .inner
             .store
@@ -438,15 +480,14 @@ impl ScheduledTaskService {
                 ScheduledTaskError::AlreadyRunning,
             ));
         };
-        Ok(self
-            .spawn_claimed_run(
-                task,
-                task_cancel,
-                ScheduledTaskRunTrigger::Manual,
-                None,
-                None,
-            )
-            .await)
+        self.spawn_claimed_run(
+            task,
+            task_cancel,
+            ScheduledTaskRunTrigger::Manual,
+            None,
+            None,
+        )
+        .await
     }
 
     /// Recomputes `next_run_at` for enabled tasks tracking the host local timezone after a timezone change.
@@ -499,6 +540,9 @@ impl ScheduledTaskService {
             .await?;
         let credit = grace_credit_ms.max(0);
         for task in due {
+            if self.is_task_active(task.id) {
+                continue;
+            }
             let Some(due_at) = task.next_run_at else {
                 continue;
             };
@@ -512,15 +556,14 @@ impl ScheduledTaskService {
                 continue;
             };
             let next_slot = compute_next_run_at(&task.schedule, now_ms).ok().flatten();
-            let _ = self
-                .spawn_claimed_run(
-                    task,
-                    task_cancel,
-                    ScheduledTaskRunTrigger::Scheduled,
-                    Some(due_at),
-                    Some(next_slot),
-                )
-                .await;
+            self.spawn_claimed_run(
+                task,
+                task_cancel,
+                ScheduledTaskRunTrigger::Scheduled,
+                Some(due_at),
+                Some(next_slot),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -564,20 +607,33 @@ impl ScheduledTaskService {
         Ok(())
     }
 
-    /// Atomically marks `task_id` active for `workspace_id` and returns its child cancellation token.
+    /// Reports whether `task_id` is currently claimed in the in-memory active set.
+    fn is_task_active(&self, task_id: Uuid) -> bool {
+        self.inner
+            .active_tasks
+            .lock()
+            .expect("lock poisoned")
+            .contains_key(&task_id)
+    }
+
+    /// Atomically marks `task_id` active for `workspace_id`, invalidates the due cache, and returns its child cancel token.
     fn try_claim_task(&self, task_id: Uuid, workspace_id: Uuid) -> Option<CancellationToken> {
-        let mut active = self.inner.active_tasks.lock().expect("lock poisoned");
-        if active.contains_key(&task_id) {
-            return None;
-        }
-        let cancel = self.inner.shutdown.child_token();
-        active.insert(
-            task_id,
-            ActiveScheduledTask {
-                workspace_id,
-                cancel: cancel.clone(),
-            },
-        );
+        let cancel = {
+            let mut active = self.inner.active_tasks.lock().expect("lock poisoned");
+            if active.contains_key(&task_id) {
+                return None;
+            }
+            let cancel = self.inner.shutdown.child_token();
+            active.insert(
+                task_id,
+                ActiveScheduledTask {
+                    workspace_id,
+                    cancel: cancel.clone(),
+                },
+            );
+            cancel
+        };
+        self.invalidate_due_cache();
         Some(cancel)
     }
 

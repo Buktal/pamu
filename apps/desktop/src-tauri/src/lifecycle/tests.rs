@@ -2234,3 +2234,169 @@ mod background_and_cli_lifecycle_tests {
         assert!(triggered.load(Ordering::Acquire));
     }
 }
+
+mod scheduled_task_loop_tests {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::scheduled_tasks::{
+        LoopFuture, ScheduledTaskLoopDriver, compute_error_backoff, run_scheduled_task_loop,
+    };
+
+    struct FakeSchedulerDriver {
+        due_always_overdue: AtomicBool,
+        fail_ticks_remaining: AtomicUsize,
+        fail_due_queries_remaining: AtomicUsize,
+        tick_calls: AtomicUsize,
+        due_calls: AtomicUsize,
+        cancel_on_tick: Option<(usize, CancellationToken)>,
+        notify: Notify,
+    }
+
+    impl ScheduledTaskLoopDriver for FakeSchedulerDriver {
+        fn earliest_due_at(&self) -> LoopFuture<'_, Result<Option<i64>, &'static str>> {
+            Box::pin(async move {
+                self.due_calls.fetch_add(1, Ordering::AcqRel);
+                let remaining = self.fail_due_queries_remaining.load(Ordering::Acquire);
+                if remaining > 0 {
+                    self.fail_due_queries_remaining
+                        .fetch_sub(1, Ordering::AcqRel);
+                    return Err("simulated storage read failure");
+                }
+                if self.due_always_overdue.load(Ordering::Acquire) {
+                    Ok(Some(1))
+                } else {
+                    Ok(None)
+                }
+            })
+        }
+
+        fn tick_with_grace_credit(
+            &self,
+            _now_ms: i64,
+            _grace_credit_ms: i64,
+        ) -> LoopFuture<'_, Result<(), &'static str>> {
+            Box::pin(async move {
+                let count = self.tick_calls.fetch_add(1, Ordering::AcqRel) + 1;
+                if let Some((target, token)) = &self.cancel_on_tick
+                    && count >= *target
+                {
+                    token.cancel();
+                }
+                let remaining = self.fail_ticks_remaining.load(Ordering::Acquire);
+                if remaining > 0 {
+                    self.fail_ticks_remaining.fetch_sub(1, Ordering::AcqRel);
+                    return Err("simulated storage write failure");
+                }
+                Ok(())
+            })
+        }
+
+        fn recompute_local_timezone_schedules(
+            &self,
+            _now_ms: i64,
+        ) -> LoopFuture<'_, Result<(), &'static str>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn notified(&self) -> LoopFuture<'_, ()> {
+            Box::pin(async move { self.notify.notified().await })
+        }
+    }
+
+    /// Verifies exponential error backoff doubles per failure and clamps at the configured cap.
+    #[test]
+    fn persistence_error_backoff_grows_exponentially_and_caps() {
+        let base = Duration::from_secs(1);
+        let max = Duration::from_secs(30);
+        assert_eq!(compute_error_backoff(1, base, max), Duration::from_secs(1));
+        assert_eq!(compute_error_backoff(2, base, max), Duration::from_secs(2));
+        assert_eq!(compute_error_backoff(3, base, max), Duration::from_secs(4));
+        assert_eq!(compute_error_backoff(4, base, max), Duration::from_secs(8));
+        assert_eq!(compute_error_backoff(5, base, max), Duration::from_secs(16));
+        assert_eq!(compute_error_backoff(6, base, max), Duration::from_secs(30));
+        assert_eq!(
+            compute_error_backoff(100, base, max),
+            Duration::from_secs(30)
+        );
+    }
+
+    /// Verifies the host scheduler loop exits immediately on shutdown cancellation even when a
+    /// task remains overdue (preventing 100% CPU shutdown spin).
+    #[tokio::test]
+    async fn scheduler_loop_exits_promptly_on_shutdown_while_task_is_due() {
+        let shutdown = CancellationToken::new();
+        let driver = Arc::new(FakeSchedulerDriver {
+            due_always_overdue: AtomicBool::new(true),
+            fail_ticks_remaining: AtomicUsize::new(0),
+            fail_due_queries_remaining: AtomicUsize::new(0),
+            tick_calls: AtomicUsize::new(0),
+            due_calls: AtomicUsize::new(0),
+            // Call 1 is startup tick; call 2 is first loop tick -> triggers shutdown cancellation.
+            cancel_on_tick: Some((2, shutdown.clone())),
+            notify: Notify::new(),
+        });
+
+        let driver_for_loop = Arc::clone(&driver);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_scheduled_task_loop(
+                driver_for_loop.as_ref(),
+                shutdown,
+                Duration::from_millis(20),
+                Duration::from_millis(200),
+            ),
+        )
+        .await
+        .expect("scheduler loop must exit promptly when shutdown cancels during overdue ticks");
+
+        assert_eq!(driver.tick_calls.load(Ordering::Acquire), 2);
+    }
+
+    /// Verifies repeated storage persistence failures apply exponential backoff instead of spinning
+    /// tightly, and still exit immediately when shutdown fires during backoff.
+    #[tokio::test]
+    async fn scheduler_loop_backs_off_exponentially_on_persistence_errors() {
+        let shutdown = CancellationToken::new();
+        let driver = Arc::new(FakeSchedulerDriver {
+            due_always_overdue: AtomicBool::new(true),
+            // Startup tick succeeds (0), then 2 due query errors + 2 tick errors before cancel.
+            fail_ticks_remaining: AtomicUsize::new(3),
+            fail_due_queries_remaining: AtomicUsize::new(0),
+            tick_calls: AtomicUsize::new(0),
+            due_calls: AtomicUsize::new(0),
+            // Cancel on 4th tick attempt (after 3 failures backed off by 30ms + 60ms + 120ms = 210ms).
+            cancel_on_tick: Some((4, shutdown.clone())),
+            notify: Notify::new(),
+        });
+
+        let started = Instant::now();
+        let driver_for_loop = Arc::clone(&driver);
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            run_scheduled_task_loop(
+                driver_for_loop.as_ref(),
+                shutdown,
+                Duration::from_millis(30),
+                Duration::from_millis(250),
+            ),
+        )
+        .await
+        .expect("scheduler loop must finish after bounded exponential backoff");
+        let elapsed = started.elapsed();
+
+        assert_eq!(driver.tick_calls.load(Ordering::Acquire), 4);
+        assert!(
+            elapsed >= Duration::from_millis(180),
+            "expected exponential backoff >= 180ms across 3 failures, got {elapsed:?}"
+        );
+    }
+}

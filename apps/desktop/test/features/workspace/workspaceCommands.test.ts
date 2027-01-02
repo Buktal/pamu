@@ -30,7 +30,6 @@ import {
   useWorkspaceCommandStore,
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace/workspaceCommands";
-import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
   SCHEDULED_TASKS_QUERY_KEY,
   useDraftStore,
@@ -298,27 +297,48 @@ describe("workspaceCommands", () => {
     reconcileActiveWorkspaceSelection([ws1, ws2]);
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-2");
 
+    const registeredPaths: string[] = [];
     installTestTransports({
       shell: {
         pickWorkspaceDirectory: async () => "/repo/c",
       },
       agent: {
-        registerWorkspace: async (path) =>
-          makeWorkspace({ id: "ws-3", path, name: "repo-c" }),
+        registerWorkspace: async (path) => {
+          registeredPaths.push(path);
+          return makeWorkspace({ id: "ws-3", path, name: "repo-c" });
+        },
         removeWorkspace: async () => {},
       },
     });
 
-    const openPromise = openWorkspaceWithPicker({ queryClient });
-    await Promise.resolve();
-    useWorkspaceTrustStore.getState().respond(true);
-    const opened = await openPromise;
+    const opened = await openWorkspaceWithPicker({ queryClient });
     expect(opened?.id).toBe("ws-3");
+    expect(registeredPaths).toEqual(["/repo/c"]);
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-3");
 
     const removed = await removeWorkspaceFromList("ws-3", { queryClient });
     expect(removed).toBe(true);
     expect(useNavigationStore.getState().activeWorkspaceId).toBeNull();
+  });
+
+  test("openWorkspaceWithPicker skips registration when folder picker is cancelled", async () => {
+    const queryClient = new QueryClient();
+    let registerCalls = 0;
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: async () => null,
+      },
+      agent: {
+        registerWorkspace: async (path) => {
+          registerCalls += 1;
+          return makeWorkspace({ id: "ws-cancelled", path });
+        },
+      },
+    });
+
+    const opened = await openWorkspaceWithPicker({ queryClient });
+    expect(opened).toBeNull();
+    expect(registerCalls).toBe(0);
   });
 
   test("removeWorkspaceFromList evicts owned active and archived threads, drafts, and invalidates scheduled tasks", async () => {

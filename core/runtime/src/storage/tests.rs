@@ -5208,6 +5208,146 @@ fn list_scheduled_tasks_keeps_stable_order_across_enable_toggles() {
     assert_eq!(after_pause_ws, expected_order);
 }
 
+/// Verifies due scheduled-task queries exclude `'running'` and in-memory excluded IDs while
+/// keeping never-run (`last_run_status IS NULL`) and previously settled tasks eligible.
+#[test]
+fn due_scheduled_task_queries_exclude_running_and_keep_never_run_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let (mut store, _) = Store::open(&db_path).unwrap();
+
+    let ws_dir = dir.path().join("ws-due");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let canonical = CanonicalWorkspace {
+        path: ws_dir.clone(),
+        path_str: ws_dir.to_string_lossy().into_owned(),
+        identity_key: ws_dir.to_string_lossy().into_owned(),
+        name: "ws-due".into(),
+    };
+    let mut seed_thread = sample_thread(canonical.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut seed_thread, 100)
+        .unwrap();
+    let ws_id = seed_thread.workspace_id.unwrap();
+
+    let policy = crate::scheduled_tasks::ScheduledTaskPolicy::default();
+    let running_id = Uuid::new_v4();
+    let never_run_id = Uuid::new_v4();
+    let settled_id = Uuid::new_v4();
+
+    for (id, title, next_run_at) in [
+        (running_id, "Running", Some(10_000)),
+        (never_run_id, "Never run", Some(20_000)),
+        (settled_id, "Settled", Some(30_000)),
+    ] {
+        store
+            .insert_scheduled_task(
+                &crate::storage::InsertScheduledTaskRow {
+                    id,
+                    workspace_id: ws_id,
+                    title: title.into(),
+                    prompt: "check".into(),
+                    rich_prompt_json: None,
+                    references: Vec::new(),
+                    enabled: true,
+                    lifecycle_status: crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Active,
+                    schedule: crate::scheduled_tasks::TaskSchedule::Interval {
+                        every_ms: 60_000,
+                        anchor_ms: 1_000,
+                    },
+                    destination_mode:
+                        crate::scheduled_tasks::ScheduledTaskDestinationMode::FreshSession,
+                    bound_thread_id: None,
+                    worktree_config:
+                        crate::scheduled_tasks::ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                    provider: "codex".into(),
+                    instance_id: "codex-default".into(),
+                    model_id: None,
+                    reasoning_effort: None,
+                    permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+                    gate_command: None,
+                    next_run_at,
+                    now_ms: 1_000,
+                },
+                policy,
+            )
+            .unwrap();
+    }
+
+    // Mark `running_id` as running and `settled_id` as succeeded; leave `never_run_id` with NULL status.
+    store
+        .insert_scheduled_task_run_and_prune(
+            &crate::storage::InsertScheduledTaskRunRow {
+                id: Uuid::new_v4(),
+                task_id: running_id,
+                trigger_kind: crate::scheduled_tasks::ScheduledTaskRunTrigger::Manual,
+                scheduled_for_ms: None,
+                status: crate::scheduled_tasks::ScheduledTaskRunStatus::Running,
+                skip_reason: None,
+                gate_exit_code: None,
+                gate_output: None,
+                error_message: None,
+                thread_id: None,
+                turn_id: None,
+                started_at: 5_000,
+                completed_at: None,
+                next_run_at_update: None,
+                lifecycle_update: None,
+            },
+            policy,
+        )
+        .unwrap();
+    store
+        .insert_scheduled_task_run_and_prune(
+            &crate::storage::InsertScheduledTaskRunRow {
+                id: Uuid::new_v4(),
+                task_id: settled_id,
+                trigger_kind: crate::scheduled_tasks::ScheduledTaskRunTrigger::Manual,
+                scheduled_for_ms: None,
+                status: crate::scheduled_tasks::ScheduledTaskRunStatus::Succeeded,
+                skip_reason: None,
+                gate_exit_code: None,
+                gate_output: None,
+                error_message: None,
+                thread_id: None,
+                turn_id: None,
+                started_at: 5_000,
+                completed_at: Some(6_000),
+                next_run_at_update: None,
+                lifecycle_update: None,
+            },
+            policy,
+        )
+        .unwrap();
+
+    // Never-run task (last_run_status IS NULL) is returned as earliest due; running task is excluded.
+    assert_eq!(
+        store.earliest_scheduled_task_due_at_excluding(&[]).unwrap(),
+        Some(20_000)
+    );
+    // In-memory exclusion skips never_run_id and falls through to settled_id.
+    assert_eq!(
+        store
+            .earliest_scheduled_task_due_at_excluding(&[never_run_id])
+            .unwrap(),
+        Some(30_000)
+    );
+    assert_eq!(
+        store
+            .earliest_scheduled_task_due_at_excluding(&[never_run_id, settled_id])
+            .unwrap(),
+        None
+    );
+
+    let due_ids: Vec<Uuid> = store
+        .list_due_scheduled_tasks(50_000)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.id)
+        .collect();
+    assert_eq!(due_ids, vec![never_run_id, settled_id]);
+}
+
 /// Verifies paginated archive listing across 2,000 rows uses partial archive indexes,
 /// returns bounded slices with accurate workspace counts, and skips `instance_config_json` decoding.
 #[test]
