@@ -8,8 +8,10 @@ export const MAX_SAME_ORIGIN_REDIRECTS = 3;
 export const MAX_MCP_TOOLS_PER_SERVER = 128;
 export const MAX_MCP_LIST_PAGES = 16;
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
-export const MCP_DISCOVERY_TIMEOUT_MS = 15_000;
+export const MCP_DISCOVERY_TIMEOUT_MS = 6_000;
+export const MCP_TOTAL_DISCOVERY_TIMEOUT_MS = 8_000;
 export const MCP_CALL_TIMEOUT_MS = 180_000;
+export const MAX_MCP_FAILURE_DETAIL_CHARS = 512;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const POST_REDIRECT_STATUSES = new Set([307, 308]);
@@ -257,7 +259,7 @@ export function buildInitializeParams() {
 }
 
 // Paginates `tools/list` on any MCP client implementing `request(...)` up to `MAX_MCP_TOOLS_PER_SERVER`.
-export async function listToolsPaginated(client) {
+export async function listToolsPaginated(client, externalSignal) {
   const tools = [];
   let cursor;
   for (let page = 0; page < MAX_MCP_LIST_PAGES; page += 1) {
@@ -265,6 +267,7 @@ export async function listToolsPaginated(client) {
       "tools/list",
       cursor ? { cursor } : {},
       MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
     );
     const batch = Array.isArray(result?.tools) ? result.tools : [];
     for (const tool of batch) {
@@ -278,4 +281,237 @@ export async function listToolsPaginated(client) {
     if (!cursor) break;
   }
   return tools;
+}
+
+// Escapes one argument token for Windows `cmd.exe /d /s /c` invocation of a non-unwrappable `.cmd`/`.bat` file.
+// Rejects control chars and batch-unquotable metacharacters (`"`, `%`, `!`) instead of corrupting
+// valid double-quoted paths or arguments with literal carets.
+function escapeWindowsCmdToken(token, quoteIfNeeded) {
+  if (/[\r\n\0]/.test(token)) {
+    throw new Error(
+      "Windows batch command argument contains control characters",
+    );
+  }
+  if (/["%!]/.test(token)) {
+    throw new Error(
+      "Windows batch command argument contains unsafe batch metacharacters",
+    );
+  }
+  const needsQuotes =
+    quoteIfNeeded || token.length === 0 || /[\s&|<>()^;=,]/.test(token);
+  if (!needsQuotes) {
+    return token;
+  }
+  return `"${token.replace(/(\\+)$/, "$1$1")}"`;
+}
+
+// Formats a safe Windows `cmd.exe /d /s /c` command line for batch scripts that cannot be unwrapped to `.exe`/Node.
+export function formatWindowsCmdCommandLine(command, args) {
+  const parts = [
+    escapeWindowsCmdToken(String(command), true),
+    ...(Array.isArray(args)
+      ? args.map((arg) => escapeWindowsCmdToken(String(arg), false))
+      : []),
+  ];
+  return `"${parts.join(" ")}"`;
+}
+
+// Truncates a failure diagnostic into a bounded single-line detail string.
+export function formatMcpFailureDetail(err) {
+  const raw = String(err?.message || err || "Unknown MCP error")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (raw.length <= MAX_MCP_FAILURE_DETAIL_CHARS) return raw;
+  return `${raw.slice(0, MAX_MCP_FAILURE_DETAIL_CHARS)}...`;
+}
+
+// Converts an MCP `CallToolResult` into Pi's `{ content, details }` tool execution return shape.
+export function formatMcpToolResult(serverName, toolName, result) {
+  const rawContent = Array.isArray(result?.content) ? result.content : [];
+  const content = rawContent.map((block) => {
+    if (block && block.type === "text" && typeof block.text === "string") {
+      return { type: "text", text: block.text };
+    }
+    return { type: "text", text: JSON.stringify(block) };
+  });
+  if (content.length === 0) {
+    content.push({ type: "text", text: JSON.stringify(result ?? {}) });
+  }
+  const isError = result?.isError === true;
+  if (isError) {
+    const msg = content.map((c) => c.text).join("\n") || "MCP tool call failed";
+    throw new Error(msg);
+  }
+  return {
+    content,
+    details: { server: serverName, tool: toolName, isError: false },
+  };
+}
+
+// Streamable HTTP JSON-RPC 2.0 client connecting Pi extensions to Internal Listener A or HTTP MCP servers.
+export class HttpMcpClient {
+  constructor(server) {
+    this.server = server;
+    this.url = server.transport.url;
+    this.headers = server.transport.headers || {};
+    this.sessionId = null;
+    this.sessionGen = 0;
+    this.initPromise = null;
+    this.nextId = 1;
+  }
+
+  // Posts one JSON-RPC message with manual same-origin redirects and bounded response reading.
+  async postRpc(payload, timeoutMs, externalSignal, options) {
+    const { signal, cleanup } = createTimeoutSignal(timeoutMs, externalSignal);
+    const sentGen = this.sessionGen;
+    const sentSessionId = options?.omitSessionId ? null : this.sessionId;
+    try {
+      const reqHeaders = {
+        ...this.headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      if (sentSessionId) {
+        reqHeaders["Mcp-Session-Id"] = sentSessionId;
+      }
+      const resp = await fetchSameOrigin(this.url, {
+        method: "POST",
+        headers: reqHeaders,
+        body: JSON.stringify(payload),
+        signal,
+      });
+      const nextSid = resp.headers.get("mcp-session-id");
+      if (nextSid?.trim() && this.sessionGen === sentGen) {
+        this.sessionId = nextSid.trim();
+      }
+      const text = await readBoundedText(resp, MAX_MCP_HTTP_BODY_BYTES);
+      if (!resp.ok) {
+        const err = new Error(`HTTP ${resp.status}: ${text.trim()}`);
+        err.httpStatus = resp.status;
+        err.sentSessionId = sentSessionId;
+        err.sessionGen = sentGen;
+        throw err;
+      }
+      if (!text.trim()) return null;
+      const contentType = (
+        resp.headers.get("content-type") || ""
+      ).toLowerCase();
+      if (contentType.includes("text/event-stream")) {
+        const frames = parseSseJsonFrames(text, MAX_MCP_SSE_EVENT_BYTES);
+        const match = frames.find((f) => f && f.id === payload.id);
+        return match ?? frames[frames.length - 1] ?? null;
+      }
+      return JSON.parse(text);
+    } finally {
+      cleanup();
+    }
+  }
+
+  // Sends one JSON-RPC request and returns its `result`, throwing on protocol error.
+  async request(method, params, timeoutMs, externalSignal, options) {
+    const id = this.nextId++;
+    const payload = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      ...(params !== undefined ? { params } : {}),
+    };
+    const frame = await this.postRpc(
+      payload,
+      timeoutMs,
+      externalSignal,
+      options,
+    );
+    if (!frame) {
+      throw new Error(
+        `MCP server '${this.server.name}' returned empty response for ${method}`,
+      );
+    }
+    if (frame.error) {
+      throw new Error(frame.error.message || `MCP error (${frame.error.code})`);
+    }
+    return frame.result;
+  }
+
+  // Performs MCP `initialize` + `notifications/initialized` with single-flight coalescing.
+  initialize(externalSignal) {
+    if (!this.initPromise) {
+      const promise = this.performInitialize(externalSignal).finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
+      });
+      this.initPromise = promise;
+    }
+    return this.initPromise;
+  }
+
+  // Executes one fresh MCP HTTP session handshake and advances `sessionGen`.
+  async performInitialize(externalSignal) {
+    this.sessionId = null;
+    this.sessionGen += 1;
+    await this.request(
+      "initialize",
+      buildInitializeParams(),
+      MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
+      { omitSessionId: true },
+    );
+    await this.postRpc(
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
+    ).catch(() => {});
+  }
+
+  // Re-initializes the HTTP session once per expired generation under single-flight coalescing.
+  async reinitializeOn404(failedGen, externalSignal) {
+    if (this.initPromise) {
+      await this.initPromise;
+      return;
+    }
+    if (this.sessionGen !== failedGen) {
+      return;
+    }
+    await this.initialize(externalSignal);
+  }
+
+  // Lists tools with bounded pagination up to `MAX_MCP_TOOLS_PER_SERVER`.
+  listTools(externalSignal) {
+    return listToolsPaginated(this, externalSignal);
+  }
+
+  // Invokes one tool via `tools/call`; on HTTP 404 expired session, re-handshakes once and
+  // surfaces an explicit session-reinitialized error instead of silently replaying side effects.
+  async callTool(name, args, externalSignal) {
+    const callGen = this.sessionGen;
+    try {
+      return await this.request(
+        "tools/call",
+        { name, arguments: args ?? {} },
+        MCP_CALL_TIMEOUT_MS,
+        externalSignal,
+      );
+    } catch (err) {
+      if (
+        err &&
+        err.httpStatus === 404 &&
+        err.sentSessionId &&
+        !externalSignal?.aborted
+      ) {
+        await this.reinitializeOn404(err.sessionGen ?? callGen, externalSignal);
+        throw new Error(
+          `HTTP 404: MCP session for '${this.server.name}' expired and was re-initialized; verify side effects before retrying '${name}'`,
+        );
+      }
+      throw err;
+    }
+  }
+
+  // Releases HTTP session state.
+  close() {
+    this.sessionId = null;
+    this.sessionGen += 1;
+    this.initPromise = null;
+  }
 }

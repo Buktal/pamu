@@ -27,7 +27,7 @@ pub const ACP_REGISTRY_FETCH_TIMEOUT_MS: u64 = 15_000;
 pub const MARKETPLACE_CACHE_TTL_MS: u64 = 10 * 60 * 1_000;
 
 /// Per-CLI local `--version` discovery/probe timeout (ms).
-pub const MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS: u64 = 5_000;
+pub const MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS: u64 = 15_000;
 
 /// Per-provider remote latest-version metadata fetch timeout (ms).
 pub const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS: u64 = 10_000;

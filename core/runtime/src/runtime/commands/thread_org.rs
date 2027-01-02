@@ -236,6 +236,10 @@ impl AgentRuntime {
             })
             .await?;
         self.publish_thread_metadata(thread_id, &updated).await;
+        {
+            let mut state = self.inner.state.lock().await;
+            state.try_promote_followup_when_idle(thread_id);
+        }
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
@@ -262,6 +266,10 @@ impl AgentRuntime {
             .write(move |store| store.set_thread_pinned(thread_id, pinned_at, 0))
             .await?;
         self.publish_thread_metadata(thread_id, &updated).await;
+        {
+            let mut state = self.inner.state.lock().await;
+            state.try_promote_followup_when_idle(thread_id);
+        }
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
@@ -293,11 +301,13 @@ impl AgentRuntime {
         };
         let (detached, next_seq) = {
             let mut state = self.inner.state.lock().await;
-            // Mark non-empty queued follow-ups paused before releasing `reconfig_guard` so idle promotion cannot spin.
-            state.followups.mark_paused_if_non_empty(thread_id);
+            // Release reconfiguration and clear transient follow-up flags without advancing queues.
             if let Some(guard) = reconfig_guard.as_mut() {
-                guard.release_locked(&mut state);
+                state.reconfiguring_threads.remove(&thread_id);
+                guard.disarm();
             }
+            state.followups.pending_immediate.remove(&thread_id);
+            state.followups.stop_editing(thread_id);
             let next_seq = self.publish_thread_metadata_locked(&mut state, &updated);
             let detached = if state.thread_work_status(thread_id).has_any_blocking_work() {
                 None
@@ -313,7 +323,7 @@ impl AgentRuntime {
             .await;
         if let Some(detached) = detached {
             detached
-                .settle_and_teardown(&self.inner, now_ms, false)
+                .settle_and_teardown(&self.inner, now_ms, true)
                 .await;
         }
         self.inner.revoke_internal_mcp_token(thread_id);
@@ -375,6 +385,10 @@ impl AgentRuntime {
             .write(move |store| store.restore_thread(thread_id, now_ms, 0))
             .await?;
         self.publish_thread_metadata(thread_id, &updated).await;
+        {
+            let mut state = self.inner.state.lock().await;
+            state.try_promote_followup_when_idle(thread_id);
+        }
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }

@@ -432,6 +432,8 @@ fn rich_pr_view_json(number: u64, head_branch: &str, base_branch: &str) -> Strin
   "isDraft": false,
   "baseRefName": "{base_branch}",
   "headRefName": "{head_branch}",
+  "headRepositoryOwner": {{ "login": "Buktal" }},
+  "isCrossRepository": false,
   "author": {{ "login": "buktal" }},
   "reviewDecision": "CHANGES_REQUESTED",
   "latestReviews": [
@@ -496,6 +498,8 @@ fn pr_list_json(number: u64, head_branch: &str, base_branch: &str) -> String {
   "isDraft": false,
   "baseRefName": "{base_branch}",
   "headRefName": "{head_branch}",
+  "headRepositoryOwner": {{ "login": "Buktal" }},
+  "isCrossRepository": false,
   "author": {{ "login": "buktal" }},
   "updatedAt": "2026-12-03T10:10:00Z"
 }}]"#
@@ -667,6 +671,7 @@ fn make_snapshot(
         is_draft: state == PullRequestState::Draft,
         head_branch: head_branch.into(),
         head_owner: None,
+        is_cross_repository: Some(false),
         base_branch: base_branch.into(),
         author_login: Some("buktal".into()),
         review_decision: PullRequestReviewDecision::Approved,

@@ -484,7 +484,9 @@ impl ExternalMcpResolver for MutableExternalMcpResolver {
             .resolve_for_connection(server_id)
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
+    fn collect_active_secret_values(
+        &self,
+    ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
         self.inner
             .read()
             .expect("lock poisoned")

@@ -72,6 +72,7 @@ export const MAX_INLINE_EXPAND_TEXT_BYTES = 131072;
 export const MAX_EDITING_FOLLOWUP_THREADS = 64;
 export const MAX_QUEUED_FOLLOWUPS_PER_THREAD = 64;
 export const MAX_THREAD_DRAFT_BYTES = 262144;
+export const MAX_THREAD_DRAFT_METADATA_BYTES = 65536;
 export const MAX_THREAD_DRAFTS = 64;
 export const MAX_STAGING_CONCURRENCY_PER_SCOPE = 2;
 export const MAX_ACTIVE_TERMINALS_GLOBAL = 64;
@@ -85,6 +86,8 @@ export const TERMINAL_DEFAULT_COLS = 80;
 export const TERMINAL_DEFAULT_ROWS = 24;
 export const TERMINAL_MIN_COLS = 2;
 export const TERMINAL_MIN_ROWS = 1;
+export const TERMINAL_MAX_COLS = 1000;
+export const TERMINAL_MAX_ROWS = 500;
 export const WORKSPACE_DIR_MAX_ENTRIES = 2000;
 export const WORKSPACE_PREVIEW_MAX_BYTES = 8388608;
 export const WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES = 26214400;
@@ -123,6 +126,7 @@ export const MIN_SCHEDULE_INTERVAL_MS = 60000;
 export const SCHEDULED_TASK_MISFIRE_GRACE_MS = 900000;
 export const SCHEDULED_TASK_WAKE_SETTLE_MS = 15000;
 export const SCHEDULED_TASK_GATE_TIMEOUT_MS = 60000;
+export const SCHEDULED_TASK_WORKTREE_SETUP_TIMEOUT_MS = 120000;
 export const SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8192;
 export const MAX_SCHEDULED_TASK_TITLE_CHARS = 120;
 export const MAX_SCHEDULED_TASK_PROMPT_BYTES = 262144;
@@ -154,7 +158,7 @@ export const ACP_REGISTRY_MAX_BYTES = 1048576;
 export const ACP_REGISTRY_MAX_AGENTS = 512;
 export const ACP_REGISTRY_FETCH_TIMEOUT_MS = 15000;
 export const MARKETPLACE_CACHE_TTL_MS = 600000;
-export const MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS = 5000;
+export const MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS = 15000;
 export const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS = 10000;
 export const MARKETPLACE_PROBE_MAX_CONCURRENCY = 6;
 export const MAX_USER_EXTERNAL_MCP_SERVERS = 64;
@@ -203,6 +207,7 @@ export const INTERRUPTED_UNSTARTED_BY_EXIT_REASON = "Pamu 退出时该消息尚�
 export const ANTIGRAVITY_AUTH_EVENT = "pamu://antigravity-auth-event";
 export const BROWSER_PREVIEW_EVENT = "pamu://browser-preview-event";
 export const EXIT_PROMPT_EVENT = "pamu://exit-requested";
+export const EXIT_PROMPT_DISMISSED_EVENT = "pamu://exit-prompt-dismissed";
 export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
@@ -336,6 +341,7 @@ export const COMMAND_FAILURE_CODES = [
   "workspace_file_conflict",
   "workspace_write_too_large",
   "workspace_entry_unwritable",
+  "trash_unavailable",
   "git_unavailable",
   "git_not_repository",
   "git_invalid_path",
@@ -424,6 +430,7 @@ export const COMMAND_FAILURE_CODES = [
   "invalid_settings",
   "settings_io_error",
   "credential_vault_unreadable",
+  "keyring_unavailable",
   "invalid_external_url",
   "host_open_failed",
   "dialog_failed",

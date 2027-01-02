@@ -112,8 +112,6 @@ mod auth {
 mod discovery {
     use std::path::PathBuf;
 
-    use crate::discovery::*;
-
     /// Verifies Windows and Unix fallback search directories match documented discovery precedence.
     #[test]
     fn builds_windows_and_unix_candidate_search_dirs() {
@@ -128,19 +126,34 @@ mod discovery {
             "/Users/dev"
         });
 
-        let win_dirs = candidate_search_dirs(Some(&local), Some(&home), true);
-        assert_eq!(win_dirs.len(), 3);
+        let win_dirs = pamu_platform::process::extra_search_dirs_for(
+            Some(pamu_platform::process::KnownCli::Antigravity),
+            Some(&local),
+            None,
+            Some(&home),
+            true,
+            false,
+        );
         assert_eq!(win_dirs[0], local.join("agy").join("bin"));
         assert_eq!(
             win_dirs[1],
             local.join("Programs").join("Antigravity").join("bin")
         );
-        assert_eq!(win_dirs[2], home.join(".local").join("bin"));
+        assert!(win_dirs.contains(&home.join(".antigravity").join("antigravity").join("bin")));
+        assert!(win_dirs.contains(&home.join(".local").join("bin")));
 
-        let unix_dirs = candidate_search_dirs(Some(&local), Some(&home), false);
-        assert_eq!(unix_dirs[0], home.join(".local").join("bin"));
-        assert_eq!(unix_dirs[1], PathBuf::from("/usr/local/bin"));
-        assert_eq!(unix_dirs[2], PathBuf::from("/opt/homebrew/bin"));
+        let unix_dirs = pamu_platform::process::extra_search_dirs_for(
+            Some(pamu_platform::process::KnownCli::Antigravity),
+            Some(&local),
+            None,
+            Some(&home),
+            false,
+            false,
+        );
+        assert!(unix_dirs.contains(&home.join(".antigravity").join("antigravity").join("bin")));
+        assert!(unix_dirs.contains(&home.join(".local").join("bin")));
+        assert!(unix_dirs.contains(&PathBuf::from("/usr/local/bin")));
+        assert!(unix_dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
     }
 }
 
@@ -154,13 +167,25 @@ mod env {
 
     use crate::env::*;
 
-    /// Verifies each of the 4 Antigravity auth methods scrubs host vars and injects exact required env vars.
+    /// Verifies narrowed Antigravity env rules:
+    /// - `SSH_CONNECTION` is injected strictly for `OauthPersonal` when absent (preserving existing value),
+    /// - live sessions (`temp_dir = None`) do not overwrite `TEMP`/`TMP`/`TMPDIR`,
+    /// - unrelated host GCP credential/project vars are never stripped.
     #[test]
     fn builds_distinct_env_for_all_four_auth_methods() {
         let profile = Path::new("/tmp/profile-a");
         let temp = Path::new("/tmp/run-1");
+        let preserved_gcp_vars = [
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_CLOUD_LOCATION",
+            "GOOGLE_CLOUD_QUOTA_PROJECT",
+            "GCLOUD_PROJECT",
+            "CLOUDSDK_CORE_PROJECT",
+        ];
 
-        // 1. oauth-personal injects SSH_CONNECTION + AGY_ACP_FORCE_FILE_STORAGE.
+        // 1. oauth-personal injects SSH_CONNECTION only when neither host nor instance has one,
+        //    and live sessions (temp_dir = None) do not overwrite TEMP/TMP/TMPDIR.
         let personal = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
             provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
@@ -169,9 +194,15 @@ mod env {
             })),
             ..ProviderLaunchSpec::default()
         });
-        let (remove, set) = build_antigravity_env(&personal, profile, temp);
+        let (remove, set) = build_antigravity_env_with_host(&personal, profile, None, None);
         assert!(remove.iter().any(|k| k == "GEMINI_API_KEY"));
         assert!(remove.iter().any(|k| k == "ELECTRON_RUN_AS_NODE"));
+        for var in preserved_gcp_vars {
+            assert!(
+                !remove.iter().any(|k| k == var),
+                "unrelated GCP env var {var} must not be stripped"
+            );
+        }
         assert!(
             set.iter()
                 .any(|(k, v)| k == "SSH_CONNECTION" && v == SSH_CONNECTION_FILE_STORAGE_MARKER)
@@ -180,8 +211,97 @@ mod env {
             set.iter()
                 .any(|(k, v)| k == "AGY_ACP_FORCE_FILE_STORAGE" && v == "1")
         );
+        assert!(
+            !set.iter()
+                .any(|(k, _)| matches!(k.as_str(), "TEMP" | "TMP" | "TMPDIR")),
+            "live session env must not overwrite TEMP/TMP/TMPDIR"
+        );
 
-        // 2. agent-platform injects GOOGLE_API_KEY + Vertex AI vars.
+        // Existing host SSH_CONNECTION is preserved untouched for OauthPersonal.
+        let (_, set_with_host_ssh) = build_antigravity_env_with_host(
+            &personal,
+            profile,
+            None,
+            Some("10.0.0.2 54321 10.0.0.1 22"),
+        );
+        assert!(
+            !set_with_host_ssh.iter().any(|(k, _)| k == "SSH_CONNECTION"),
+            "existing host SSH_CONNECTION must be preserved rather than overwritten"
+        );
+
+        // Existing instance SSH_CONNECTION is also preserved untouched.
+        let mut personal_with_instance_ssh = personal.clone();
+        personal_with_instance_ssh.runtime.environment.push((
+            "SSH_CONNECTION".into(),
+            "192.168.1.5 1111 192.168.1.1 22".into(),
+        ));
+        let (_, set_inst_ssh) =
+            build_antigravity_env_with_host(&personal_with_instance_ssh, profile, None, None);
+        assert_eq!(
+            set_inst_ssh
+                .iter()
+                .filter(|(k, _)| k == "SSH_CONNECTION")
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>(),
+            vec!["192.168.1.5 1111 192.168.1.1 22"]
+        );
+
+        // Short-lived probe env (Some(temp)) still redirects TEMP/TMP/TMPDIR.
+        let (_, set_probe) = build_antigravity_env_with_host(&personal, profile, Some(temp), None);
+        assert!(set_probe.iter().any(|(k, _)| k == "TEMP"));
+        assert!(set_probe.iter().any(|(k, _)| k == "TMP"));
+        assert!(set_probe.iter().any(|(k, _)| k == "TMPDIR"));
+    }
+
+    /// Verifies non-personal Antigravity auth modes (`OauthBusiness`, `GeminiApiKey`, `AgentPlatform`)
+    /// never inject or strip `SSH_CONNECTION` or unrelated host GCP credential variables.
+    #[test]
+    fn non_personal_auth_methods_keep_ssh_and_unrelated_gcp_env_untouched() {
+        let profile = Path::new("/tmp/profile-a");
+        let preserved_gcp_vars = [
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_CLOUD_LOCATION",
+            "GOOGLE_CLOUD_QUOTA_PROJECT",
+            "GCLOUD_PROJECT",
+            "CLOUDSDK_CORE_PROJECT",
+        ];
+
+        // 2. oauth-business does NOT inject or strip SSH_CONNECTION.
+        let business = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                auth_method: AntigravityAuthMethod::OauthBusiness,
+                gcp_project: Some("corp-proj".into()),
+                gcp_location: Some("us-central1".into()),
+                ..AntigravityInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        });
+        let (rem_biz, set_biz) = build_antigravity_env_with_host(&business, profile, None, None);
+        assert!(!rem_biz.iter().any(|k| k == "SSH_CONNECTION"));
+        assert!(!set_biz.iter().any(|(k, _)| k == "SSH_CONNECTION"));
+
+        // 3. gemini-api-key does NOT inject or strip SSH_CONNECTION.
+        let gemini_key = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                })),
+                ..ProviderLaunchSpec::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                api_key: Some("gemini-key".into()),
+                ..ResolvedRuntimeContext::default()
+            },
+        };
+        let (rem_gk, set_gk) = build_antigravity_env_with_host(&gemini_key, profile, None, None);
+        assert!(!rem_gk.iter().any(|k| k == "SSH_CONNECTION"));
+        assert!(!set_gk.iter().any(|(k, _)| k == "SSH_CONNECTION"));
+
+        // 4. agent-platform injects GOOGLE_API_KEY + Vertex AI vars without stripping unrelated GCP vars or SSH_CONNECTION.
         let platform = ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {
                 provider: "antigravity".into(),
@@ -198,20 +318,12 @@ mod env {
                 ..ResolvedRuntimeContext::default()
             },
         };
-        let (rem_platform_key, set_platform) = build_antigravity_env(&platform, profile, temp);
-        assert!(
-            rem_platform_key
-                .iter()
-                .any(|k| k == "GOOGLE_APPLICATION_CREDENTIALS")
-        );
-        let mut platform_adc = platform;
-        platform_adc.runtime.api_key = None;
-        let (rem_platform_adc, _) = build_antigravity_env(&platform_adc, profile, temp);
-        assert!(
-            !rem_platform_adc
-                .iter()
-                .any(|k| k == "GOOGLE_APPLICATION_CREDENTIALS")
-        );
+        let (rem_platform_key, set_platform) =
+            build_antigravity_env_with_host(&platform, profile, None, None);
+        assert!(!rem_platform_key.iter().any(|k| k == "SSH_CONNECTION"));
+        for var in preserved_gcp_vars {
+            assert!(!rem_platform_key.iter().any(|k| k == var));
+        }
         assert!(
             set_platform
                 .iter()
@@ -313,6 +425,16 @@ mod profile {
         assert_eq!(
             fs::read_to_string(profile.join("skills").join("tdd.md")).unwrap(),
             "# TDD Skill"
+        );
+
+        let agy_global_skills = dir.path().join("user-agy-skills");
+        fs::create_dir_all(&agy_global_skills).unwrap();
+        fs::write(agy_global_skills.join("deploy.md"), "# Deploy Skill").unwrap();
+        link_antigravity_global_skills_into_profile(&agy_global_skills, &profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(profile.join("antigravity").join("skills").join("deploy.md"))
+                .unwrap(),
+            "# Deploy Skill"
         );
     }
 }

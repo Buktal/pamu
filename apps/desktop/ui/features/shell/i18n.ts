@@ -66,6 +66,7 @@ export const shellLocale = defineLocaleBundle({
       searchButton: "搜索对话",
       clearSearch: "清除搜索",
       projectsGroup: "工作区",
+      unmatchedThreadsGroup: "其他对话",
       openWorkspace: "打开本地目录",
       newThreadInWorkspace: "在 {{name}} 中新建对话",
       reorderWorkspaceHandle: "拖动排序工作区 {{name}}",
@@ -287,6 +288,19 @@ export const shellLocale = defineLocaleBundle({
       exportDiagnostic: "导出诊断包",
       dismiss: "关闭提示",
     },
+    vaultRecovery: {
+      keyringTitle: "系统凭据库当前不可用",
+      keyringDescription:
+        "无法从系统密钥链解密本地保存的凭据，请解锁系统凭据库后重试，或前往「数据与备份」重置已保存凭据。",
+      unreadableTitle: "本地凭据库无法解密",
+      unreadableDescription:
+        "缺少主密钥或 secrets.enc 损坏，请前往「设置 → 数据与备份」清除已保存凭据后重新填写（对话历史不受影响）。",
+      errorCodeLabel: "编号 {{id}}",
+      retry: "重试",
+      retrying: "正在重试…",
+      openDataStorage: "前往数据与备份",
+      dismiss: "关闭提示",
+    },
     deleteThreadDialog: {
       title: "永久删除此对话？",
       description:
@@ -302,6 +316,8 @@ export const shellLocale = defineLocaleBundle({
         "同时关闭 {{count}} 项待处理的审批或问答请求。",
       cancel: "取消",
       confirm: "永久删除",
+      confirmRecordOnly: "仅删除对话记录",
+      previewFallbackNotice: "仍可仅删除对话记录，不会自动删除未知的磁盘目录。",
       deleting: "正在删除…",
       worktreeRemoveLabel: "同时移除关联的工作副本",
       worktreePreservesBranch: "不会删除 Git 本地分支，可随时重新检出。",
@@ -354,6 +370,9 @@ export const shellLocale = defineLocaleBundle({
       activeTurnsWarning_other:
         "其中包含 {{count}} 条正在执行的回复，删除将立即中止。",
       confirm: "永久删除（{{count}}）",
+      confirmRecordOnly: "仅删除记录（{{count}}）",
+      previewFallbackNotice:
+        "仍可仅删除所选对话记录，不会自动删除未知的磁盘目录。",
     },
     workspaceRemove: {
       title: "移除工作区「{{name}}」？",
@@ -422,6 +441,7 @@ export const shellLocale = defineLocaleBundle({
       searchButton: "Search chats",
       clearSearch: "Clear search",
       projectsGroup: "Workspaces",
+      unmatchedThreadsGroup: "Other chats",
       openWorkspace: "Open local folder",
       newThreadInWorkspace: "New chat in {{name}}",
       reorderWorkspaceHandle: "Reorder workspace {{name}}",
@@ -653,6 +673,19 @@ export const shellLocale = defineLocaleBundle({
       exportDiagnostic: "Export diagnostics",
       dismiss: "Dismiss",
     },
+    vaultRecovery: {
+      keyringTitle: "System keyring is unavailable",
+      keyringDescription:
+        "Saved credentials could not be unlocked from the OS keyring. Unlock your system keyring and retry, or open Data & Backup to reset saved credentials.",
+      unreadableTitle: "Local credential vault cannot be decrypted",
+      unreadableDescription:
+        "The master key is missing or secrets.enc is corrupted. Open Settings -> Data & Backup to clear saved credentials without losing chat history.",
+      errorCodeLabel: "ID {{id}}",
+      retry: "Retry",
+      retrying: "Retrying…",
+      openDataStorage: "Open Data & Backup",
+      dismiss: "Dismiss",
+    },
     deleteThreadDialog: {
       title: "Permanently delete this chat?",
       description:
@@ -669,6 +702,9 @@ export const shellLocale = defineLocaleBundle({
         "{{count}} pending approval or question requests will also be closed.",
       cancel: "Cancel",
       confirm: "Delete permanently",
+      confirmRecordOnly: "Delete record only",
+      previewFallbackNotice:
+        "You can still delete the chat record only; unknown folders on disk will not be removed automatically.",
       deleting: "Deleting…",
       worktreeRemoveLabel: "Also remove the dedicated worktree copy",
       worktreePreservesBranch:
@@ -724,6 +760,9 @@ export const shellLocale = defineLocaleBundle({
       activeTurnsWarning_other:
         "Includes {{count}} active replies that will be stopped immediately.",
       confirm: "Delete permanently ({{count}})",
+      confirmRecordOnly: "Delete records only ({{count}})",
+      previewFallbackNotice:
+        "You can still delete the selected chat records only; unknown folders on disk will not be removed automatically.",
     },
     workspaceRemove: {
       title: 'Remove workspace "{{name}}"?',

@@ -17,21 +17,26 @@ import {
 import {
   appToast,
   resolveThreadLiveStatus,
+  UNMATCHED_THREADS_GROUP_ID,
   useThreadActivityStore,
 } from "@/state";
 import {
   collectSidebarTags,
   computeMultiSelectUpdate,
   filterSidebarWorkspaceGroups,
+  matchesSidebarFilters,
   type SidebarStatusFilter,
   type SidebarWorkspaceGroupData,
 } from "./sidebarFilterUtils";
 import type { ThreadTagDialogTarget } from "./ThreadTagDialog";
 
+const EMPTY_THREADS: readonly Thread[] = [];
+
 function useSidebarFilterState(
   groups: readonly SidebarWorkspaceGroupData[],
+  unmatchedThreads: readonly Thread[],
   threads: readonly Thread[],
-  collapsedIds: Readonly<Record<string, boolean>>,
+  collapsedIds: Readonly<Record<string, boolean | undefined>>,
 ) {
   const pendingApprovalThreadIds = useThreadActivityStore(
     (state) => state.pendingApprovalThreadIds,
@@ -79,6 +84,27 @@ function useSidebarFilterState(
     [groups, resolveStatus, selectedTagKeys, statusFilter],
   );
 
+  const filteredUnmatchedThreads = useMemo(
+    () =>
+      hasActiveFilter
+        ? unmatchedThreads.filter((thread) =>
+            matchesSidebarFilters(
+              thread,
+              resolveStatus(thread.id),
+              statusFilter,
+              selectedTagKeys,
+            ),
+          )
+        : [...unmatchedThreads],
+    [
+      hasActiveFilter,
+      resolveStatus,
+      selectedTagKeys,
+      statusFilter,
+      unmatchedThreads,
+    ],
+  );
+
   const orderedVisibleIds = useMemo(() => {
     const ids: string[] = [];
     for (const group of filteredGroups) {
@@ -87,8 +113,13 @@ function useSidebarFilterState(
         ids.push(thread.id);
       }
     }
+    if (!collapsedIds[UNMATCHED_THREADS_GROUP_ID]) {
+      for (const thread of filteredUnmatchedThreads) {
+        ids.push(thread.id);
+      }
+    }
     return ids;
-  }, [collapsedIds, filteredGroups]);
+  }, [collapsedIds, filteredGroups, filteredUnmatchedThreads]);
 
   const toggleTagFilter = useCallback((tagKey: string) => {
     setSelectedTagKeys((prev) => {
@@ -112,6 +143,7 @@ function useSidebarFilterState(
     suggestedTagLabels,
     hasActiveFilter,
     filteredGroups,
+    filteredUnmatchedThreads,
     orderedVisibleIds,
     toggleTagFilter,
     clearFilters,
@@ -343,17 +375,29 @@ function useSidebarBulkActions(params: {
 
 export function useSidebarBulkControls(params: {
   groups: readonly SidebarWorkspaceGroupData[];
+  unmatchedThreads?: readonly Thread[];
   threads: readonly Thread[];
-  collapsedIds: Readonly<Record<string, boolean>>;
+  collapsedIds: Readonly<Record<string, boolean | undefined>>;
   hasBlockingModalOpen: boolean;
 }) {
-  const { groups, threads, collapsedIds, hasBlockingModalOpen } = params;
+  const {
+    groups,
+    unmatchedThreads = EMPTY_THREADS,
+    threads,
+    collapsedIds,
+    hasBlockingModalOpen,
+  } = params;
   const [tagDialogTarget, setTagDialogTarget] =
     useState<ThreadTagDialogTarget | null>(null);
   const [pendingBatchDelete, setPendingBatchDelete] =
     useState<BatchDeleteTarget | null>(null);
 
-  const filters = useSidebarFilterState(groups, threads, collapsedIds);
+  const filters = useSidebarFilterState(
+    groups,
+    unmatchedThreads,
+    threads,
+    collapsedIds,
+  );
   const selection = useSidebarSelectionState(
     filters.orderedVisibleIds,
     hasBlockingModalOpen ||

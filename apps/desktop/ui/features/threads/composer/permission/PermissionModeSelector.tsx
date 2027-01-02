@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { RollingTriggerLabel } from "@/components/motion";
@@ -134,6 +134,8 @@ export function PermissionModeSelector({
     [disabled, onChange, unsupportedModes, value],
   );
 
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
   // Registers scoped Ctrl+Shift+M (Cmd+Shift+M on macOS) via `appShortcutRegistry`, skipping unsupported modes.
   useShortcut(
     "cycle-permission-mode",
@@ -142,6 +144,7 @@ export function PermissionModeSelector({
       scope: "composer",
       enabled: shortcutEnabled && !disabled,
       allowWhenModalOpen: false,
+      containerRef: triggerRef,
     },
   );
 
@@ -181,6 +184,7 @@ export function PermissionModeSelector({
               disabled={disabled}
               render={
                 <Pressable
+                  ref={triggerRef}
                   type="button"
                   disabled={disabled}
                   data-testid="permission-mode-trigger"

@@ -5,6 +5,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { z } from "zod";
 import {
   buildFileSidePaneTabId,
   clampSidebarWidth,
@@ -12,10 +13,12 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   evaluateNarrowViewportCollapse,
   MAX_OPEN_FILE_TABS,
+  MAX_PERSISTED_COLLAPSED_WORKSPACES,
   MIN_SIDEBAR_WIDTH,
   resolveMaxSidebarWidth,
   resolvePlatformShellChrome,
   SIDEBAR_KEYBOARD_STEP,
+  UNMATCHED_THREADS_GROUP_ID,
   useLayoutStore,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
@@ -28,6 +31,8 @@ afterEach(() => {
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
     sidePaneFullView: false,
     fullViewSurface: "side-pane",
+    collapsedWorkspaceIds: {},
+    lastAutoExpandedThreadId: null,
   });
 });
 
@@ -106,14 +111,14 @@ describe("layoutStore shell geometry and responsive collapse", () => {
       }),
     ).toEqual({ collapseSidePane: true, collapseSidebar: true });
 
-    // Store action updates flags sequentially and clears Full View on side-pane collapse.
+    // Store action updates flags sequentially in split view (sidePaneFullView: false).
     useLayoutStore.setState({
       sidebarOpen: true,
       sidebarWidth: 264,
       sidePaneOpen: true,
       sidePaneSize: 44,
-      sidePaneFullView: true,
-      fullViewSurface: "conversation",
+      sidePaneFullView: false,
+      fullViewSurface: "side-pane",
     });
     useLayoutStore.getState().applyNarrowViewportCollapse(960);
     expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
@@ -123,6 +128,162 @@ describe("layoutStore shell geometry and responsive collapse", () => {
 
     useLayoutStore.getState().applyNarrowViewportCollapse(600);
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+  });
+
+  test("preserves Full View right side pane on narrow viewports and collapses only the left sidebar against full stage width", () => {
+    // At 960px with Full View on: stageWidth = 960 - 264 - 12 = 684 >= 360 -> keep both open.
+    expect(
+      evaluateNarrowViewportCollapse({
+        viewportWidth: 960,
+        sidebarOpen: true,
+        sidebarWidth: 264,
+        sidePaneOpen: true,
+        sidePaneSize: 44,
+        sidePaneFullView: true,
+      }),
+    ).toEqual({ collapseSidePane: false, collapseSidebar: false });
+
+    // At 600px with Full View on: stageWidth = 600 - 264 - 12 = 324 < 360 -> collapse ONLY left sidebar.
+    expect(
+      evaluateNarrowViewportCollapse({
+        viewportWidth: 600,
+        sidebarOpen: true,
+        sidebarWidth: 264,
+        sidePaneOpen: true,
+        sidePaneSize: 44,
+        sidePaneFullView: true,
+      }),
+    ).toEqual({ collapseSidePane: false, collapseSidebar: true });
+
+    useLayoutStore.setState({
+      sidebarOpen: true,
+      sidebarWidth: 264,
+      sidePaneOpen: true,
+      sidePaneSize: 44,
+      sidePaneFullView: true,
+      fullViewSurface: "side-pane",
+    });
+    useLayoutStore.getState().applyNarrowViewportCollapse(960);
+    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+    expect(useLayoutStore.getState().sidePaneFullView).toBe(true);
+    expect(useLayoutStore.getState().sidebarOpen).toBe(true);
+
+    useLayoutStore.getState().applyNarrowViewportCollapse(600);
+    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+    expect(useLayoutStore.getState().sidePaneFullView).toBe(true);
+    expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+  });
+
+  test("persists collapsed workspace groups with bounded capacity and single-shot active-thread auto-expand", async () => {
+    const store = useLayoutStore.getState();
+    store.setWorkspaceCollapsed("ws-1", true);
+    store.setWorkspaceCollapsed(UNMATCHED_THREADS_GROUP_ID, true);
+    expect(useLayoutStore.getState().collapsedWorkspaceIds).toEqual({
+      "ws-1": true,
+      [UNMATCHED_THREADS_GROUP_ID]: true,
+    });
+
+    // Single-shot auto-expand opens ws-1 once when activeThreadId transitions to t-1.
+    store.autoExpandWorkspaceForActiveThread("t-1", "ws-1");
+    expect(
+      useLayoutStore.getState().collapsedWorkspaceIds["ws-1"],
+    ).toBeUndefined();
+    expect(useLayoutStore.getState().lastAutoExpandedThreadId).toBe("t-1");
+
+    // User manually re-collapses ws-1: repeated calls for the same t-1 (e.g. Settings round-trip) must NOT re-expand it.
+    store.toggleWorkspaceCollapsed("ws-1");
+    expect(useLayoutStore.getState().collapsedWorkspaceIds["ws-1"]).toBe(true);
+    store.autoExpandWorkspaceForActiveThread("t-1", "ws-1");
+    expect(useLayoutStore.getState().collapsedWorkspaceIds["ws-1"]).toBe(true);
+
+    // Switching to another thread t-2 in ws-1 DOES expand once.
+    store.autoExpandWorkspaceForActiveThread("t-2", "ws-1");
+    expect(
+      useLayoutStore.getState().collapsedWorkspaceIds["ws-1"],
+    ).toBeUndefined();
+
+    // Returning to Home (null) resets single-shot tracking so re-selecting t-2 later expands if collapsed.
+    store.setWorkspaceCollapsed("ws-1", true);
+    store.autoExpandWorkspaceForActiveThread(null, null);
+    store.autoExpandWorkspaceForActiveThread("t-2", "ws-1");
+    expect(
+      useLayoutStore.getState().collapsedWorkspaceIds["ws-1"],
+    ).toBeUndefined();
+
+    // Enforces explicit upper bound on persisted collapsed workspace IDs.
+    useLayoutStore.setState({ collapsedWorkspaceIds: {} });
+    for (let i = 0; i < MAX_PERSISTED_COLLAPSED_WORKSPACES + 10; i += 1) {
+      useLayoutStore.getState().setWorkspaceCollapsed(`ws-bound-${i}`, true);
+    }
+    const keys = Object.keys(useLayoutStore.getState().collapsedWorkspaceIds);
+    expect(keys).toHaveLength(MAX_PERSISTED_COLLAPSED_WORKSPACES);
+    expect(keys).not.toContain("ws-bound-0");
+    expect(keys).toContain(
+      `ws-bound-${MAX_PERSISTED_COLLAPSED_WORKSPACES + 9}`,
+    );
+
+    // Persisted slice saves collapsedWorkspaceIds (without transient lastAutoExpandedThreadId) and normalizes on hydrate.
+    const backing = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => backing.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        backing.set(key, value);
+      },
+      removeItem: (key: string) => {
+        backing.delete(key);
+      },
+    };
+    const prevWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: fakeStorage, innerWidth: 1280 },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      useLayoutStore.setState({ collapsedWorkspaceIds: {} });
+      useLayoutStore.getState().setWorkspaceCollapsed("ws-persisted", true);
+      useLayoutStore
+        .getState()
+        .autoExpandWorkspaceForActiveThread("t-ephemeral", "ws-other");
+      const raw = backing.get("pamu.sidePaneState.v1");
+      expect(raw).toBeDefined();
+      const saved = z
+        .object({ state: z.record(z.string(), z.unknown()) })
+        .parse(JSON.parse(raw ?? "{}"));
+      expect(saved.state.collapsedWorkspaceIds).toEqual({
+        "ws-persisted": true,
+      });
+      expect(saved.state).not.toHaveProperty("lastAutoExpandedThreadId");
+
+      // Rehydrate oversized persisted map and verify normalization + 256-entry cap.
+      const oversized: Record<string, boolean> = { "ws-false": false };
+      for (let i = 0; i < MAX_PERSISTED_COLLAPSED_WORKSPACES + 5; i += 1) {
+        oversized[`ws-rehydrate-${i}`] = true;
+      }
+      backing.set(
+        "pamu.sidePaneState.v1",
+        JSON.stringify({
+          state: { collapsedWorkspaceIds: oversized },
+          version: 0,
+        }),
+      );
+      await useLayoutStore.persist.rehydrate();
+      const hydrated = useLayoutStore.getState().collapsedWorkspaceIds;
+      expect(Object.keys(hydrated)).toHaveLength(
+        MAX_PERSISTED_COLLAPSED_WORKSPACES,
+      );
+      expect(hydrated["ws-false"]).toBeUndefined();
+      expect(hydrated["ws-rehydrate-0"]).toBeUndefined();
+      expect(
+        hydrated[`ws-rehydrate-${MAX_PERSISTED_COLLAPSED_WORKSPACES + 4}`],
+      ).toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        value: prevWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 
   test("aligns resizeHandleSize to 4px and clamps sidebarWidth on viewport shrink", () => {

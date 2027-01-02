@@ -252,6 +252,74 @@ function ChangesConflictBanner({
   );
 }
 
+// Renders either the commit history list or the working-tree staged/unstaged file list.
+function ChangesListSection({
+  vm,
+  totalChangeCount,
+  commentCountByPath,
+}: {
+  vm: ReturnType<typeof useWorkspaceChangesPane>;
+  totalChangeCount: number;
+  commentCountByPath: Readonly<Record<string, number>>;
+}) {
+  if (vm.historyMode) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <GitCommitHistoryList
+          commits={vm.history.commits}
+          hasMore={vm.history.hasMore}
+          loading={vm.history.loading}
+          loadingMore={vm.history.loadingMore}
+          error={vm.history.error}
+          loadMoreError={vm.history.loadMoreError}
+          expandedOid={vm.history.expandedOid}
+          filesByOid={vm.history.filesByOid}
+          filesLoadingOid={vm.history.filesLoadingOid}
+          filesErrorByOid={vm.history.filesErrorByOid}
+          selectedFile={vm.history.selectedFile}
+          onToggleCommit={vm.history.toggleCommit}
+          onSelectFile={vm.history.selectCommitFile}
+          onLoadMore={vm.history.loadMore}
+          onRetry={vm.history.refresh}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {totalChangeCount === 0 ? (
+        <ChangesCleanTreeState
+          currentBranch={vm.status?.summary.currentBranch ?? null}
+        />
+      ) : vm.visibleEntries.length === 0 ? (
+        <ChangesEmptyScopeState
+          activeSource={vm.activeSource}
+          unstagedCount={vm.unstagedEntries.length}
+          stagedCount={vm.stagedEntries.length}
+          onSwitchSource={(next) =>
+            void workspaceGitStore.getState().setActiveSource(next)
+          }
+        />
+      ) : (
+        <GitChangeList
+          scope={vm.activeSource}
+          entries={vm.visibleEntries}
+          selectedPath={vm.selectedPath}
+          mutating={vm.mutating}
+          commentCountByPath={commentCountByPath}
+          onSelectEntry={vm.handleSelectEntry}
+          onToggleStageEntry={vm.handleToggleStageEntry}
+          onDiscardEntry={vm.handleDiscardEntry}
+          onRevealInTree={vm.handleRevealInTree}
+          onRevealInFileManager={vm.handleRevealInFileManager}
+          onCopyRelativePath={vm.handleCopyRelativePath}
+          onCopyAbsolutePath={vm.handleCopyAbsolutePath}
+        />
+      )}
+    </div>
+  );
+}
+
 // Mounts the local Git changes list and unified `<CodeView>` diff workbench inside the right sibling sheet.
 export function WorkspaceChangesPane({
   executionRoot,
@@ -292,58 +360,12 @@ export function WorkspaceChangesPane({
     (vm.status?.summary.conflictedCount ?? 0) === 0;
   const displayedMutationError = vm.mutationError;
 
-  const listSection = vm.historyMode ? (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <GitCommitHistoryList
-        commits={vm.history.commits}
-        hasMore={vm.history.hasMore}
-        loading={vm.history.loading}
-        loadingMore={vm.history.loadingMore}
-        error={vm.history.error}
-        loadMoreError={vm.history.loadMoreError}
-        expandedOid={vm.history.expandedOid}
-        filesByOid={vm.history.filesByOid}
-        filesLoadingOid={vm.history.filesLoadingOid}
-        filesErrorByOid={vm.history.filesErrorByOid}
-        selectedFile={vm.history.selectedFile}
-        onToggleCommit={vm.history.toggleCommit}
-        onSelectFile={vm.history.selectCommitFile}
-        onLoadMore={vm.history.loadMore}
-        onRetry={vm.history.refresh}
-      />
-    </div>
-  ) : (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {totalChangeCount === 0 ? (
-        <ChangesCleanTreeState
-          currentBranch={vm.status?.summary.currentBranch ?? null}
-        />
-      ) : vm.visibleEntries.length === 0 ? (
-        <ChangesEmptyScopeState
-          activeSource={vm.activeSource}
-          unstagedCount={vm.unstagedEntries.length}
-          stagedCount={vm.stagedEntries.length}
-          onSwitchSource={(next) =>
-            void workspaceGitStore.getState().setActiveSource(next)
-          }
-        />
-      ) : (
-        <GitChangeList
-          scope={vm.activeSource}
-          entries={vm.visibleEntries}
-          selectedPath={vm.selectedPath}
-          mutating={vm.mutating}
-          commentCountByPath={commentCountByPath}
-          onSelectEntry={vm.handleSelectEntry}
-          onToggleStageEntry={vm.handleToggleStageEntry}
-          onDiscardEntry={vm.handleDiscardEntry}
-          onRevealInTree={vm.handleRevealInTree}
-          onRevealInFileManager={vm.handleRevealInFileManager}
-          onCopyRelativePath={vm.handleCopyRelativePath}
-          onCopyAbsolutePath={vm.handleCopyAbsolutePath}
-        />
-      )}
-    </div>
+  const listSection = (
+    <ChangesListSection
+      vm={vm}
+      totalChangeCount={totalChangeCount}
+      commentCountByPath={commentCountByPath}
+    />
   );
 
   const diffSection = vm.historyMode ? (
@@ -418,6 +440,7 @@ export function WorkspaceChangesPane({
         aheadCount={vm.status?.summary.aheadCount ?? 0}
         currentBranch={vm.status?.summary.currentBranch ?? null}
         upstreamBranch={vm.status?.summary.upstreamBranch ?? null}
+        defaultBranch={vm.status?.summary.defaultBranch ?? null}
         remotes={vm.status?.summary.remotes ?? []}
         hasRemotes={(vm.status?.summary.remotes.length ?? 0) > 0}
         detachedHead={Boolean(vm.status?.summary.detachedHead)}
@@ -425,6 +448,9 @@ export function WorkspaceChangesPane({
         mutating={vm.mutating}
         remoteSyncing={vm.remoteSyncing}
         cancellingRemoteSync={vm.cancellingRemoteSync}
+        remoteSyncDiverged={vm.remoteSyncDiverged}
+        backgroundPushing={vm.backgroundPushing}
+        cancellingPush={vm.cancellingPush}
         canCompleteOperation={canCompleteOperation}
         refreshing={vm.refreshing}
         displayedMutationError={displayedMutationError}
@@ -437,7 +463,9 @@ export function WorkspaceChangesPane({
         }
         onFetchRemote={vm.handleFetchRemote}
         onPullRemote={vm.handlePullRemote}
+        onDismissRemoteSyncDiverged={vm.handleDismissRemoteSyncDiverged}
         onCancelRemoteSync={vm.handleCancelRemoteSync}
+        onCancelActivePush={vm.handleCancelActivePush}
         onStashPush={vm.handleStashPush}
         onStashPop={vm.handleStashPop}
         onManualRefresh={vm.handleManualRefresh}

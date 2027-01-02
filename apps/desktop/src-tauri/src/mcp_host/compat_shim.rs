@@ -5,9 +5,8 @@
 //! Normalizes `tools/list` responses in flight using Pamu's shared `normalize_tools_list_jsonrpc_value`
 //! without altering non-`tools/list` traffic. Diagnostics write strictly to stderr.
 
-use std::{io, process::Stdio};
+use std::{future::Future, io, pin::Pin, process::Stdio, sync::Arc};
 
-use futures_util::StreamExt;
 use pamu_agent_runtime::{
     extensions::PAMU_MCP_SHIM_HEADERS_ENV, mcp::normalize_tools_list_jsonrpc_value,
 };
@@ -15,16 +14,16 @@ use pamu_platform::{
     http::{is_loopback_url, shared_loopback_http_client, shared_no_redirect_http_client},
     process::ManagedChild,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 
 use crate::mcp_host::{
-    bridge::JSONRPC_DISCONNECTED_CODE,
     compat_shim_sse::run_sse_compat_shim,
     framing::{
         BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
-        SameOriginRequestError, format_scrubbed_http_error, read_bounded_http_text,
-        read_bounded_ndjson_line, send_same_origin_request, write_ndjson_line,
+        SameOriginRequestError, StreamableHttpPumpTransport, extract_mcp_session_id,
+        format_scrubbed_http_error, read_bounded_http_text, read_bounded_ndjson_line,
+        run_streamable_http_ndjson_pump, send_same_origin_request, write_ndjson_line,
     },
 };
 
@@ -198,11 +197,47 @@ where
     Ok(())
 }
 
-/// Pumps NDJSON stdin/stdout over direct HTTP POSTs while enforcing same-origin redirects and
-/// normalizing `tools/list` JSON / SSE responses for Google Antigravity compatibility.
+/// Streamable HTTP transport adapter for `pamu mcp-compat-shim --http` applying manual same-origin
+/// redirects and in-flight Google Antigravity `tools/list` schema normalization.
+struct HttpShimPumpTransport {
+    client: reqwest::Client,
+    initial_url: reqwest::Url,
+    headers: Arc<[(String, String)]>,
+}
+
+impl StreamableHttpPumpTransport for HttpShimPumpTransport {
+    fn error_prefix(&self) -> &'static str {
+        "Pamu MCP compat shim error"
+    }
+
+    fn send_post(
+        &self,
+        session_id: Option<String>,
+        body: String,
+    ) -> Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send + '_>> {
+        Box::pin(async move {
+            send_shim_http_post(
+                &self.client,
+                &self.initial_url,
+                &self.headers,
+                session_id.as_deref(),
+                &body,
+            )
+            .await
+        })
+    }
+
+    fn transform_outbound_frame(&self, frame: String) -> String {
+        normalize_json_string_for_antigravity(&frame)
+    }
+}
+
+/// Pumps NDJSON stdin/stdout over bounded concurrent HTTP POSTs while enforcing same-origin
+/// redirects, single-flight HTTP 404 session re-handshakes, and Google Antigravity `tools/list`
+/// schema normalization without deadlocking on server-to-client SSE requests.
 pub async fn run_http_compat_shim<R, W>(
     reader: R,
-    mut writer: W,
+    writer: W,
     target_url: &str,
     headers: &[(String, String)],
 ) -> io::Result<()>
@@ -217,60 +252,12 @@ where
     } else {
         shared_no_redirect_http_client()
     };
-    let mut buf_reader = BufReader::new(reader);
-    let mut scratch = Vec::new();
-    let mut session_id: Option<String> = None;
-
-    while let Some(raw_line) =
-        read_bounded_ndjson_line(&mut buf_reader, &mut scratch, MAX_BRIDGE_LINE_BYTES).await?
-    {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let parsed: Value = match serde_json::from_str(trimmed) {
-            Ok(val) => val,
-            Err(_) => continue,
-        };
-        let request_id = parsed
-            .as_object()
-            .and_then(|map| map.get("id"))
-            .filter(|id| !id.is_null())
-            .cloned();
-
-        match stream_shim_http_post(
-            &client,
-            &initial_url,
-            headers,
-            session_id.as_deref(),
-            trimmed,
-            &mut writer,
-        )
-        .await
-        {
-            Ok(next_sid) => {
-                if let Some(sid) = next_sid {
-                    session_id = Some(sid);
-                }
-            }
-            Err(err) => {
-                if let Some(id) = request_id {
-                    let frame = json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": {
-                            "code": JSONRPC_DISCONNECTED_CODE,
-                            "message": format!("Pamu MCP compat shim error: {err}")
-                        }
-                    });
-                    if let Ok(encoded) = serde_json::to_string(&frame) {
-                        write_ndjson_line(&mut writer, &encoded).await?;
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
+    let transport = Arc::new(HttpShimPumpTransport {
+        client,
+        initial_url,
+        headers: Arc::from(headers.to_vec()),
+    });
+    run_streamable_http_ndjson_pump(reader, writer, transport).await
 }
 
 /// Executes one POST with manual same-origin 307/308-only redirects and a 180 s header timeout.
@@ -310,68 +297,6 @@ async fn send_shim_http_post(
     Ok(resp)
 }
 
-/// Posts one JSON-RPC payload and streams SSE `data:` frames incrementally onto `writer`.
-async fn stream_shim_http_post<W: AsyncWrite + Unpin>(
-    client: &reqwest::Client,
-    initial_url: &reqwest::Url,
-    headers: &[(String, String)],
-    session_id: Option<&str>,
-    body: &str,
-    writer: &mut W,
-) -> Result<Option<String>, String> {
-    let resp = send_shim_http_post(client, initial_url, headers, session_id, body).await?;
-    let status = resp.status();
-    let next_sid = resp
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
-    let content_type = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !status.is_success() {
-        let err_text = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES)
-            .await
-            .unwrap_or_default();
-        return Err(format_scrubbed_http_error(status, &err_text));
-    }
-    if content_type.contains("text/event-stream") {
-        let mut parser = BoundedSseEventParser::new(MAX_BRIDGE_LINE_BYTES);
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|err| err.to_string())?;
-            let events = parser.push_chunk(&bytes).map_err(str::to_string)?;
-            for ev in events {
-                let out = normalize_json_string_for_antigravity(&ev.data);
-                write_ndjson_line(writer, &out)
-                    .await
-                    .map_err(|err| err.to_string())?;
-            }
-        }
-        if let Some(ev) = parser.finish().map_err(str::to_string)? {
-            let out = normalize_json_string_for_antigravity(&ev.data);
-            write_ndjson_line(writer, &out)
-                .await
-                .map_err(|err| err.to_string())?;
-        }
-        return Ok(next_sid);
-    }
-    let text = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES).await?;
-    let trimmed = text.trim();
-    if !trimmed.is_empty() {
-        let out = normalize_json_string_for_antigravity(trimmed);
-        write_ndjson_line(writer, &out)
-            .await
-            .map_err(|err| err.to_string())?;
-    }
-    Ok(next_sid)
-}
-
 /// Posts one JSON-RPC payload with bounded reading for legacy SSE inline POST responses.
 pub(super) async fn post_shim_http_frame(
     client: &reqwest::Client,
@@ -382,13 +307,7 @@ pub(super) async fn post_shim_http_frame(
 ) -> Result<(Option<String>, Vec<String>), String> {
     let resp = send_shim_http_post(client, initial_url, headers, session_id, body).await?;
     let status = resp.status();
-    let next_sid = resp
-        .headers()
-        .get("mcp-session-id")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
+    let next_sid = extract_mcp_session_id(&resp);
     let content_type = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

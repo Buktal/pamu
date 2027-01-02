@@ -96,18 +96,43 @@ pub(in crate::lifecycle) fn build_main_window(
     #[cfg(windows)]
     {
         let host = app.clone();
-        let attached = window.hwnd().ok().and_then(|hwnd| {
-            pamu_platform::host::attach_window_session_end(hwnd.0 as isize, move || {
-                crate::lifecycle::exit::settle_system_session_end(&host);
-            })
-            .ok()
-        });
-        if attached.is_none() {
-            let _ = window.destroy();
-            return None;
-        }
+        let _ = attach_windows_session_end_hook(
+            window.hwnd().ok().map(|hwnd| hwnd.0 as isize),
+            move |hwnd| {
+                pamu_platform::host::attach_window_session_end(hwnd, move || {
+                    crate::lifecycle::exit::settle_system_session_end(&host);
+                })
+            },
+        );
     }
     Some(window)
+}
+
+/// Attaches the Windows session-end window subclass, degrading to a non-blocking diagnostic
+/// warning instead of aborting main-window startup when `hwnd` or `SetWindowSubclass` fails.
+pub fn attach_windows_session_end_hook<F>(hwnd: Option<isize>, attach: F) -> bool
+where
+    F: FnOnce(isize) -> std::io::Result<()>,
+{
+    let Some(handle) = hwnd else {
+        log::warn!(
+            target: pamu_agent_runtime::diagnostics::LOG_TARGET,
+            stage = pamu_agent_runtime::diagnostics::stage::WINDOW;
+            "无法获取主窗口句柄，已跳过 Windows 会话结束子类化挂接"
+        );
+        return false;
+    };
+    if let Err(error) = attach(handle) {
+        let os_error = error.raw_os_error().unwrap_or(0);
+        log::warn!(
+            target: pamu_agent_runtime::diagnostics::LOG_TARGET,
+            stage = pamu_agent_runtime::diagnostics::stage::WINDOW,
+            os_error = os_error;
+            "Windows 窗口子类化注册失败，已降级启动"
+        );
+        return false;
+    }
+    true
 }
 
 /// Permits only same-origin Tauri bundle navigations (plus the configured Vite dev server in debug builds).
@@ -195,6 +220,18 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             if let Some(host) = handle.app_handle().try_state::<DesktopHost>() {
                 if *focused {
                     host.startup.set_pending_fullscreen_hide(false);
+                    let uses_system_proxy = host.services().is_none_or(|services| {
+                        services.settings.current().outbound_proxy.mode
+                            == pamu_agent_runtime::host_contracts::OutboundProxyMode::System
+                    });
+                    if uses_system_proxy {
+                        host.exit.track_background_task(async {
+                            let _ = tokio::task::spawn_blocking(
+                                pamu_platform::http::refresh_system_proxy_cache,
+                            )
+                            .await;
+                        });
+                    }
                 }
                 sync_browser_preview_window_visibility(&handle, &host);
             }
@@ -247,6 +284,7 @@ fn spawn_window_geometry_saver(window: &WebviewWindow, worker_notify: Arc<Notify
                 capture_window_state_snapshot(&worker_win.as_ref().window()),
                 store,
             ) {
+                let _async_guard = store.async_mutation_lock().lock_owned().await;
                 let _ = tokio::task::spawn_blocking(move || {
                     persist_window_state_snapshot(&store, snapshot);
                 })
@@ -323,6 +361,7 @@ fn enqueue_window_state_save(window: &WebviewWindow) {
         host.services().map(|services| services.settings.clone()),
     ) {
         host.exit.track_background_task(async move {
+            let _async_guard = store.async_mutation_lock().lock_owned().await;
             let _ = tokio::task::spawn_blocking(move || {
                 persist_window_state_snapshot(&store, snapshot);
             })

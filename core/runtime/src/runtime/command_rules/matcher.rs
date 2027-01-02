@@ -1,7 +1,7 @@
 //! Pattern matching, shared double-quote stepping helpers, and rule tokenization
 //! without POSIX `#` comment stripping.
 
-use super::parser::QuoteState;
+use super::tokenizer::QuoteState;
 use super::wrappers::strip_leading_env_assignments;
 
 struct PatternToken {
@@ -32,7 +32,7 @@ fn starts_windows_path(chars: &[char], idx: usize) -> bool {
 }
 
 /// Returns whether a Windows path begins at `idx` (at token start or right after `=` / `:`).
-fn enters_windows_path(chars: &[char], idx: usize, current_token: &str) -> bool {
+pub(super) fn enters_windows_path(chars: &[char], idx: usize, current_token: &str) -> bool {
     let at_boundary =
         current_token.is_empty() || current_token.ends_with('=') || current_token.ends_with(':');
     at_boundary && starts_windows_path(chars, idx)

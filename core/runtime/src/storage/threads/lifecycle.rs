@@ -2,22 +2,16 @@
 //! and transactional hard delete with bounded `PRAGMA incremental_vacuum` page reclamation).
 
 use pamu_provider_api::PermissionMode;
-use rusqlite::{OptionalExtension, ToSql, Transaction, params, params_from_iter};
+use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{
-        ArchivedThreadSort, ArchivedThreadsPage, ArchivedThreadsQuery, ArchivedWorkspaceCount,
-        DEFAULT_ARCHIVED_THREADS_PAGE_SIZE, MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
-        Thread,
-    },
+    model::Thread,
     storage::{Store, advance_thread_seq_preserving_recency, search::upsert_title_index},
 };
 
-use super::records::{
-    ARCHIVED_THREAD_SELECT, collapse_and_truncate_title, read_archived_thread, trim_non_empty,
-};
+use super::records::{collapse_and_truncate_title, trim_non_empty};
 
 /// Maximum accepted Unicode scalar character count for a user-supplied thread title.
 pub const MAX_THREAD_TITLE_CHARS: usize = 120;
@@ -69,142 +63,6 @@ pub(in crate::storage) fn reconcile_bound_scheduled_tasks_on_thread_inactive_tx(
     )?
     .execute([thread_id])?;
     Ok(())
-}
-
-/// Escapes SQL `LIKE` wildcards (`%`, `_`) and the escape character (`\`) for literal substring matching.
-fn escape_sql_like_pattern(needle: &str) -> String {
-    let mut escaped = String::with_capacity(needle.len() + 2);
-    escaped.push('%');
-    for ch in needle.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-    escaped.push('%');
-    escaped
-}
-
-/// Normalizes an optional archive search keyword into an escaped lowercase SQL `LIKE` pattern.
-fn archive_keyword_like_pattern(query: &ArchivedThreadsQuery) -> Option<String> {
-    query
-        .query
-        .as_deref()
-        .map(str::trim)
-        .filter(|q| !q.is_empty())
-        .map(|q| escape_sql_like_pattern(&q.to_lowercase()))
-}
-
-/// Workspace scope applied to archived thread SQL filter clauses.
-#[derive(Clone, Copy)]
-enum ArchivedWorkspaceScope<'a> {
-    All,
-    Workspace(Uuid),
-    UnassignedRoot(&'a str),
-}
-
-/// Shared SQL filter clauses and bound values for archived thread list, count, and ID queries.
-struct ArchivedFilterSql<'a> {
-    join_clause: &'static str,
-    where_clause: &'static str,
-    scope: ArchivedWorkspaceScope<'a>,
-    like_pattern: Option<&'a str>,
-}
-
-impl<'a> ArchivedFilterSql<'a> {
-    /// Collects the ordered `ToSql` references matching the positional `?1`/`?2` placeholders.
-    fn bound_params(&self) -> Vec<&dyn ToSql> {
-        let mut out: Vec<&dyn ToSql> = Vec::with_capacity(4);
-        match &self.scope {
-            ArchivedWorkspaceScope::Workspace(ws_id) => out.push(ws_id),
-            ArchivedWorkspaceScope::UnassignedRoot(root) => out.push(root),
-            ArchivedWorkspaceScope::All => {}
-        }
-        if let Some(pat) = &self.like_pattern {
-            out.push(pat);
-        }
-        out
-    }
-}
-
-/// Builds the SQL `JOIN` and `WHERE` clauses shared by archive listing, counting, and ID queries.
-fn build_archive_filter_sql<'a>(
-    workspace_id: Option<Uuid>,
-    unassigned_execution_root: Option<&'a str>,
-    like_pattern: Option<&'a str>,
-) -> ArchivedFilterSql<'a> {
-    let scope = if let Some(ws_id) = workspace_id {
-        ArchivedWorkspaceScope::Workspace(ws_id)
-    } else if let Some(root) = unassigned_execution_root
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        ArchivedWorkspaceScope::UnassignedRoot(root)
-    } else {
-        ArchivedWorkspaceScope::All
-    };
-    let has_keyword = like_pattern.is_some();
-    let join_clause = if has_keyword {
-        "LEFT JOIN workspaces w ON w.id = t.workspace_id"
-    } else {
-        ""
-    };
-    let where_clause = match (scope, has_keyword) {
-        (ArchivedWorkspaceScope::All, false) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL"
-        }
-        (ArchivedWorkspaceScope::UnassignedRoot(_), false) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL \
-             AND t.workspace_id IS NULL AND t.execution_root_path = ?1"
-        }
-        (ArchivedWorkspaceScope::Workspace(_), false) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL AND t.workspace_id = ?1"
-        }
-        (ArchivedWorkspaceScope::All, true) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL \
-             AND (LOWER(COALESCE(t.title, '')) LIKE ?1 ESCAPE '\\' \
-                  OR LOWER(t.provider_id) LIKE ?1 ESCAPE '\\' \
-                  OR LOWER(t.execution_root_path) LIKE ?1 ESCAPE '\\' \
-                  OR LOWER(COALESCE(w.name, '')) LIKE ?1 ESCAPE '\\')"
-        }
-        (ArchivedWorkspaceScope::UnassignedRoot(_), true) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL \
-             AND t.workspace_id IS NULL AND t.execution_root_path = ?1 \
-             AND (LOWER(COALESCE(t.title, '')) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(t.provider_id) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(t.execution_root_path) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(COALESCE(w.name, '')) LIKE ?2 ESCAPE '\\')"
-        }
-        (ArchivedWorkspaceScope::Workspace(_), true) => {
-            "WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL \
-             AND t.workspace_id = ?1 \
-             AND (LOWER(COALESCE(t.title, '')) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(t.provider_id) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(t.execution_root_path) LIKE ?2 ESCAPE '\\' \
-                  OR LOWER(COALESCE(w.name, '')) LIKE ?2 ESCAPE '\\')"
-        }
-    };
-    ArchivedFilterSql {
-        join_clause,
-        where_clause,
-        scope,
-        like_pattern,
-    }
-}
-
-/// Returns the deterministic `ORDER BY` clause aligned with `idx_threads_archived_updated` / `idx_threads_archived_created`.
-fn archive_order_by_clause(sort: ArchivedThreadSort) -> &'static str {
-    match sort {
-        ArchivedThreadSort::UpdatedAt => {
-            "ORDER BY t.updated_at DESC, t.archived_at DESC, t.id DESC"
-        }
-        ArchivedThreadSort::CreatedAt => {
-            "ORDER BY t.created_at DESC, t.archived_at DESC, t.id DESC"
-        }
-    }
 }
 
 /// Normalizes line breaks, trims outer whitespace, and validates non-empty length <= 120 characters.
@@ -458,124 +316,6 @@ impl Store {
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
         Ok(Some(self.thread(thread_id)?))
-    }
-
-    /// Lists a bounded page of archived threads filtered by optional workspace and SQL keyword,
-    /// returning page items alongside total and per-workspace counts.
-    pub fn list_archived_threads(
-        &self,
-        query: &ArchivedThreadsQuery,
-    ) -> Result<ArchivedThreadsPage, RuntimeError> {
-        let like_pattern = archive_keyword_like_pattern(query);
-        let filter = build_archive_filter_sql(
-            query.workspace_id,
-            query.unassigned_execution_root.as_deref(),
-            like_pattern.as_deref(),
-        );
-        let workspace_counts = self.query_archived_workspace_counts(&filter)?;
-        let total_count: u64 = workspace_counts.iter().map(|entry| entry.count).sum();
-        let limit = query
-            .limit
-            .unwrap_or(DEFAULT_ARCHIVED_THREADS_PAGE_SIZE)
-            .min(MAX_ARCHIVED_THREADS_PAGE_SIZE);
-        let offset = query.offset.unwrap_or(0);
-        if limit == 0 || total_count <= u64::from(offset) {
-            return Ok(ArchivedThreadsPage {
-                items: Vec::new(),
-                total_count,
-                has_more: total_count > u64::from(offset),
-                workspace_counts,
-            });
-        }
-        let order_by = archive_order_by_clause(query.sort);
-        let items = self.query_archived_thread_page(
-            &filter,
-            order_by,
-            i64::from(limit),
-            i64::from(offset),
-        )?;
-        let has_more = u64::from(offset).saturating_add(items.len() as u64) < total_count;
-        Ok(ArchivedThreadsPage {
-            items,
-            total_count,
-            has_more,
-            workspace_counts,
-        })
-    }
-
-    /// Lists up to `MAX_ARCHIVED_BATCH_IDS` archived thread IDs matching `query` in deterministic
-    /// sort order for batch/group actions.
-    pub fn list_archived_thread_ids(
-        &self,
-        query: &ArchivedThreadsQuery,
-    ) -> Result<Vec<Uuid>, RuntimeError> {
-        let like_pattern = archive_keyword_like_pattern(query);
-        let filter = build_archive_filter_sql(
-            query.workspace_id,
-            query.unassigned_execution_root.as_deref(),
-            like_pattern.as_deref(),
-        );
-        let order_by = archive_order_by_clause(query.sort);
-        let sql = format!(
-            "SELECT t.id FROM threads t {} {} {order_by} LIMIT {MAX_ARCHIVED_BATCH_IDS}",
-            filter.join_clause, filter.where_clause
-        );
-        let mut stmt = self.connection.prepare_cached(&sql)?;
-        let rows = stmt
-            .query_map(params_from_iter(filter.bound_params()), |row| row.get(0))?
-            .collect::<Result<Vec<Uuid>, _>>()?;
-        Ok(rows)
-    }
-
-    /// Aggregates per-workspace (and per-unassigned execution root) archived thread counts.
-    fn query_archived_workspace_counts(
-        &self,
-        filter: &ArchivedFilterSql<'_>,
-    ) -> Result<Vec<ArchivedWorkspaceCount>, RuntimeError> {
-        let sql = format!(
-            "SELECT t.workspace_id, \
-                    CASE WHEN t.workspace_id IS NULL THEN t.execution_root_path ELSE NULL END AS unassigned_root, \
-                    COUNT(*) \
-             FROM threads t {} {} \
-             GROUP BY t.workspace_id, unassigned_root",
-            filter.join_clause, filter.where_clause
-        );
-        let mut stmt = self.connection.prepare_cached(&sql)?;
-        let counts = stmt
-            .query_map(params_from_iter(filter.bound_params()), |row| {
-                let count: i64 = row.get(2)?;
-                Ok(ArchivedWorkspaceCount {
-                    workspace_id: row.get(0)?,
-                    execution_root_path: row.get(1)?,
-                    count: count.max(0) as u64,
-                })
-            })?
-            .collect::<Result<_, _>>()?;
-        Ok(counts)
-    }
-
-    /// Queries one bounded page of compact archived thread rows without decoding `instance_config_json`.
-    fn query_archived_thread_page(
-        &self,
-        filter: &ArchivedFilterSql<'_>,
-        order_by: &str,
-        limit: i64,
-        offset: i64,
-    ) -> Result<Vec<Thread>, RuntimeError> {
-        let mut bind = filter.bound_params();
-        let limit_idx = bind.len() + 1;
-        let offset_idx = bind.len() + 2;
-        bind.push(&limit);
-        bind.push(&offset);
-        let sql = format!(
-            "{ARCHIVED_THREAD_SELECT} {} {} {order_by} LIMIT ?{limit_idx} OFFSET ?{offset_idx}",
-            filter.join_clause, filter.where_clause
-        );
-        let mut stmt = self.connection.prepare_cached(&sql)?;
-        let rows = stmt
-            .query_map(params_from_iter(bind), read_archived_thread)?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
     }
 
     /// Counts the number of locally persisted turns belonging to `thread_id`.

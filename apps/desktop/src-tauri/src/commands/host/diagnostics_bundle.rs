@@ -52,7 +52,12 @@ pub async fn shell_export_diagnostic_bundle(
         export_host_diagnostic_bundle(main.app_handle(), runtime.as_ref(), target_path.clone())
             .await?;
 
-    let _ = main.app_handle().opener().reveal_item_in_dir(&target_path);
+    let reveal_app = main.app_handle().clone();
+    let reveal_path = target_path.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = reveal_app.opener().reveal_item_in_dir(&reveal_path);
+    })
+    .await;
     diagnostics::info(stage::DIAGNOSTICS, "已离线导出脱敏诊断包");
     Ok(DiagnosticBundleExportResult {
         saved: true,

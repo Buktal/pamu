@@ -46,6 +46,7 @@ import {
 import {
   evaluatePullRequestCreateGuard,
   evaluatePullRequestPushAndCreateGuard,
+  needsPushBeforePullRequest,
   resolveUnavailableGuidance,
 } from "./pullRequestModel";
 import { pullRequestStore, usePullRequestStore } from "./pullRequestStore";
@@ -190,9 +191,10 @@ function GitPullRequestDialogFooter({
   const existingPr = prepareResult?.existingPullRequest ?? null;
   const showPushAndCreate =
     showCreateForm &&
-    prepareResult !== null &&
-    !prepareResult.branchPushed &&
+    needsPushBeforePullRequest(prepareResult) &&
     Boolean(onPushAndCreate);
+  const showCreateAlongsidePush =
+    showPushAndCreate && Boolean(prepareResult?.branchPushed);
   const submitLabel = creating
     ? t("pullRequests.creatingAction")
     : draft
@@ -324,15 +326,33 @@ function GitPullRequestDialogFooter({
       </Button>
       {showCreateForm &&
         (showPushAndCreate ? (
-          <Button
-            type="button"
-            data-testid="pr-push-and-create-submit"
-            disabled={!canPushAndCreate}
-            onClick={onPushAndCreate}
-          >
-            {busy ? <AppSpinner /> : <GitPullRequest />}
-            <span>{pushAndCreateLabel}</span>
-          </Button>
+          <>
+            {showCreateAlongsidePush && (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="pr-create-submit"
+                disabled={!canSubmit}
+                onClick={onSubmit}
+              >
+                {creating && !pushingBeforeCreate ? (
+                  <AppSpinner />
+                ) : (
+                  <GitPullRequest />
+                )}
+                <span>{submitLabel}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              data-testid="pr-push-and-create-submit"
+              disabled={!canPushAndCreate}
+              onClick={onPushAndCreate}
+            >
+              {busy ? <AppSpinner /> : <GitPullRequest />}
+              <span>{pushAndCreateLabel}</span>
+            </Button>
+          </>
         ) : (
           <Button
             type="button"
@@ -500,7 +520,13 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
           dialogProps={props}
           showUnavailable={showUnavailable}
           showCreateForm={showCreateForm}
-          onSubmitShortcut={guard.canSubmit ? props.onSubmit : undefined}
+          onSubmitShortcut={
+            canPushAndCreate && props.onPushAndCreate
+              ? props.onPushAndCreate
+              : guard.canSubmit
+                ? props.onSubmit
+                : undefined
+          }
         />
       </AppDialogBody>
 

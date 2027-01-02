@@ -219,6 +219,7 @@ interface TerminalDrawerPaneProps {
   executionRoot: ExecutionRootContext | null;
   rootKey: string | null;
   platform: HostPlatform;
+  isVisible: boolean;
   isResizing: boolean;
   onSelectTab: (rootKey: string, terminalId: string) => void;
   onFocusAndSelectTab: (terminalId: string) => void;
@@ -233,7 +234,7 @@ interface TerminalDrawerPaneProps {
   ) => void;
   onSessionChange: (session: TerminalSessionInfo) => void;
   onClosed: (terminalId: string) => void;
-  onWriteError: (error: unknown) => void;
+  onWriteError: (terminalId: string, error: unknown) => void;
   onClearSession: (rootKey: string, terminalId: string) => Promise<void>;
   onStopSession: (
     rootKey: string,
@@ -255,6 +256,7 @@ function TerminalDrawerPane({
   executionRoot,
   rootKey,
   platform,
+  isVisible,
   isResizing,
   onSelectTab,
   onFocusAndSelectTab,
@@ -303,6 +305,7 @@ function TerminalDrawerPane({
         session={pane}
         executionRoot={executionRoot}
         platform={platform}
+        isVisible={isVisible}
         isResizing={isResizing}
         autoFocus={isFocused}
         focusRequestNonce={paneState.focusNonce}
@@ -360,6 +363,7 @@ interface TerminalDrawerBodyProps {
   activeTerminalId: string | null;
   paneStateById: Record<string, PaneTransientState>;
   platform: HostPlatform;
+  isVisible: boolean;
   combinedResizing: boolean;
   onCreateTab: () => void;
   onStartSplitResize: () => void;
@@ -372,6 +376,7 @@ interface TerminalDrawerBodyProps {
     | "executionRoot"
     | "rootKey"
     | "platform"
+    | "isVisible"
     | "isResizing"
   >;
 }
@@ -389,6 +394,7 @@ function TerminalDrawerBody({
   activeTerminalId,
   paneStateById,
   platform,
+  isVisible,
   combinedResizing,
   onCreateTab,
   onStartSplitResize,
@@ -442,6 +448,7 @@ function TerminalDrawerBody({
                 executionRoot={executionRoot}
                 rootKey={rootKey}
                 platform={platform}
+                isVisible={isVisible}
                 isResizing={combinedResizing}
                 {...paneCallbacks}
               />
@@ -463,6 +470,7 @@ function TerminalDrawerBody({
       executionRoot={executionRoot}
       rootKey={rootKey}
       platform={platform}
+      isVisible={isVisible}
       isResizing={combinedResizing}
       {...paneCallbacks}
     />
@@ -561,6 +569,13 @@ export function TerminalDrawer({
   const workspaceId = executionRoot?.workspaceId ?? null;
   const worktreePath = executionRoot?.worktreePath ?? null;
   const rootKey = executionRoot?.rootKey ?? null;
+  const activeRootKeyRef = useRef<string | null>(rootKey);
+  useEffect(() => {
+    activeRootKeyRef.current = rootKey;
+    return () => {
+      activeRootKeyRef.current = null;
+    };
+  }, [rootKey]);
   const slice = getExecutionRootTerminalState(byRoot, rootKey);
   const splitLayout = reconcileSplitLayout(slice.tabs, slice.splitLayout);
   const visiblePanes = getVisibleTerminalPanes(slice);
@@ -643,16 +658,9 @@ export function TerminalDrawer({
 
   const handleClosed = useCallback(
     (closedTerminalId: string) => {
-      if (rootKey) handleSessionClosed(rootKey, closedTerminalId);
+      handleSessionClosed(closedTerminalId, activeRootKeyRef.current);
     },
-    [handleSessionClosed, rootKey],
-  );
-
-  const handleWriteError = useCallback(
-    (error: unknown) => {
-      if (rootKey) reportWriteError(rootKey, error);
-    },
-    [reportWriteError, rootKey],
+    [handleSessionClosed],
   );
 
   const handleCreateTab = useCallback(() => {
@@ -762,6 +770,7 @@ export function TerminalDrawer({
           activeTerminalId={activeTerminalId}
           paneStateById={paneStateById}
           platform={platform}
+          isVisible={drawerOpen}
           combinedResizing={combinedResizing}
           onCreateTab={handleCreateTab}
           onStartSplitResize={() => setIsSplitResizing(true)}
@@ -775,7 +784,7 @@ export function TerminalDrawer({
             onConnectionChange: handlePaneConnectionChange,
             onSessionChange: applySessionUpdate,
             onClosed: handleClosed,
-            onWriteError: handleWriteError,
+            onWriteError: reportWriteError,
             onClearSession: clearSession,
             onStopSession: stopSession,
             onRestartSession: restartSession,

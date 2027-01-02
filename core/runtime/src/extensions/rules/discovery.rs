@@ -5,7 +5,7 @@
 //! Pamu NEVER injects or concatenates discovered project rule text into turn prompts.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -22,6 +22,7 @@ use crate::extensions::{
     diagnostics::local_path_error_diagnostic,
 };
 
+use super::path_resolution::user_global_rule_candidates;
 use super::preview::{
     DiscoveredProjectRules, classify_io_err, collect_ancestor_chain, display_relative, file_title,
     find_nearest_git_root, is_ide_only_rule, mark_rules_truncated, path_entry_exists,
@@ -36,12 +37,54 @@ struct RuleScanContext<'a> {
     active_provider: Option<&'a str>,
 }
 
-/// Mutable accumulator tracking discovered rules, count bounds, and deduplication sets.
+/// Mutable accumulator tracking discovered rules, count bounds, and deduplication maps.
 struct RuleScanState {
     out: DiscoveredProjectRules,
     workspace_rule_count: usize,
-    seen_paths: HashSet<PathBuf>,
+    seen_paths: HashMap<PathBuf, usize>,
     visited_rule_dirs: HashSet<PathBuf>,
+}
+
+/// Priority pass guaranteeing active-provider rules across the entire ancestor chain are
+/// discovered before external IDE-only rules (`.cursor/rules`, `.cursorrules`, etc.) consume the cap.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RulePriorityPass {
+    AgentRules,
+    IdeOnlyRules,
+}
+
+/// Merges `recognized_by` into an existing rule entry on canonical path collision (and upgrades
+/// effectiveness to `Active` if the merged provider matches `active_provider`).
+fn merge_rule_recognized_by(
+    out: &mut DiscoveredProjectRules,
+    seen_paths: &HashMap<PathBuf, usize>,
+    canonical: &Path,
+    recognized_by: &[&str],
+    active_provider: Option<&str>,
+) -> bool {
+    let Some(&idx) = seen_paths.get(canonical) else {
+        return false;
+    };
+    let entry = &mut out.rules[idx];
+    for &provider in recognized_by {
+        if !entry
+            .recognized_by
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(provider))
+        {
+            entry.recognized_by.push(provider.to_string());
+        }
+    }
+    if entry.effectiveness == ProjectRuleEffectiveness::DiscoveredOnly
+        && active_provider.is_some_and(|active| {
+            recognized_by
+                .iter()
+                .any(|provider| provider.eq_ignore_ascii_case(active))
+        })
+    {
+        entry.effectiveness = ProjectRuleEffectiveness::Active;
+    }
+    true
 }
 
 /// Static descriptor of one standard project rule filename and the providers recognizing it.
@@ -151,6 +194,20 @@ fn rule_matches_provider(recognized_by: &[&str], active_provider: Option<&str>) 
     }
 }
 
+/// Returns whether `recognized_by` belongs to `pass` and matches `active_provider`.
+fn rule_matches_pass(
+    recognized_by: &[&str],
+    active_provider: Option<&str>,
+    pass: RulePriorityPass,
+) -> bool {
+    match pass {
+        RulePriorityPass::AgentRules => {
+            !is_ide_only_rule(recognized_by)
+                && rule_matches_provider(recognized_by, active_provider)
+        }
+        RulePriorityPass::IdeOnlyRules => is_ide_only_rule(recognized_by),
+    }
+}
 /// Discovers read-only project rules for an optional workspace execution root and user global scope,
 /// scoped to `active_provider` (`"claude"`, `"codex"`, etc.) when specified.
 pub fn discover_project_rules(
@@ -173,7 +230,7 @@ pub fn discover_project_rules_with_roots(
     let mut state = RuleScanState {
         out: DiscoveredProjectRules::default(),
         workspace_rule_count: 0,
-        seen_paths: HashSet::new(),
+        seen_paths: HashMap::new(),
         visited_rule_dirs: HashSet::new(),
     };
 
@@ -220,21 +277,26 @@ pub fn discover_project_rules_with_roots(
         active_provider,
     };
 
-    for dir in &scan_dirs {
-        let is_root_dir = dir == &boundary_root;
-        if !scan_workspace_rule_dir(dir, is_root_dir, &ctx, &mut state) {
-            return state.out;
+    // Scan active agent rules across the entire ancestor chain before external IDE-only rules
+    // so large `.cursor/rules` directories cannot starve active provider rules under the 32 cap.
+    for pass in [RulePriorityPass::AgentRules, RulePriorityPass::IdeOnlyRules] {
+        for dir in &scan_dirs {
+            let is_root_dir = dir == &boundary_root;
+            if !scan_workspace_rule_dir(dir, is_root_dir, pass, &ctx, &mut state) {
+                return state.out;
+            }
         }
     }
 
     state.out
 }
 
-/// Scans one workspace directory for top-level, nested single-file, and nested directory rules.
-/// Returns `false` if workspace rule discovery hit the truncation cap.
+/// Scans one workspace directory for top-level, nested single-file, and nested directory rules
+/// belonging to `pass`. Returns `false` if workspace rule discovery hit the truncation cap.
 fn scan_workspace_rule_dir(
     dir: &Path,
     is_root_dir: bool,
+    pass: RulePriorityPass,
     ctx: &RuleScanContext<'_>,
     state: &mut RuleScanState,
 ) -> bool {
@@ -245,46 +307,38 @@ fn scan_workspace_rule_dir(
     };
 
     for spec in WORKSPACE_RULE_SPECS {
-        if !rule_matches_provider(spec.recognized_by, ctx.active_provider) {
+        if !rule_matches_pass(spec.recognized_by, ctx.active_provider, pass) {
             continue;
         }
         let candidate = dir.join(spec.file_name);
         if !path_entry_exists(&candidate) {
             continue;
         }
-        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-            mark_rules_truncated(&mut state.out);
-            return false;
-        }
         let scope = if spec.local_override {
             ProjectRuleScope::LocalUncommitted
         } else {
             dir_scope
         };
-        if record_workspace_rule(&candidate, ctx, scope, spec.recognized_by, state) {
-            state.workspace_rule_count += 1;
+        if !try_record_workspace_rule(&candidate, ctx, scope, spec.recognized_by, state) {
+            return false;
         }
     }
 
     for nested in NESTED_WORKSPACE_RULE_SPECS {
-        if !rule_matches_provider(nested.recognized_by, ctx.active_provider) {
+        if !rule_matches_pass(nested.recognized_by, ctx.active_provider, pass) {
             continue;
         }
         let candidate = dir.join(nested.parent_dir).join(nested.file_name);
         if !path_entry_exists(&candidate) {
             continue;
         }
-        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-            mark_rules_truncated(&mut state.out);
+        if !try_record_workspace_rule(&candidate, ctx, dir_scope, nested.recognized_by, state) {
             return false;
-        }
-        if record_workspace_rule(&candidate, ctx, dir_scope, nested.recognized_by, state) {
-            state.workspace_rule_count += 1;
         }
     }
 
     for dir_spec in NESTED_WORKSPACE_RULE_DIR_SPECS {
-        if !rule_matches_provider(dir_spec.recognized_by, ctx.active_provider) {
+        if !rule_matches_pass(dir_spec.recognized_by, ctx.active_provider, pass) {
             continue;
         }
         scan_workspace_nested_rules_dir(dir, dir_spec, ctx, is_root_dir, state);
@@ -293,6 +347,36 @@ fn scan_workspace_rule_dir(
         }
     }
 
+    true
+}
+
+/// Checks canonical path collision before enforcing `MAX_WORKSPACE_PROJECT_RULES` so symlinked
+/// aliases still merge `recognized_by` even at capacity; returns `false` on truncation.
+fn try_record_workspace_rule(
+    candidate: &Path,
+    ctx: &RuleScanContext<'_>,
+    scope: ProjectRuleScope,
+    recognized_by: &[&str],
+    state: &mut RuleScanState,
+) -> bool {
+    if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+        if let Ok((canonical, _)) = resolve_local_canonical_path(candidate)
+            && merge_rule_recognized_by(
+                &mut state.out,
+                &state.seen_paths,
+                &canonical,
+                recognized_by,
+                ctx.active_provider,
+            )
+        {
+            return true;
+        }
+        mark_rules_truncated(&mut state.out);
+        return false;
+    }
+    if record_workspace_rule(candidate, ctx, scope, recognized_by, state) {
+        state.workspace_rule_count += 1;
+    }
     true
 }
 
@@ -349,70 +433,15 @@ fn push_nested_rules_error(
     ));
 }
 
-/// Canonical home-relative paths of allowlisted user-global project rule files.
-pub const USER_GLOBAL_RULE_RELATIVE_PATHS: &[&str] = &[
-    ".claude/CLAUDE.md",
-    ".codex/AGENTS.md",
-    ".codex/AGENTS.override.md",
-    ".config/opencode/AGENTS.md",
-    ".pi/agent/AGENTS.md",
-    ".gemini/GEMINI.md",
-];
-
 /// Scans standard user-global rule files using resolved `ProviderConfigRoots` (honoring
 /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`/`XDG_CONFIG_HOME`, and `PI_CODING_AGENT_DIR`).
 fn scan_user_global_rules(
     roots: &ProviderConfigRoots,
     active_provider: Option<&str>,
     out: &mut DiscoveredProjectRules,
-    seen_paths: &mut HashSet<PathBuf>,
+    seen_paths: &mut HashMap<PathBuf, usize>,
 ) {
-    let candidates: Vec<(
-        Option<PathBuf>,
-        &'static str,
-        &'static str,
-        &'static [&'static str],
-    )> = vec![
-        (
-            roots.effective_claude_dir(),
-            "CLAUDE.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[0],
-            &["claude"],
-        ),
-        (
-            roots.effective_codex_dir(),
-            "AGENTS.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[1],
-            &["codex"],
-        ),
-        (
-            roots.effective_codex_dir(),
-            "AGENTS.override.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[2],
-            &["codex"],
-        ),
-        (
-            roots.effective_opencode_dir(),
-            "AGENTS.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[3],
-            &["opencode"],
-        ),
-        (
-            roots.effective_pi_agent_dir(),
-            "AGENTS.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[4],
-            &["pi"],
-        ),
-        (
-            roots
-                .antigravity_profile_dir
-                .clone()
-                .or_else(|| roots.home_dir.as_ref().map(|h| h.join(".gemini"))),
-            "GEMINI.md",
-            USER_GLOBAL_RULE_RELATIVE_PATHS[5],
-            &["antigravity", "acp"],
-        ),
-    ];
+    let candidates = user_global_rule_candidates(roots);
 
     for (base_opt, file_name, rel_path, recognized_by) in candidates {
         if !rule_matches_provider(recognized_by, active_provider) {
@@ -442,7 +471,10 @@ fn scan_user_global_rules(
                 continue;
             }
         };
-        if !canonical.is_file() || !seen_paths.insert(canonical.clone()) {
+        if !canonical.is_file() {
+            continue;
+        }
+        if merge_rule_recognized_by(out, seen_paths, &canonical, recognized_by, active_provider) {
             continue;
         }
         let title = file_name.to_string();
@@ -458,6 +490,7 @@ fn scan_user_global_rules(
             None,
             out,
         );
+        seen_paths.insert(canonical, out.rules.len());
         out.rules.push(entry);
     }
 }
@@ -506,12 +539,8 @@ fn scan_nested_rules_dir(
         ProjectRuleScope::Subdirectory
     };
     for path in rule_paths {
-        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-            mark_rules_truncated(&mut state.out);
+        if !try_record_workspace_rule(&path, ctx, scope, spec.recognized_by, state) {
             return;
-        }
-        if record_workspace_rule(&path, ctx, scope, spec.recognized_by, state) {
-            state.workspace_rule_count += 1;
         }
     }
     if truncated {
@@ -677,7 +706,16 @@ fn record_workspace_rule(
         }
     };
 
-    if !canonical.is_file() || !state.seen_paths.insert(canonical.clone()) {
+    if !canonical.is_file() {
+        return false;
+    }
+    if merge_rule_recognized_by(
+        &mut state.out,
+        &state.seen_paths,
+        &canonical,
+        recognized_by,
+        ctx.active_provider,
+    ) {
         return false;
     }
 
@@ -701,6 +739,7 @@ fn record_workspace_rule(
         ctx.workspace_id,
         &mut state.out,
     );
+    state.seen_paths.insert(canonical, state.out.rules.len());
     state.out.rules.push(entry);
     true
 }

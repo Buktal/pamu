@@ -568,11 +568,18 @@ async fn archives_idle_thread_with_auto_unpin_readonly_guard_and_restore() {
         }
     }
 
-    // Now archiving succeeds: sets archived_at, clears pinned_at, shuts down idle connection, and broadcasts update.
+    // Now archiving succeeds: sets archived_at, clears pinned_at, tears down idle connection in background, and broadcasts update.
     let archived = runtime.archive_thread(thread_id).await.unwrap();
     assert!(archived.archived_at.is_some());
     assert_eq!(archived.pinned_at, None);
-    assert!(shutdown_signals.load(Ordering::Acquire) >= 1);
+    let teardown_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while shutdown_signals.load(Ordering::Acquire) < 1 {
+        assert!(
+            std::time::Instant::now() < teardown_deadline,
+            "background archive teardown must deliver ProviderCommand::Shutdown"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     // Active thread list excludes the archived thread.
     assert!(runtime.threads().await.unwrap().is_empty());

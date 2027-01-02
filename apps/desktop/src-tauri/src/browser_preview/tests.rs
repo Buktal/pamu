@@ -4,7 +4,7 @@
 use std::fs;
 
 use pamu_agent_runtime::host_contracts::{
-    BrowserMoreMenuAction, BrowserMoreMenuItem, BrowserViewportBounds,
+    BrowserMoreMenuAction, BrowserMoreMenuItem, BrowserPreviewEventPayload, BrowserViewportBounds,
     MAX_BROWSER_LOCAL_ASSET_BYTES,
 };
 use tauri::Url;
@@ -26,7 +26,7 @@ use super::{
     picker_script::{PickerPollStatus, parse_picker_poll_output},
     url_policy::{
         MAX_BROWSER_URL_CHARS, is_allowed_child_navigation, tab_id_to_webview_label,
-        validate_browser_preview_url,
+        validate_browser_preview_url, validate_new_window_url,
     },
 };
 
@@ -85,6 +85,64 @@ fn url_policy_allows_http_https_blank_and_blocks_tauri_and_dangerous_schemes() {
     assert!(!is_allowed_child_navigation(
         &Url::parse("https://tauri.localhost/x").unwrap()
     ));
+
+    // on_new_window validation allows http/https non-tauri URLs and blocks blank/unsafe schemes.
+    assert_eq!(
+        validate_new_window_url(&Url::parse("https://example.com/guide").unwrap()).as_deref(),
+        Some("https://example.com/guide")
+    );
+    assert_eq!(
+        validate_new_window_url(&Url::parse("http://127.0.0.1:4173/demo").unwrap()).as_deref(),
+        Some("http://127.0.0.1:4173/demo")
+    );
+    for denied in [
+        "about:blank",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "data:text/html,hi",
+        "http://tauri.localhost/index.html",
+        "https://sub.tauri.localhost/api",
+    ] {
+        assert_eq!(
+            validate_new_window_url(&Url::parse(denied).unwrap()),
+            None,
+            "expected new-window URL to be denied: {denied}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sync_bounds_reports_missing_tab_and_new_events_round_trip() {
+    let manager = super::BrowserPreviewManager::default();
+    let visible = BrowserViewportBounds {
+        x: 700.0,
+        y: 88.0,
+        width: 480.0,
+        height: 600.0,
+        visible: true,
+    };
+    assert!(
+        !manager
+            .sync_bounds("browser:evicted-tab", visible, 1.0)
+            .await
+            .expect("valid tab id succeeds"),
+        "missing or LRU-evicted tabs must report false so frontend rebuilds them"
+    );
+
+    let new_win = BrowserPreviewEventPayload::NewWindowRequested {
+        tab_id: "browser:tab-1".to_string(),
+        url: "https://example.com/docs".to_string(),
+    };
+    let new_win_json = serde_json::to_string(&new_win).expect("serialize new_window_requested");
+    assert!(new_win_json.contains(r#""type":"new_window_requested""#));
+    assert!(new_win_json.contains(r#""tabId":"browser:tab-1""#));
+
+    let evicted = BrowserPreviewEventPayload::Evicted {
+        tab_id: "browser:tab-2".to_string(),
+    };
+    let evicted_json = serde_json::to_string(&evicted).expect("serialize evicted");
+    assert!(evicted_json.contains(r#""type":"evicted""#));
+    assert!(evicted_json.contains(r#""tabId":"browser:tab-2""#));
 }
 
 #[test]
@@ -112,6 +170,14 @@ fn picker_poll_parser_handles_double_encoded_and_direct_json() {
     assert_eq!(parse_picker_poll_output(bad_url), None);
 }
 
+async fn send_http_method(addr: &str, method: &str, path: &str) -> String {
+    send_raw_http(
+        addr,
+        &format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_files() {
     let temp = tempfile::tempdir().expect("temp dir");
@@ -131,98 +197,250 @@ async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_f
     let (addr, html_path) = split_loopback_url(&html_url);
     let token = html_path.trim_start_matches('/').split('/').next().unwrap();
 
-    let ok_html = send_raw_http(
-        addr,
-        &format!("GET {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
+    let ok_html = send_http_method(addr, "GET", html_path).await;
     assert!(ok_html.starts_with("HTTP/1.1 200 OK"));
     assert!(ok_html.contains("text/html; charset=utf-8"));
     assert!(ok_html.contains("X-Content-Type-Options: nosniff"));
     assert!(ok_html.contains("Cache-Control: no-store"));
     assert!(ok_html.contains("Content-Security-Policy: default-src 'self' data: blob:"));
-    assert!(ok_html.contains("connect-src 'self' data: blob:"));
-    assert!(ok_html.contains("object-src 'none'"));
-    assert!(ok_html.contains("frame-ancestors 'none'"));
+    for directive in [
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:",
+        "style-src 'self' 'unsafe-inline' data: blob: https:",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: blob: https:",
+        "media-src 'self' data: blob: https:",
+        "connect-src 'self' data: blob:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ] {
+        assert!(
+            ok_html.contains(directive),
+            "missing CSP directive: {directive}"
+        );
+    }
+    assert!(!ok_html.contains(" http:"));
     assert!(ok_html.ends_with("<h1>ok</h1>"));
 
-    let head_html = send_raw_http(
-        addr,
-        &format!("HEAD {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
+    let head_html = send_http_method(addr, "HEAD", html_path).await;
     assert!(head_html.starts_with("HTTP/1.1 200 OK"));
     assert!(head_html.contains("Content-Length: 11"));
 
-    let ok_js = send_raw_http(
-        addr,
-        &format!("GET /{token}/app.js HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(ok_js.starts_with("HTTP/1.1 200 OK"));
-    assert!(ok_js.contains("javascript"));
-
-    let traversal = send_raw_http(
-        addr,
-        &format!("GET /{token}/..%2Fsecret.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(traversal.starts_with("HTTP/1.1 403 Forbidden"));
+    let ok_js = send_http_method(addr, "GET", &format!("/{token}/app.js")).await;
+    assert!(ok_js.starts_with("HTTP/1.1 200 OK") && ok_js.contains("javascript"));
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/..%2Fsecret.txt"))
+            .await
+            .starts_with("HTTP/1.1 403 Forbidden")
+    );
 
     fs::create_dir_all(root.join(".git")).expect("create .git");
     fs::write(root.join(".git").join("config"), "[core]\n").expect("write git config");
-    let git_meta = send_raw_http(
-        addr,
-        &format!("GET /{token}/.git/config HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(git_meta.starts_with("HTTP/1.1 403 Forbidden"));
-    let git_short = send_raw_http(
-        addr,
-        &format!("GET /{token}/GIT~1/config HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(git_short.starts_with("HTTP/1.1 403 Forbidden"));
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/.git/config"))
+            .await
+            .starts_with("HTTP/1.1 403 Forbidden")
+    );
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/GIT~1/config"))
+            .await
+            .starts_with("HTTP/1.1 403 Forbidden")
+    );
+    assert!(
+        send_http_method(addr, "GET", &format!("/{}/index.html", "0".repeat(32)))
+            .await
+            .starts_with("HTTP/1.1 404 Not Found")
+    );
+    assert!(
+        send_http_method(addr, "POST", html_path)
+            .await
+            .starts_with("HTTP/1.1 405 Method Not Allowed")
+    );
 
-    let bad_token = send_raw_http(
-        addr,
-        &format!(
-            "GET /{}/index.html HTTP/1.1\r\nHost: {addr}\r\n\r\n",
-            "0".repeat(32)
-        ),
-    )
-    .await;
-    assert!(bad_token.starts_with("HTTP/1.1 404 Not Found"));
-
-    let post_denied = send_raw_http(
-        addr,
-        &format!("POST {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(post_denied.starts_with("HTTP/1.1 405 Method Not Allowed"));
-
-    let huge = root.join("huge.bin");
-    let huge_file = fs::File::create(&huge).expect("create huge");
+    let huge_file = fs::File::create(root.join("huge.bin")).expect("create huge");
     huge_file
         .set_len(MAX_BROWSER_LOCAL_ASSET_BYTES + 1)
         .expect("grow huge");
-    let too_large = send_raw_http(
-        addr,
-        &format!("GET /{token}/huge.bin HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    )
-    .await;
-    assert!(too_large.starts_with("HTTP/1.1 413 Payload Too Large"));
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/huge.bin"))
+            .await
+            .starts_with("HTTP/1.1 413 Payload Too Large")
+    );
 
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&outside, root.join("escape.txt")).expect("symlink");
-        let escaped = send_raw_http(
-            addr,
-            &format!("GET /{token}/escape.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-        )
-        .await;
-        assert!(escaped.starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(
+            send_http_method(addr, "GET", &format!("/{token}/escape.txt"))
+                .await
+                .starts_with("HTTP/1.1 403 Forbidden")
+        );
     }
+
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn local_preview_server_blocks_sensitive_files_and_narrows_root() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().join("workspace");
+    let demo_dir = root.join("docs").join("demo");
+    let sibling_dir = root.join("docs").join("sibling");
+    for dir in [
+        &demo_dir,
+        &sibling_dir,
+        &demo_dir.join(".ssh"),
+        &demo_dir.join(".aws"),
+        &demo_dir.join("certs"),
+        &demo_dir.join("keys"),
+    ] {
+        fs::create_dir_all(dir).expect("create fixture dir");
+    }
+
+    fs::write(root.join("root-secret.txt"), "root-secret").expect("write root secret");
+    fs::write(sibling_dir.join("other.txt"), "sibling-secret").expect("write sibling");
+    fs::write(demo_dir.join("index.html"), "<h1>demo</h1>").expect("write demo html");
+    fs::write(demo_dir.join("app.js"), "console.log('demo');").expect("write demo js");
+    fs::write(demo_dir.join(".ssh").join("index.html"), "<h1>hidden</h1>")
+        .expect("write hidden html");
+
+    for (rel, body) in [
+        (".env", "API_KEY=secret"),
+        (".env.local", "SECRET=1"),
+        (".env.production", "SECRET=2"),
+        ("prod.env", "SECRET=3"),
+        (".npmrc", "//registry/:_authToken=abc"),
+        (".netrc", "machine example login a password b"),
+        ("_netrc", "machine example login a password b"),
+        (".mcp.json", "{}"),
+        (".ssh/id_rsa", "PRIVATE KEY"),
+        (".aws/credentials", "aws_secret"),
+        ("keys/id_ed25519", "OPENSSH PRIVATE KEY"),
+        ("certs/server.pem", "-----BEGIN PRIVATE KEY-----"),
+        ("certs/private.key", "-----BEGIN RSA PRIVATE KEY-----"),
+        ("certs/bundle.p12", "pkcs12"),
+    ] {
+        fs::write(demo_dir.join(rel), body).expect("write sensitive fixture");
+    }
+
+    let canonical_root = dunce::canonicalize(&root).expect("canonical root");
+    let server = LocalPreviewServer::default();
+    assert!(
+        server
+            .register_workspace_file(canonical_root.clone(), "docs/demo/.ssh/index.html".as_ref())
+            .await
+            .is_err(),
+        "HTML entries inside sensitive dot-directories must be rejected"
+    );
+    let html_url = server
+        .register_workspace_file(canonical_root, "docs/demo/index.html".as_ref())
+        .await
+        .expect("register narrowed html");
+    let (addr, html_path) = split_loopback_url(&html_url);
+    assert!(
+        html_path.ends_with("/index.html") && !html_path.contains("/docs/demo/"),
+        "expected narrowed serve root URL, got {html_path}"
+    );
+    let token = html_path.trim_start_matches('/').split('/').next().unwrap();
+
+    // Narrowed root serves its own entry and sibling assets, never parent or sibling workspace dirs.
+    let demo_res = send_http_method(addr, "GET", html_path).await;
+    assert!(demo_res.starts_with("HTTP/1.1 200 OK") && demo_res.ends_with("<h1>demo</h1>"));
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/app.js"))
+            .await
+            .starts_with("HTTP/1.1 200 OK")
+    );
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/..%2F..%2Froot-secret.txt"))
+            .await
+            .starts_with("HTTP/1.1 403 Forbidden")
+    );
+    assert!(
+        send_http_method(addr, "GET", &format!("/{token}/root-secret.txt"))
+            .await
+            .starts_with("HTTP/1.1 404 Not Found")
+    );
+
+    // Every sensitive dotfile, dot-directory, credential file, and private key is rejected with 403.
+    for blocked in [
+        ".env",
+        ".env.local",
+        ".env.production",
+        "prod.env",
+        ".npmrc",
+        ".netrc",
+        "_netrc",
+        ".mcp.json",
+        ".ssh",
+        ".ssh/",
+        ".ssh/id_rsa",
+        ".aws",
+        ".aws/credentials",
+        "keys/id_ed25519",
+        "certs/server.pem",
+        "certs/private.key",
+        "certs/bundle.p12",
+    ] {
+        let res = send_http_method(addr, "GET", &format!("/{token}/{blocked}")).await;
+        assert!(
+            res.starts_with("HTTP/1.1 403 Forbidden"),
+            "expected 403 for {blocked}, got: {res}"
+        );
+    }
+
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn local_preview_server_redirects_directories_to_trailing_slash_index() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().join("workspace");
+    let demo_dir = root.join("docs").join("demo");
+    let guide_dir = demo_dir.join("guide");
+    let alt_dir = demo_dir.join("alt");
+    let empty_dir = demo_dir.join("empty");
+    for dir in [&guide_dir, &alt_dir, &empty_dir] {
+        fs::create_dir_all(dir).expect("create dir");
+    }
+    fs::write(demo_dir.join("index.html"), "<h1>demo</h1>").expect("write demo html");
+    fs::write(guide_dir.join("index.html"), "<h1>guide</h1>").expect("write guide html");
+    fs::write(alt_dir.join("index.htm"), "<h1>alt</h1>").expect("write alt htm");
+
+    let canonical_root = dunce::canonicalize(&root).expect("canonical root");
+    let server = LocalPreviewServer::default();
+    let html_url = server
+        .register_workspace_file(canonical_root, "docs/demo/index.html".as_ref())
+        .await
+        .expect("register narrowed html");
+    let (addr, html_path) = split_loopback_url(&html_url);
+    let token = html_path.trim_start_matches('/').split('/').next().unwrap();
+
+    // Trailing-slash directory redirects (308) resolve index.html / index.htm cleanly.
+    let token_redirect = send_http_method(addr, "GET", &format!("/{token}")).await;
+    assert!(token_redirect.starts_with("HTTP/1.1 308 Permanent Redirect"));
+    assert!(token_redirect.contains(&format!("Location: /{token}/\r\n")));
+
+    let root_index = send_http_method(addr, "GET", &format!("/{token}/")).await;
+    assert!(root_index.starts_with("HTTP/1.1 200 OK") && root_index.ends_with("<h1>demo</h1>"));
+
+    let dir_redirect = send_http_method(addr, "GET", &format!("/{token}/guide?tab=1")).await;
+    assert!(dir_redirect.starts_with("HTTP/1.1 308 Permanent Redirect"));
+    assert!(dir_redirect.contains(&format!("Location: /{token}/guide/?tab=1\r\n")));
+
+    let dir_head_redirect = send_http_method(addr, "HEAD", &format!("/{token}/guide")).await;
+    assert!(dir_head_redirect.starts_with("HTTP/1.1 308 Permanent Redirect"));
+    assert!(dir_head_redirect.contains(&format!("Location: /{token}/guide/\r\n")));
+
+    let guide_index = send_http_method(addr, "GET", &format!("/{token}/guide/")).await;
+    assert!(guide_index.starts_with("HTTP/1.1 200 OK") && guide_index.ends_with("<h1>guide</h1>"));
+
+    let alt_index = send_http_method(addr, "GET", &format!("/{token}/alt/")).await;
+    assert!(alt_index.starts_with("HTTP/1.1 200 OK") && alt_index.ends_with("<h1>alt</h1>"));
+
+    let empty_index = send_http_method(addr, "GET", &format!("/{token}/empty/")).await;
+    assert!(empty_index.starts_with("HTTP/1.1 404 Not Found"));
 
     server.shutdown();
 }

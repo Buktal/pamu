@@ -7,7 +7,11 @@ import type { HostPlatform } from "@pamu/contracts";
 import { clamp } from "es-toolkit";
 import { z } from "zod";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  createJSONStorage,
+  persist,
+  type StateStorage,
+} from "zustand/middleware";
 import type { ShellView } from "./navigationStore";
 import {
   type BrowserSidePaneTab,
@@ -57,6 +61,12 @@ export const MIN_SIDEBAR_WIDTH = 264;
 export const SIDEBAR_MAX_WIDTH_RATIO = 0.5;
 export const SIDEBAR_KEYBOARD_STEP = 16;
 
+/** Explicit upper bound on persisted collapsed workspace group keys in `localStorage`. */
+export const MAX_PERSISTED_COLLAPSED_WORKSPACES = 256;
+
+/** Stable group identifier used to persist collapse state for sidebar `unmatchedThreads`. */
+export const UNMATCHED_THREADS_GROUP_ID = "__unmatched__";
+
 /** Single source of truth for desktop pane minimum pixel budgets (verified against 800x560 narrow windows). */
 export const WORKSPACE_LAYOUT_CONSTRAINTS = {
   topBarHeight: 48,
@@ -100,6 +110,10 @@ const LAYOUT_STORAGE_KEY = "pamu.sidePaneState.v1";
 export interface LayoutStoreState {
   sidebarOpen: boolean;
   sidebarWidth: number;
+  /** Persisted set of collapsed sidebar workspace group IDs (bounded by `MAX_PERSISTED_COLLAPSED_WORKSPACES`). */
+  collapsedWorkspaceIds: Record<string, true>;
+  /** Transient last `activeThreadId` handled by single-shot sidebar group auto-expand (not persisted). */
+  lastAutoExpandedThreadId: string | null;
   sidePaneOpen: boolean;
   /** Currently active tab ID in the side pane (`new-tab`, `files`, `changes`, or dynamic tab ID). */
   activeSidePaneTabId: string;
@@ -142,6 +156,12 @@ export interface LayoutStoreState {
   setSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number, viewportWidth?: number) => void;
   stepSidebarWidth: (deltaPx: number, viewportWidth?: number) => void;
+  toggleWorkspaceCollapsed: (workspaceId: string) => void;
+  setWorkspaceCollapsed: (workspaceId: string, collapsed: boolean) => void;
+  autoExpandWorkspaceForActiveThread: (
+    activeThreadId: string | null,
+    ownerGroupId: string | null,
+  ) => void;
   toggleSidePane: () => void;
   setSidePaneOpen: (open: boolean) => void;
   setActiveSidePaneTabId: (tabId: string) => void;
@@ -276,7 +296,7 @@ function isValidCollapseViewport(
   return true;
 }
 
-// Evaluates sequential narrow-window auto-collapse: close side pane if main < 480px, then sidebar if still < 360px.
+// Evaluates sequential narrow-window auto-collapse: close side pane if main < 480px (skipped in Full View), then sidebar if < 360px.
 export function evaluateNarrowViewportCollapse(params: {
   viewportWidth: number;
   viewportHeight?: number;
@@ -284,6 +304,7 @@ export function evaluateNarrowViewportCollapse(params: {
   sidebarWidth: number;
   sidePaneOpen: boolean;
   sidePaneSize: number;
+  sidePaneFullView?: boolean;
 }): NarrowCollapseDecision {
   const {
     viewportWidth,
@@ -291,6 +312,7 @@ export function evaluateNarrowViewportCollapse(params: {
     sidebarOpen,
     sidebarWidth,
     sidePaneOpen,
+    sidePaneFullView = false,
   } = params;
   if (!isValidCollapseViewport(viewportWidth, viewportHeight)) {
     return { collapseSidePane: false, collapseSidebar: false };
@@ -299,6 +321,13 @@ export function evaluateNarrowViewportCollapse(params: {
     ? clampSidebarWidth(sidebarWidth, viewportWidth)
     : 0;
   const stageWidth = Math.max(0, viewportWidth - activeSidebarPx - 12);
+  if (sidePaneOpen && sidePaneFullView) {
+    // Full View gives the right side pane the full stage width; keep it open and only collapse the left sidebar if stage < 360px.
+    const collapseSidebar =
+      sidebarOpen &&
+      stageWidth < WORKSPACE_LAYOUT_CONSTRAINTS.autoCollapseSidebarMainWidth;
+    return { collapseSidePane: false, collapseSidebar };
+  }
   const sidePanePx = sidePaneOpen
     ? Math.max(
         WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth,
@@ -342,7 +371,42 @@ const PersistedLayoutStateSchema = z.object({
   sidebarWidth: z.number().optional(),
   sidePaneOpen: z.boolean().optional(),
   sidePaneSize: z.number().optional(),
+  collapsedWorkspaceIds: z.record(z.string(), z.boolean()).optional(),
 });
+
+// Normalizes and bounds a persisted or updated collapsed-workspace map to `MAX_PERSISTED_COLLAPSED_WORKSPACES`.
+function normalizeCollapsedWorkspaceIds(
+  raw: Record<string, boolean> | undefined,
+): Record<string, true> {
+  if (!raw) return {};
+  const activeKeys = Object.entries(raw)
+    .filter(([key, value]) => key.length > 0 && value === true)
+    .map(([key]) => key);
+  const bounded =
+    activeKeys.length > MAX_PERSISTED_COLLAPSED_WORKSPACES
+      ? activeKeys.slice(activeKeys.length - MAX_PERSISTED_COLLAPSED_WORKSPACES)
+      : activeKeys;
+  const result: Record<string, true> = {};
+  for (const key of bounded) {
+    result[key] = true;
+  }
+  return result;
+}
+
+// Returns a bounded next collapsed-workspace map after setting or clearing `workspaceId`.
+function updateCollapsedWorkspaceIds(
+  current: Record<string, true>,
+  workspaceId: string,
+  collapsed: boolean,
+): Record<string, true> {
+  if (!collapsed) {
+    if (!current[workspaceId]) return current;
+    const { [workspaceId]: _removed, ...rest } = current;
+    return rest;
+  }
+  if (current[workspaceId]) return current;
+  return normalizeCollapsedWorkspaceIds({ ...current, [workspaceId]: true });
+}
 
 // Resolves the active tab ID when opening the side pane (launcher if empty, else existing or last tab).
 function resolveActiveOnOpen(state: LayoutStoreState): string {
@@ -431,11 +495,121 @@ function createSidePaneVisibilityActions(
   };
 }
 
+// Builds left-sidebar visibility, width, compact-rail, and persisted workspace-collapse actions.
+function createSidebarLayoutActions(
+  set: (
+    partial:
+      | Partial<LayoutStoreState>
+      | ((state: LayoutStoreState) => Partial<LayoutStoreState>),
+  ) => void,
+  get: () => LayoutStoreState,
+) {
+  return {
+    setSidebarResizing: (sidebarResizing: boolean) => set({ sidebarResizing }),
+    setSidePaneResizing: (sidePaneResizing: boolean) =>
+      set({ sidePaneResizing }),
+    setSettingsSidebarCompactOverride: (
+      settingsSidebarCompactOverride: boolean | null,
+    ) => set({ settingsSidebarCompactOverride }),
+    toggleSettingsSidebarCompact: (viewportCompact?: boolean) =>
+      set((state) => {
+        const current = resolveSettingsSidebarCompact(
+          state.settingsSidebarCompactOverride,
+          viewportCompact ?? isSettingsViewportCompact(),
+        );
+        return { settingsSidebarCompactOverride: !current };
+      }),
+    setWindowMaximized: (windowMaximized: boolean) => set({ windowMaximized }),
+    toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+    toggleSidebarForView: (activeView: ShellView) => {
+      if (activeView === "settings") {
+        get().toggleSettingsSidebarCompact();
+        return;
+      }
+      get().toggleSidebar();
+    },
+    setSidebarOpen: (sidebarOpen: boolean) => set({ sidebarOpen }),
+    setSidebarWidth: (width: number, viewportWidth?: number) =>
+      set({ sidebarWidth: clampSidebarWidth(width, viewportWidth) }),
+    stepSidebarWidth: (deltaPx: number, viewportWidth?: number) =>
+      set((state) => ({
+        sidebarWidth: clampSidebarWidth(
+          state.sidebarWidth + deltaPx,
+          viewportWidth,
+        ),
+      })),
+    toggleWorkspaceCollapsed: (workspaceId: string) =>
+      set((state) => ({
+        collapsedWorkspaceIds: updateCollapsedWorkspaceIds(
+          state.collapsedWorkspaceIds,
+          workspaceId,
+          !state.collapsedWorkspaceIds[workspaceId],
+        ),
+      })),
+    setWorkspaceCollapsed: (workspaceId: string, collapsed: boolean) =>
+      set((state) => {
+        const next = updateCollapsedWorkspaceIds(
+          state.collapsedWorkspaceIds,
+          workspaceId,
+          collapsed,
+        );
+        return next === state.collapsedWorkspaceIds
+          ? state
+          : { collapsedWorkspaceIds: next };
+      }),
+    autoExpandWorkspaceForActiveThread: (
+      activeThreadId: string | null,
+      ownerGroupId: string | null,
+    ) => {
+      const state = get();
+      if (activeThreadId === null) {
+        if (state.lastAutoExpandedThreadId !== null) {
+          set({ lastAutoExpandedThreadId: null });
+        }
+        return;
+      }
+      if (ownerGroupId === null) return;
+      if (state.lastAutoExpandedThreadId === activeThreadId) return;
+      const nextCollapsed = updateCollapsedWorkspaceIds(
+        state.collapsedWorkspaceIds,
+        ownerGroupId,
+        false,
+      );
+      set({
+        lastAutoExpandedThreadId: activeThreadId,
+        ...(nextCollapsed !== state.collapsedWorkspaceIds
+          ? { collapsedWorkspaceIds: nextCollapsed }
+          : {}),
+      });
+    },
+  };
+}
+
+// Lazily accesses WebView `localStorage` so non-DOM or minimal window environments remain safe.
+const browserLocalStorage: StateStorage = {
+  getItem: (name) =>
+    typeof window !== "undefined" && window.localStorage
+      ? window.localStorage.getItem(name)
+      : null,
+  setItem: (name, value) => {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(name, value);
+    }
+  },
+  removeItem: (name) => {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.removeItem(name);
+    }
+  },
+};
+
 export const useLayoutStore = create<LayoutStoreState>()(
   persist(
     (set, get) => ({
       sidebarOpen: true,
       sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+      collapsedWorkspaceIds: {},
+      lastAutoExpandedThreadId: null,
       sidePaneOpen: false,
       activeSidePaneTabId: NEW_TAB_SIDE_PANE_ID,
       sidePaneTabOrder: [],
@@ -456,57 +630,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
       settingsSidebarCompactOverride: null,
       windowMaximized: false,
 
-      // Tracks transient left-sidebar pointer drag state so downstream canvases throttle reflows.
-      setSidebarResizing: (sidebarResizing) => set({ sidebarResizing }),
-
-      // Tracks transient right side-pane drag/animation state so downstream canvases throttle reflows.
-      setSidePaneResizing: (sidePaneResizing) => set({ sidePaneResizing }),
-
-      // Sets or clears the temporary manual override for the Settings icon-rail compact mode.
-      setSettingsSidebarCompactOverride: (settingsSidebarCompactOverride) =>
-        set({ settingsSidebarCompactOverride }),
-
-      // Toggles Settings sidebar between expanded rail and 68px icon rail until the breakpoint crosses.
-      toggleSettingsSidebarCompact: (viewportCompact) =>
-        set((state) => {
-          const current = resolveSettingsSidebarCompact(
-            state.settingsSidebarCompactOverride,
-            viewportCompact ?? isSettingsViewportCompact(),
-          );
-          return { settingsSidebarCompactOverride: !current };
-        }),
-
-      // Tracks transient native window maximize state across TitleBar/WorkspaceSidePane remounts.
-      setWindowMaximized: (windowMaximized) => set({ windowMaximized }),
-
-      // Toggles left sidebar visibility while preserving current search state.
-      toggleSidebar: () =>
-        set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-
-      // Toggles Settings compact rail when in Settings view, or left sidebar visibility elsewhere.
-      toggleSidebarForView: (activeView) => {
-        if (activeView === "settings") {
-          get().toggleSettingsSidebarCompact();
-          return;
-        }
-        get().toggleSidebar();
-      },
-
-      // Explicitly sets left sidebar visibility.
-      setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-
-      // Persists a clamped left sidebar pixel width within [264px, 50% viewport].
-      setSidebarWidth: (width, viewportWidth) =>
-        set({ sidebarWidth: clampSidebarWidth(width, viewportWidth) }),
-
-      // Adjusts left sidebar width by a keyboard delta step within [264px, 50% viewport].
-      stepSidebarWidth: (deltaPx, viewportWidth) =>
-        set((state) => ({
-          sidebarWidth: clampSidebarWidth(
-            state.sidebarWidth + deltaPx,
-            viewportWidth,
-          ),
-        })),
+      ...createSidebarLayoutActions(set, get),
 
       // Tracks file tabs holding unsaved edits or active saves so LRU eviction never discards them.
       setProtectedFileTabIds: (tabIds) =>
@@ -547,6 +671,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
           sidebarWidth: clampedSidebarWidth,
           sidePaneOpen: state.sidePaneOpen,
           sidePaneSize: state.sidePaneSize,
+          sidePaneFullView: state.sidePaneFullView,
         });
         const widthChanged = clampedSidebarWidth !== state.sidebarWidth;
         if (
@@ -571,12 +696,13 @@ export const useLayoutStore = create<LayoutStoreState>()(
     }),
     {
       name: LAYOUT_STORAGE_KEY,
-      storage: createJSONStorage(() => window.localStorage),
+      storage: createJSONStorage(() => browserLocalStorage),
       partialize: (state) => ({
         sidebarOpen: state.sidebarOpen,
         sidebarWidth: state.sidebarWidth,
         sidePaneOpen: state.sidePaneOpen,
         sidePaneSize: state.sidePaneSize,
+        collapsedWorkspaceIds: state.collapsedWorkspaceIds,
       }),
       merge: (persisted, current) => {
         const parsed = PersistedLayoutStateSchema.safeParse(persisted);
@@ -590,6 +716,12 @@ export const useLayoutStore = create<LayoutStoreState>()(
             parsed.data.sidebarWidth !== undefined
               ? clampSidebarWidth(parsed.data.sidebarWidth, viewportWidth)
               : current.sidebarWidth,
+          collapsedWorkspaceIds:
+            parsed.data.collapsedWorkspaceIds !== undefined
+              ? normalizeCollapsedWorkspaceIds(
+                  parsed.data.collapsedWorkspaceIds,
+                )
+              : current.collapsedWorkspaceIds,
           sidePaneOpen: parsed.data.sidePaneOpen ?? current.sidePaneOpen,
           activeSidePaneTabId:
             current.sidePaneTabOrder.length === 0

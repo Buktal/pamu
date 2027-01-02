@@ -17,21 +17,24 @@ export const commands = {
 	/** Initiates the unified exit barrier from explicit UI actions or `Mod+Q`. */
 	shellRequestExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_exit", undefined, options)),
-	/** Dismisses an active exit confirmation prompt so the user stays in the workbench. */
-	shellCancelExit: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_cancel_exit", undefined, options)),
-	/** Confirms exit from the confirmation dialog and starts bounded 15-second shutdown. */
-	shellConfirmExit: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", undefined, options)),
-	/** Acknowledges that the frontend rendered the exit confirmation prompt. */
-	shellAckExitPrompt: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_exit_prompt", undefined, options)),
+	/** Dismisses an active exit confirmation prompt matching `prompt_id` so the user stays in the workbench. */
+	shellCancelExit: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_cancel_exit", { promptId }, options)),
+	/**
+	 * Confirms an active exit confirmation prompt matching `prompt_id` and starts bounded 15-second shutdown.
+	 * Verifies an exit prompt is actively open so stale or unsolicited confirmations never trigger shutdown.
+	 */
+	shellConfirmExit: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", { promptId }, options)),
+	/** Acknowledges that the frontend rendered the exit confirmation prompt matching `prompt_id`. */
+	shellAckExitPrompt: (promptId: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_exit_prompt", { promptId }, options)),
 	/** Acknowledges that pending frontend composer drafts finished flushing before shutdown. */
 	shellAckDraftsFlushed: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_drafts_flushed", undefined, options)),
 	/**
-	 * Returns startup recovery metadata combining reconciled interrupted turns and any unclean
-	 * previous host exit detected from a leftover `RunMarker`.
+	 * Returns startup recovery metadata combining reconciled interrupted turns, any unclean previous
+	 * host exit, tolerant settings recovery, and active startup credential-vault errors.
 	 */
 	shellStartupRecovery: (options?: InvokeOptions) =>
 		typedError<StartupRecoveryState, CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
@@ -74,13 +77,16 @@ export const commands = {
 	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),
+	/** Pauses or resumes native macOS menu accelerators while the user records a shortcut override. */
+	shellSetShortcutRecording: (recording: boolean, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_shortcut_recording", { recording }, options)),
 	/** Returns resolved default terminal shell precedence info (env override, setting, and auto-detect). */
 	shellGetTerminalShellInfo: (options?: InvokeOptions) =>
 		typedError<TerminalShellInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_terminal_shell_info", undefined, options)),
 	/** Returns resolved managed worktree root directory info (default, configured, effective, and history). */
 	shellGetWorktreesDirectoryInfo: (options?: InvokeOptions) =>
 		typedError<ManagedWorktreeRootsInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_worktrees_directory_info", undefined, options)),
-	/** Returns application version, runtime OS identifier, and the writable log directory if available. */
+	/** Returns application version, runtime OS identifier, log directory, and system tray availability. */
 	shellHostInfo: (options?: InvokeOptions) =>
 		typedError<HostInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_host_info", undefined, options)),
 	/** Opens the host-owned diagnostic log directory in the system file manager. */
@@ -110,9 +116,12 @@ export const commands = {
 	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
 	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
-	/** Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView. */
+	/**
+	 * Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView,
+	 * returning `false` when the host no longer retains a live WebView for `tab_id`.
+	 */
 	shellBrowserSyncBounds: (tabId: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
 	/** Reloads the current page inside the browser preview child WebView for `tab_id`. */
 	shellBrowserReload: (tabId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_reload", { tabId }, options)),
@@ -329,6 +338,12 @@ export const commands = {
 	/** Moves a contained file or directory inside a validated execution root to the OS trash. */
 	agentTrashWorkspaceEntry: (workspaceId: string, relativePath: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<WorkspaceEntryMutationResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_trash_workspace_entry", { workspaceId, relativePath, worktreePath }, options)),
+	/**
+	 * Permanently deletes a contained file, symlink/junction, or directory inside a validated
+	 * execution root after explicit user confirmation when OS trash is unavailable.
+	 */
+	agentDeleteWorkspaceEntryPermanently: (workspaceId: string, relativePath: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<WorkspaceEntryMutationResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_workspace_entry_permanently", { workspaceId, relativePath, worktreePath }, options)),
 	/** Returns an aggregated local Git status snapshot (summary, unstaged, staged) for `(workspace_id, worktree_path?)`. */
 	agentGitStatus: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_status", { workspaceId, worktreePath }, options)),
@@ -428,6 +443,7 @@ export const commands = {
 	/**
 	 * Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
 	 * and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
+	 * Cancels any superseded in-flight probe stream for the same `workspace_id`.
 	 */
 	agentListManagedWorktrees: (workspaceId: string, requestSeq: number, onProbe: Channel<WorktreeProbeUpdate>, options?: InvokeOptions) =>
 		typedError<ManagedWorktreeListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_managed_worktrees", { workspaceId, requestSeq, onProbe }, options)),
@@ -619,7 +635,8 @@ export const commands = {
 		typedError<DeleteThreadResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_thread", { threadId, options }, _options)),
 	/**
 	 * Exports one thread's complete history to Markdown or JSON at a user-selected native Save path.
-	 * The host owns the OS save dialog so the renderer can never supply arbitrary filesystem targets.
+	 * Opens the OS save dialog before loading full thread turns, rejects targets inside `<data_dir>`
+	 * or symlink targets, and writes atomically off the async worker thread.
 	 */
 	agentExportThread: (threadId: string, format: ThreadExportFormat, options?: InvokeOptions) =>
 		typedError<ThreadExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_export_thread", { threadId, format }, options)),
@@ -656,9 +673,9 @@ export const commands = {
 	/** Injects mid-turn user guidance into a running steer-capable turn on `thread_id`. */
 	agentSteerTurn: (threadId: string, input: SteerTurnInput, options?: InvokeOptions) =>
 		typedError<SteerTurnResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_steer_turn", { threadId, input }, options)),
-	/** Regenerates the latest settled standard turn on `thread_id` with current execution settings. */
+	/** Regenerates or retries the latest settled standard turn on `thread_id` with current execution settings. */
 	agentRegenerateTurn: (threadId: string, input: RegenerateTurnInput, options?: InvokeOptions) =>
-		typedError<Turn, CommandFailureEnvelope>(__TAURI_INVOKE("agent_regenerate_turn", { threadId, input }, options)),
+		typedError<RegenerateTurnResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_regenerate_turn", { threadId, input }, options)),
 	/** Cancels one active native subagent on `thread_id` without interrupting the parent turn. */
 	agentCancelSubagent: (threadId: string, nativeSubagentId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_cancel_subagent", { threadId, nativeSubagentId }, options)),
@@ -773,6 +790,7 @@ export const commands = {
 export const events = {
 	pamuAntigravityAuthEvent: makeEvent<AntigravityAuthPushEvent, AntigravityAuthPushEvent>("pamu://antigravity-auth-event"),
 	pamuBrowserPreviewEvent: makeEvent<BrowserPreviewPushEvent, BrowserPreviewPushEvent>("pamu://browser-preview-event"),
+	pamuExitPromptDismissed: makeEvent<ExitPromptDismissedEvent, ExitPromptDismissedEvent>("pamu://exit-prompt-dismissed"),
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
@@ -1087,7 +1105,7 @@ export type BrowserMoreMenuItem = {
 };
 
 /**  Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab. */
-export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction };
+export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction } | { type: "new_window_requested"; tabId: string; url: string } | { type: "evicted"; tabId: string };
 
 /**  Typed backend push event for `pamu://browser-preview-event`. */
 export type BrowserPreviewPushEvent = BrowserPreviewEventPayload;
@@ -1253,7 +1271,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "local_mcp_config_write_failed" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "trash_unavailable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "local_mcp_config_write_failed" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "keyring_unavailable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1638,8 +1656,28 @@ export type ExecutionPlan = {
 	updatedAt: number,
 };
 
+/**  Typed backend push event for `pamu://exit-prompt-dismissed`. */
+export type ExitPromptDismissedEvent = ExitPromptDismissedPayload;
+
+/**
+ *  Event payload emitted on `pamu://exit-prompt-dismissed` dismissing a stale or superseded
+ *  WebView exit confirmation prompt.
+ */
+export type ExitPromptDismissedPayload = {
+	promptId: number,
+};
+
 /**  Typed backend push event for `pamu://exit-requested`. */
-export type ExitPromptEvent = RuntimeExitSummary;
+export type ExitPromptEvent = ExitPromptPayload;
+
+/**
+ *  Event payload emitted on `pamu://exit-requested` pairing a monotonic prompt ID
+ *  with the live runtime exit-blocker summary.
+ */
+export type ExitPromptPayload = {
+	promptId: number,
+	summary: RuntimeExitSummary,
+};
 
 /**  Typed backend push event for `pamu://exit-settling`. */
 export type ExitSettlingEvent = null;
@@ -2122,6 +2160,8 @@ export type HostInfo = {
 	version: string,
 	platform: HostPlatform,
 	logDir: string | null,
+	windowsBuildNumber?: number | null,
+	trayAvailable: boolean,
 };
 
 /**
@@ -2633,11 +2673,12 @@ export type OutboundProxySettings = {
 };
 
 /**
- *  Partial update patch for outbound proxy settings accepting an optional plaintext password
- *  written exclusively into `InstanceSecretStore` (`secrets.enc`).
+ *  Full-replace update payload for outbound proxy non-secret fields (`mode`, `customUrl`,
+ *  `noProxy`, `username`) paired with a 3-state `password` patch (`omitted` = keep existing
+ *  vault secret, `null` or empty = clear, string = replace in `InstanceSecretStore` (`secrets.enc`)).
  */
 export type OutboundProxySettingsPatch = {
-	mode?: OutboundProxyMode,
+	mode: OutboundProxyMode,
 	customUrl?: string | null,
 	noProxy?: string | null,
 	username?: string | null,
@@ -3183,6 +3224,7 @@ export type PullRequestSnapshot = {
 	isDraft: boolean,
 	headBranch: string,
 	headOwner: string | null,
+	isCrossRepository?: boolean | null,
 	baseBranch: string,
 	authorLogin: string | null,
 	reviewDecision: PullRequestReviewDecision,
@@ -3270,12 +3312,21 @@ export type ReconciledTurn = {
 	hasNativeSession: boolean,
 };
 
-/**  Request to regenerate the latest settled standard turn in a thread using current execution settings. */
+/**  Request to regenerate or retry the latest settled standard turn in a thread using current execution settings. */
 export type RegenerateTurnInput = {
 	sourceTurnId: string,
 	permissionMode?: PermissionMode | null,
 	modelId?: string | null,
 	reasoningEffort?: string | null,
+};
+
+/**
+ *  Outcome returned after replaying or regenerating a settled standard turn, including how many
+ *  original claimed attachments could not be cloned from disk.
+ */
+export type RegenerateTurnResult = {
+	turn: Turn,
+	skippedAttachmentCount: number,
 };
 
 /**  Request payload for removing one managed worktree through the synchronous removal gate. */
@@ -3600,13 +3651,20 @@ export type StartWorktreeSetupRequest = {
 
 /**
  *  Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
- *  during SQLite open, any unclean previous exit detected from the host `RunMarker`, and any
- *  tolerant `settings.json` recovery notice.
+ *  during SQLite open, any unclean previous exit detected from the host `RunMarker`, any
+ *  tolerant `settings.json` recovery notice, and any active startup credential-vault error.
  */
 export type StartupRecoveryState = {
 	reconciledTurns: ReconciledTurn[],
 	uncleanExit: UncleanExitInfo | null,
 	settingsRecovery: SettingsRecoveryNotice | null,
+	vaultError: StartupVaultError | null,
+};
+
+/**  Controlled credential-vault or OS keyring failure captured at startup until credentials recover or reset. */
+export type StartupVaultError = {
+	code: CommandFailureCode,
+	errorId: string,
 };
 
 /**  Lifecycle state of one mid-turn user guidance injection recorded inside `TurnItem::UserSteer`. */
@@ -4477,7 +4535,9 @@ export type WorkspaceFileEntry = {
  *  SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source;
  *  PDF/DOCX/XLSX/XLS/PPTX <= 25 MiB return base64 payloads for read-only document viewers.
  */
-export type WorkspaceFilePreview = { kind: "text"; relativePath: string; content: string; byteLength: number; lineCount: number; truncated: boolean; limitBytes: number; extension: string | null; contentSha256: string | null; modifiedUnixMs: number | null; editable: boolean } | { kind: "image"; relativePath: string; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_image"; relativePath: string; mimeType: string; byteLength: number; limitBytes: number } | { kind: "document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; limitBytes: number } | { kind: "binary"; relativePath: string; byteLength: number; extension: string | null; mimeType: string | null };
+export type WorkspaceFilePreview = { kind: "text"; relativePath: string; content: string; byteLength: number; lineCount: number; truncated: boolean; limitBytes: number; extension: string | null; contentSha256: string | null; modifiedUnixMs: number | null; editable: boolean; 
+/**  Detected non-UTF-8 encoding label (e.g. `"GBK"`, `"windows-1252"`), or `None` for UTF-8. */
+encoding?: string | null } | { kind: "image"; relativePath: string; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_image"; relativePath: string; mimeType: string; byteLength: number; limitBytes: number } | { kind: "document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; limitBytes: number } | { kind: "binary"; relativePath: string; byteLength: number; extension: string | null; mimeType: string | null };
 
 /**  Bounded response returned by `WorkspaceFilesService::search_files`. */
 export type WorkspaceFileSearchResponse = {

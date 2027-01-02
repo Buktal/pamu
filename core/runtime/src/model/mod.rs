@@ -24,7 +24,8 @@ pub use followup::{
     ThreadFollowupQueueState, UpdateThreadFollowupInput,
 };
 pub use steer::{
-    MAX_STEERS_PER_TURN, RegenerateTurnInput, SteerStatus, SteerTurnInput, SteerTurnResult,
+    MAX_STEERS_PER_TURN, RegenerateTurnInput, RegenerateTurnResult, SteerStatus, SteerTurnInput,
+    SteerTurnResult,
 };
 pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,

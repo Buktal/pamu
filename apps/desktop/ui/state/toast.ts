@@ -54,9 +54,12 @@ export type NoticeErrorKey =
   | "errors.openDocsFailed"
   | "errors.openExternalUrlFailed";
 
-/** Localized static informational keys owned by `ui/i18n/errors.ts` without importing `@/i18n`. */
+/** Localized static informational keys resolved by `<AppToaster>` without importing `@/i18n` in `ui/state/`. */
 export type NoticeInfoKey =
-  "errors.settingsRecoveredPartial" | "errors.settingsRecoveredQuarantined";
+  | "errors.settingsRecoveredPartial"
+  | "errors.settingsRecoveredQuarantined"
+  | "browserPreview.tabEvictedNotice"
+  | "browserPreview.tabLimitEvictedNotice";
 
 export type AppToastTone = "success" | "info" | "error";
 
@@ -69,6 +72,7 @@ export interface AppToastData {
   tone: AppToastTone;
   errorKey?: NoticeErrorKey;
   infoKey?: NoticeInfoKey;
+  infoParams?: Record<string, string | number>;
   failureEnvelope?: CommandFailureEnvelope;
   action?: AppToastAction;
 }
@@ -206,11 +210,18 @@ export const appToast = {
   },
 
   // Emits an informational toast resolved from a localized static key without importing `@/i18n` in `ui/state/`.
-  infoKey(key: NoticeInfoKey, options?: { timeout?: number }): void {
+  infoKey(
+    key: NoticeInfoKey,
+    options?: { timeout?: number; params?: Record<string, string | number> },
+  ): void {
     enqueueOrEmit({
       description: "",
       timeout: options?.timeout ?? TOAST_DEFAULT_TIMEOUT_MS,
-      data: { tone: "info", infoKey: key },
+      data: {
+        tone: "info",
+        infoKey: key,
+        ...(options?.params ? { infoParams: options.params } : {}),
+      },
     });
   },
 

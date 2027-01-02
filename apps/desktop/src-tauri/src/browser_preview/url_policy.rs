@@ -50,6 +50,17 @@ pub(crate) fn is_allowed_child_navigation(url: &Url) -> bool {
     }
 }
 
+/// Validates a child-WebView `on_new_window` URL, allowing only non-blank `http:`/`https:` targets.
+pub(crate) fn validate_new_window_url(url: &Url) -> Option<String> {
+    if url.as_str() == "about:blank" {
+        return None;
+    }
+    if !is_allowed_child_navigation(url) {
+        return None;
+    }
+    Some(url.to_string())
+}
+
 /// Parses and validates an incoming URL string for right-pane browser navigation.
 pub(crate) fn validate_browser_preview_url(raw: &str) -> Result<Url, &'static str> {
     let trimmed = raw.trim();

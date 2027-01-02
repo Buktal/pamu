@@ -69,6 +69,8 @@ export const usageLocale = defineLocaleBundle({
       emptyTable: "当前筛选条件下暂无记录。",
       loading: "正在加载用量数据…",
       loadError: "加载用量统计失败，请重试。",
+      pricingSyncFailedTitle: "模型定价同步失败，部分预估费用暂不可用",
+      pricingSyncFailedCachedTitle: "模型定价更新失败，当前沿用本地缓存价目",
       retry: "重试",
       popoverThreadUsageTitle: "当前对话累计用量",
       popoverNoThreadUsage: "当前对话暂无用量记录",
@@ -156,6 +158,10 @@ export const usageLocale = defineLocaleBundle({
       emptyTable: "No records match the current filter.",
       loading: "Loading usage stats…",
       loadError: "Failed to load usage stats. Please retry.",
+      pricingSyncFailedTitle:
+        "Model pricing sync failed; some estimated costs are unavailable",
+      pricingSyncFailedCachedTitle:
+        "Could not update model pricing; using cached rates",
       retry: "Retry",
       popoverThreadUsageTitle: "Chat cumulative usage",
       popoverNoThreadUsage: "No usage recorded in this chat yet",
