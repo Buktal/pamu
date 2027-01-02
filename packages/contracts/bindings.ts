@@ -1024,13 +1024,13 @@ export type ArchivedWorkspaceCount = {
 	count: number,
 };
 
-/**  Outcome reported after batch-archiving idle threads. */
+/**  Outcome reported after batch-archiving idle active threads while skipping running/blocking ones. */
 export type BatchArchiveThreadsResult = {
 	archivedThreadIds: string[],
 	skippedThreadIds: string[],
 };
 
-/**  Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages. */
+/**  Outcome reported after batch-deleting threads and reclaiming freed SQLite pages. */
 export type BatchDeleteThreadsResult = {
 	deletedThreadIds: string[],
 	skippedThreadIds: string[],

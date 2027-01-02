@@ -95,11 +95,9 @@ impl Store {
         let normalized = normalize_thread_tags(tags);
         let tx = self.write_tx()?;
         let exists: Option<Uuid> = tx
-            .query_row(
-                "SELECT id FROM threads WHERE id = ?1",
-                [thread_id],
-                |row| row.get(0),
-            )
+            .query_row("SELECT id FROM threads WHERE id = ?1", [thread_id], |row| {
+                row.get(0)
+            })
             .optional()?;
         if exists.is_none() {
             return Err(RuntimeError::Core(
@@ -143,11 +141,9 @@ impl Store {
                 continue;
             }
             let exists: Option<Uuid> = tx
-                .query_row(
-                    "SELECT id FROM threads WHERE id = ?1",
-                    [thread_id],
-                    |row| row.get(0),
-                )
+                .query_row("SELECT id FROM threads WHERE id = ?1", [thread_id], |row| {
+                    row.get(0)
+                })
                 .optional()?;
             if exists.is_none() {
                 skipped_ids.push(thread_id);

@@ -1188,9 +1188,10 @@ async fn thread_tags_single_and_batch_update_persist_and_deduplicate() {
     let ws = dir.path().join("tags-ws");
     std::fs::create_dir_all(&ws).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("claude"));
-    let runtime = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("tags.sqlite3"), [adapter])
-        .build()
-        .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("tags.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let t1 = new_thread(&runtime, &ws, "claude").await;
     let t2 = new_thread(&runtime, &ws, "claude").await;
@@ -1200,7 +1201,10 @@ async fn thread_tags_single_and_batch_update_persist_and_deduplicate() {
         .set_thread_tags(t1, vec!["#Bugfix".into(), "bugfix".into(), "review".into()])
         .await
         .unwrap();
-    assert_eq!(updated.tags, vec!["Bugfix".to_string(), "review".to_string()]);
+    assert_eq!(
+        updated.tags,
+        vec!["Bugfix".to_string(), "review".to_string()]
+    );
 
     let batch = runtime
         .batch_update_thread_tags(
@@ -1216,8 +1220,14 @@ async fn thread_tags_single_and_batch_update_persist_and_deduplicate() {
     let listed = runtime.threads().await.unwrap();
     let listed_t1 = listed.iter().find(|t| t.id == t1).unwrap();
     let listed_t2 = listed.iter().find(|t| t.id == t2).unwrap();
-    assert_eq!(listed_t1.tags, vec!["Bugfix".to_string(), "release".to_string()]);
-    assert_eq!(listed_t2.tags, vec!["release".to_string(), "BUGFIX".to_string()]);
+    assert_eq!(
+        listed_t1.tags,
+        vec!["Bugfix".to_string(), "release".to_string()]
+    );
+    assert_eq!(
+        listed_t2.tags,
+        vec!["release".to_string(), "BUGFIX".to_string()]
+    );
     runtime.shutdown().await;
 }
 
@@ -1229,9 +1239,10 @@ async fn batch_archive_skips_running_and_delete_threads_removes_active_batch() {
     let ws = dir.path().join("bulk-ws");
     std::fs::create_dir_all(&ws).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("claude"));
-    let runtime = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("bulk.sqlite3"), [adapter])
-        .build()
-        .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("bulk.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let idle_a = new_thread(&runtime, &ws, "claude").await;
     let idle_b = new_thread(&runtime, &ws, "claude").await;

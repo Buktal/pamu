@@ -5753,11 +5753,17 @@ fn open_migrates_v1_database_to_v2_with_thread_tags() {
             2000,
         )
         .unwrap();
-    assert_eq!(tagged.tags, vec!["BugFix".to_string(), "release".to_string()]);
+    assert_eq!(
+        tagged.tags,
+        vec!["BugFix".to_string(), "release".to_string()]
+    );
 
     let listed = upgraded.list_threads().unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].tags, vec!["BugFix".to_string(), "release".to_string()]);
+    assert_eq!(
+        listed[0].tags,
+        vec!["BugFix".to_string(), "release".to_string()]
+    );
 
     // Deleting the thread must cascade its `thread_tags` rows.
     upgraded.delete_thread(thread_id).unwrap();
