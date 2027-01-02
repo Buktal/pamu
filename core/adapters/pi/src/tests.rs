@@ -1662,3 +1662,324 @@ fn pi_mcp_config_resolves_cmd_shims_and_redacts_registration_failures() {
     );
     assert!(failures[0].1.contains("[REDACTED]"));
 }
+
+/// Inline Node/Bun harness verifying Pi MCP client fixes:
+/// 1) `formatWindowsCmdCommandLine` preserves `(x86)` paths and `&` args without caret corruption
+///    while rejecting unsafe batch metacharacters (`"`, `%`, `!`, `\r`, `\n`, `\0`),
+/// 2) pre-aborted `AbortSignal` rejects immediately on `SseMcpClient` and `StdioMcpClient` without
+///    inserting into `pending` or writing to the transport,
+/// 3) `HttpMcpClient.callTool` single-flight re-initializes once on HTTP 404 without replaying `tools/call`.
+const PI_MCP_CLIENT_HARDENING_TEST_SCRIPT: &str = r#"
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [clientPath, nodeExec] = process.argv.slice(1);
+const framingPath = path.join(path.dirname(clientPath), "mcp_framing.js");
+const { discoverAndRegisterMcpTools } = await import(pathToFileURL(clientPath).href);
+const { formatWindowsCmdCommandLine, HttpMcpClient } = await import(pathToFileURL(framingPath).href);
+
+// 1. Windows cmd command-line escaping: preserve `(x86)` and `&` without literal `^`, reject unsafe chars.
+const formattedCmd = formatWindowsCmdCommandLine(
+  "C:\\Program Files (x86)\\tool\\run.cmd",
+  ["--url=https://a.com?x=1&y=2", "--flag"],
+);
+const rejectedInputs = [];
+for (const badArg of ['a"b', "%PATH%", "!TEMP!", "a\nb", "a\rb", "a\0b"]) {
+  let threw = false;
+  try {
+    formatWindowsCmdCommandLine("run.cmd", [badArg]);
+  } catch {
+    threw = true;
+  }
+  rejectedInputs.push(threw);
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-pi-hardening-"));
+let winCmdRoundtripArg = null;
+if (process.platform === "win32") {
+  const spacedDir = path.join(tmpDir, "Program Files (x86)", "tool");
+  fs.mkdirSync(spacedDir, { recursive: true });
+  const echoScript = path.join(spacedDir, "echo-argv.mjs");
+  fs.writeFileSync(echoScript, "console.log(JSON.stringify(process.argv.slice(2)));\n");
+  const batchPath = path.join(spacedDir, "run.cmd");
+  fs.writeFileSync(batchPath, `@echo off\r\n"${nodeExec}" "${echoScript}" %*\r\n`);
+  const cmdLine = formatWindowsCmdCommandLine(batchPath, ["--url=https://a.com?x=1&y=2", "--flag"]);
+  const res = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmdLine], {
+    encoding: "utf8",
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  if (res.status !== 0) {
+    throw new Error(`Windows batch roundtrip failed (${res.status}): ${res.stderr}`);
+  }
+  winCmdRoundtripArg = JSON.parse(res.stdout.trim());
+}
+
+// 2. HTTP 404 single-flight re-handshake without replaying side-effecting `tools/call` + SSE/Stdio pre-aborted AbortSignal.
+let httpInitCount = 0;
+let httpToolCallCount = 0;
+let activeHttpSession = "sid-1";
+let expireNextSession = false;
+let ssePostCalls = 0;
+let sseRes = null;
+
+const server = http.createServer((req, res) => {
+  if (req.url === "/mcp") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      if (msg.method === "initialize") {
+        httpInitCount += 1;
+        activeHttpSession = `sid-${httpInitCount}`;
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": activeHttpSession });
+          res.end(JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "http", version: "1" } },
+          }));
+        }, 40);
+        return;
+      }
+      if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      if (msg.method === "tools/call") {
+        httpToolCallCount += 1;
+        const sentSid = req.headers["mcp-session-id"];
+        if (expireNextSession && sentSid === "sid-1") {
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("Session expired");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { content: [{ type: "text", text: `ok:${sentSid}` }] },
+        }));
+        return;
+      }
+    });
+    return;
+  }
+  if (req.url === "/sse") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    sseRes = res;
+    res.write("event: endpoint\ndata: /sse-msg\n\n");
+    return;
+  }
+  if (req.url === "/sse-msg") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      res.writeHead(202);
+      res.end();
+      if (!sseRes || msg.id === undefined) return;
+      if (msg.method === "tools/call") {
+        ssePostCalls += 1;
+      }
+      const result = msg.method === "initialize"
+        ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "sse", version: "1" } }
+        : msg.method === "tools/list"
+          ? { tools: [{ name: "ping", inputSchema: { type: "object", properties: {} } }] }
+          : { content: [{ type: "text", text: "sse-ok" }] };
+      sseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const { port } = server.address();
+
+const stdioCallLog = path.join(tmpDir, "stdio-calls.log");
+const stdioScript = path.join(tmpDir, "stdio-mcp.mjs");
+fs.writeFileSync(stdioScript, `
+import * as fs from "node:fs";
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString("utf8");
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "stdio", version: "1" } } }) + "\\n");
+    } else if (msg.method === "tools/list") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+    } else if (msg.method === "tools/call") {
+      fs.appendFileSync(${JSON.stringify(stdioCallLog)}, "call\\n");
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "stdio-ok" }] } }) + "\\n");
+    }
+  }
+});
+`);
+
+const cfgFile = path.join(tmpDir, "cfg.json");
+fs.writeFileSync(cfgFile, JSON.stringify({
+  servers: [
+    { id: "s-sse", name: "sse", isInternal: false, transport: { type: "sse", url: `http://127.0.0.1:${port}/sse`, headers: {} } },
+    { id: "s-stdio", name: "stdio", isInternal: false, transport: { type: "stdio", command: nodeExec, args: [stdioScript], env: {} } },
+  ],
+}));
+process.env.PAMU_PI_MCP_CONFIG_FILE = cfgFile;
+
+const registered = [];
+const activeClients = [];
+const httpClient = new HttpMcpClient({
+  id: "s-http",
+  name: "http404",
+  transport: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: {} },
+});
+
+try {
+  // Verify HttpMcpClient concurrent 404 triggers single-flight init and zero silent tools/call replay.
+  await httpClient.initialize();
+  expireNextSession = true;
+  const [resA, resB] = await Promise.allSettled([
+    httpClient.callTool("mutate", { n: 1 }),
+    httpClient.callTool("mutate", { n: 2 }),
+  ]);
+  const retryAfterReinit = await httpClient.callTool("mutate", { n: 3 });
+
+  // Verify pre-aborted AbortSignal rejects immediately without writing to SSE or Stdio transports.
+  await discoverAndRegisterMcpTools({ registerTool: (t) => registered.push(t) }, new Set(), activeClients);
+  const sseTool = registered.find((t) => t.name === "mcp__sse__ping");
+  const stdioTool = registered.find((t) => t.name === "mcp__stdio__echo");
+  const preAborted = new AbortController();
+  preAborted.abort();
+
+  const abortStart = Date.now();
+  const [sseAbortRes, stdioAbortRes] = await Promise.allSettled([
+    sseTool.execute("a1", {}, preAborted.signal),
+    stdioTool.execute("a2", {}, preAborted.signal),
+  ]);
+  const abortElapsedMs = Date.now() - abortStart;
+  await new Promise((r) => setTimeout(r, 80));
+  const stdioCallsAfterAbort = fs.existsSync(stdioCallLog)
+    ? fs.readFileSync(stdioCallLog, "utf8").trim().split(/\r?\n/).filter(Boolean).length
+    : 0;
+  const pendingCounts = activeClients.map((c) => c.pending?.size ?? 0);
+
+  console.log(JSON.stringify({
+    formattedCmd,
+    rejectedAllUnsafe: rejectedInputs.every(Boolean),
+    winCmdRoundtripArg,
+    httpInitCount,
+    httpToolCallCount,
+    resARejected: resA.status === "rejected" && /re-initialized/i.test(String(resA.reason?.message)),
+    resBRejected: resB.status === "rejected" && /re-initialized/i.test(String(resB.reason?.message)),
+    retryText: retryAfterReinit.content[0].text,
+    sseAbortRejected: sseAbortRes.status === "rejected",
+    stdioAbortRejected: stdioAbortRes.status === "rejected",
+    abortElapsedMs,
+    ssePostCalls,
+    stdioCallsAfterAbort,
+    pendingCounts,
+  }));
+} finally {
+  httpClient.close();
+  for (const c of activeClients) c.close();
+  if (sseRes) sseRes.end();
+  server.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+"#;
+
+/// Verifies Pi MCP client hardening: Windows batch escaping without caret corruption, pre-aborted
+/// `AbortSignal` immediate rejection on SSE/Stdio, and HTTP 404 single-flight re-init without replay.
+#[test]
+fn pi_mcp_client_hardening_windows_cmd_preaborted_signal_and_http_404_single_flight() {
+    let client_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mcp_client.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi MCP hardening test");
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args([
+        "--input-type=module",
+        "-e",
+        PI_MCP_CLIENT_HARDENING_TEST_SCRIPT,
+    ])
+    .arg(&client_path)
+    .arg(&runtime);
+    let output = cmd.output().expect("execute Pi MCP hardening test");
+    assert!(
+        output.status.success(),
+        "Pi MCP hardening JS test failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+
+    let formatted = out["formattedCmd"].as_str().expect("formattedCmd string");
+    assert!(
+        !formatted.contains('^'),
+        "double-quoted Windows batch tokens must not contain literal carets: {formatted}"
+    );
+    assert!(
+        formatted.contains(r#""C:\Program Files (x86)\tool\run.cmd""#),
+        "Windows path with spaces and (x86) must stay intact: {formatted}"
+    );
+    assert!(
+        formatted.contains(r#""--url=https://a.com?x=1&y=2""#),
+        "URL arg with & must stay intact without caret corruption: {formatted}"
+    );
+    assert_eq!(out["rejectedAllUnsafe"], true);
+    #[cfg(windows)]
+    assert_eq!(
+        out["winCmdRoundtripArg"],
+        serde_json::json!(["--url=https://a.com?x=1&y=2", "--flag"])
+    );
+
+    assert_eq!(
+        out["httpInitCount"], 2,
+        "initial handshake + exactly one single-flight 404 re-handshake across concurrent calls"
+    );
+    assert_eq!(
+        out["httpToolCallCount"], 3,
+        "2 expired calls (zero silent replay!) + 1 explicit retry = 3 total tools/call"
+    );
+    assert_eq!(out["resARejected"], true);
+    assert_eq!(out["resBRejected"], true);
+    assert_eq!(out["retryText"], "ok:sid-2");
+
+    assert_eq!(out["sseAbortRejected"], true);
+    assert_eq!(out["stdioAbortRejected"], true);
+    assert!(
+        out["abortElapsedMs"].as_u64().unwrap_or(u64::MAX) < 1_000,
+        "pre-aborted AbortSignal must reject immediately without hanging"
+    );
+    assert_eq!(
+        out["ssePostCalls"], 0,
+        "pre-aborted SSE call must not dispatch HTTP POST"
+    );
+    assert_eq!(
+        out["stdioCallsAfterAbort"], 0,
+        "pre-aborted Stdio call must not write to child stdin"
+    );
+    assert_eq!(out["pendingCounts"], serde_json::json!([0, 0]));
+}

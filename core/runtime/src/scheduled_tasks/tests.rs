@@ -318,3 +318,69 @@ fn extract_skills_from_rich_prompt_json_deduplicates_caps_and_guards_depth() {
     assert!(super::runner::extract_skills_from_rich_prompt_json(Some("{invalid-json")).is_empty());
     assert!(super::runner::extract_skills_from_rich_prompt_json(None).is_empty());
 }
+
+/// Verifies Run #1's post-write cleanup (`release_claim`) cannot evict Run #2's active claim
+/// or cancel token when Run #2 claims the task right after Run #1 releases on the writer thread.
+#[tokio::test]
+async fn stale_run_cleanup_cannot_evict_subsequent_active_claim_or_cancel_token() {
+    use uuid::Uuid;
+
+    use crate::RuntimeBuilder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let services = RuntimeBuilder::new(dir.path().join("aba.sqlite3"), Vec::new())
+        .build_services()
+        .unwrap();
+    let service = services.scheduled_tasks;
+
+    let task_id = Uuid::new_v4();
+    let workspace_id = Uuid::new_v4();
+    let run_id_1 = Uuid::new_v4();
+    let run_id_2 = Uuid::new_v4();
+
+    let cancel_1 = service
+        .try_claim_task(task_id, workspace_id, run_id_1)
+        .expect("Run #1 claim must succeed");
+    assert!(service.is_task_active(task_id));
+
+    // Simulate Run #1 releasing on the exclusive SQLite writer thread before Run #1's spawned task exits.
+    assert!(service.inner.release_claim(task_id, run_id_1));
+    assert!(!service.is_task_active(task_id));
+
+    // Run #2 immediately claims the same task with a new run_id and cancel token.
+    let cancel_2 = service
+        .try_claim_task(task_id, workspace_id, run_id_2)
+        .expect("Run #2 claim must succeed once Run #1 released");
+    assert!(service.is_task_active(task_id));
+
+    // Run #1's post-write cleanup fires with stale run_id_1 and MUST NOT evict Run #2.
+    assert!(
+        !service.inner.release_claim(task_id, run_id_1),
+        "stale Run #1 cleanup must not remove Run #2's active claim"
+    );
+    assert!(
+        service.is_task_active(task_id),
+        "Run #2 must remain active after Run #1's post-write cleanup"
+    );
+    assert!(
+        service
+            .try_claim_task(task_id, workspace_id, Uuid::new_v4())
+            .is_none(),
+        "Run #3 must be rejected while Run #2 is still active"
+    );
+
+    // Cancelling the task must still signal Run #2's live cancel token (not Run #1's).
+    service.cancel_active_task(task_id);
+    assert!(
+        cancel_2.is_cancelled(),
+        "Run #2's cancel token must still be reachable and cancelled"
+    );
+    assert!(
+        !cancel_1.is_cancelled(),
+        "Run #1's detached token must remain unaffected"
+    );
+
+    // Only Run #2's matching run_id can release Run #2's claim.
+    assert!(service.inner.release_claim(task_id, run_id_2));
+    assert!(!service.is_task_active(task_id));
+}

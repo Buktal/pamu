@@ -195,6 +195,8 @@ fn unwrap_segment(
             } => {
                 if depth == 0
                     && dialect == ScriptDialect::Posix
+                    && !force_unsafe
+                    && !*accum.has_unsafe_syntax
                     && let Some(flag) = single_posix_flag.take()
                 {
                     *flag = true;

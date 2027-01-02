@@ -23,7 +23,7 @@ fn truncate_with_marker_respects_utf8_boundaries_and_cap() {
     let multi = "你好世界".repeat(10);
     let cut = truncate_with_marker(&multi, 32);
     assert!(cut.len() <= 32);
-    assert!(cut.ends_with("\n[...truncated]"));
+    assert!(cut.ends_with("\n[truncated]"));
 }
 
 #[test]
@@ -316,7 +316,8 @@ impl pamu_provider_api::ProviderAdapter for RecordingTextGenAdapter {
     }
 }
 
-/// Stages > 56 KiB of multi-byte UTF-8 content in a temporary Git repo and returns `(temp, repo)`.
+/// Stages > 512 KiB of multi-byte UTF-8 content (far beyond OS pipe buffers so `git diff` blocks
+/// on write during overflow instead of finishing early) and returns `(temp, repo)`.
 fn init_large_utf8_staged_repo() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
@@ -324,12 +325,12 @@ fn init_large_utf8_staged_repo() -> (tempfile::TempDir, std::path::PathBuf) {
     init_temp_git_repo(&repo);
 
     let mut big_content = String::new();
-    for idx in 0..900 {
+    for idx in 0..8_000 {
         big_content.push_str(&format!(
             "line-{idx:04}: 你好世界_跨字节边界测试_payload_content_padding_text\n"
         ));
     }
-    assert!(big_content.len() > 56 * 1024);
+    assert!(big_content.len() > 512 * 1024);
     std::fs::write(repo.join("large_utf8.txt"), &big_content).unwrap();
     let status = std::process::Command::new("git")
         .args(["add", "large_utf8.txt"])

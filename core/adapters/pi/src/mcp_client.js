@@ -242,6 +242,9 @@ class SseMcpClient {
 
   // Posts a JSON-RPC message to the discovered SSE endpoint and resolves via inline body or SSE.
   async request(method, params, timeoutMs, externalSignal) {
+    if (externalSignal?.aborted) {
+      throw new Error(`MCP request '${method}' timed out or aborted`);
+    }
     const endpoint = await this.ensureConnected(externalSignal);
     const id = this.nextId++;
     const payload = {
@@ -255,6 +258,11 @@ class SseMcpClient {
         timeoutMs,
         externalSignal,
       );
+      if (signal.aborted) {
+        cleanup();
+        reject(new Error(`MCP request '${method}' timed out or aborted`));
+        return;
+      }
       const onAbort = () => {
         this.pending.delete(id);
         cleanup();
@@ -475,6 +483,11 @@ class StdioMcpClient {
 
   // Sends one NDJSON JSON-RPC request and awaits its matching response within `timeoutMs`.
   request(method, params, timeoutMs, externalSignal) {
+    if (externalSignal?.aborted) {
+      return Promise.reject(
+        new Error(`MCP request '${method}' timed out or aborted`),
+      );
+    }
     this.ensureStarted();
     const id = this.nextId++;
     const payload = {
@@ -496,6 +509,11 @@ class StdioMcpClient {
         timeoutMs,
         externalSignal,
       );
+      if (signal.aborted) {
+        cleanup();
+        reject(new Error(`MCP request '${method}' timed out or aborted`));
+        return;
+      }
       const onAbort = () => {
         this.pending.delete(id);
         cleanup();
