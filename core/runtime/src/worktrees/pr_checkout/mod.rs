@@ -27,7 +27,8 @@ use super::{
     },
     service::ManagedWorktreeService,
     types::{
-        ManagedWorktreeHealth, ManagedWorktreeInfo, WorktreeBootstrapSummary, WorktreeCreationPhase,
+        ManagedWorktreeHealth, ManagedWorktreeInfo, WorktreeBootstrapSummary,
+        WorktreeCreationPhase, WorktreeDirtySummary,
     },
 };
 
@@ -187,6 +188,45 @@ fn set_pr_ref_config(
     Ok(())
 }
 
+/// Assembles a `ManagedWorktreeInfo` record for a freshly checked-out PR/MR worktree.
+fn build_pr_worktree_info(
+    workspace_id: Uuid,
+    repo_name: String,
+    bucket: String,
+    branch_name: String,
+    commits: (String, String),
+    dirty: WorktreeDirtySummary,
+    verified: &VerifiedLinkedWorktree,
+) -> ManagedWorktreeInfo {
+    let (start_commit, merge_base) = commits;
+    let path_str = verified.worktree_toplevel.to_string_lossy().into_owned();
+    let exec_str = verified.execution_path.to_string_lossy().into_owned();
+    let exec_key = normalize_identity_key(&exec_str);
+    ManagedWorktreeInfo {
+        workspace_id,
+        path: path_str,
+        execution_path: exec_str,
+        execution_root_key: exec_key,
+        bucket,
+        repo_name,
+        branch: Some(branch_name),
+        head_oid: Some(start_commit),
+        merge_base: Some(merge_base),
+        health: ManagedWorktreeHealth::Orphan,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        prunable_reason: None,
+        has_submodules: false,
+        dirty: Some(dirty),
+        merged_into_target: false,
+        probe_pending: false,
+        threads: Vec::new(),
+        active_operation_id: None,
+        terminal_count: 0,
+    }
+}
+
 /// Best-effort deletion of a temporary fetch ref inside `git_common_dir`.
 fn delete_ref_best_effort(cli: &GitCli, git_common_dir: &Path, full_ref: &str) {
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
@@ -329,34 +369,16 @@ impl ManagedWorktreeService {
             }
         };
 
-        let path_str = verified.worktree_toplevel.to_string_lossy().into_owned();
-        let exec_str = verified.execution_path.to_string_lossy().into_owned();
-        let exec_key = normalize_identity_key(&exec_str);
-
         Ok((
-            ManagedWorktreeInfo {
-                workspace_id: spec.workspace_id,
-                path: path_str,
-                execution_path: exec_str,
-                execution_root_key: exec_key,
+            build_pr_worktree_info(
+                spec.workspace_id,
+                source.repo_name,
                 bucket,
-                repo_name: source.repo_name,
-                branch: Some(branch_name),
-                head_oid: Some(start_commit),
-                merge_base: Some(merge_base),
-                health: ManagedWorktreeHealth::Orphan,
-                locked: false,
-                lock_reason: None,
-                prunable: false,
-                prunable_reason: None,
-                has_submodules: false,
-                dirty: Some(dirty),
-                merged_into_target: false,
-                probe_pending: false,
-                threads: Vec::new(),
-                active_operation_id: None,
-                terminal_count: 0,
-            },
+                branch_name,
+                (start_commit, merge_base),
+                dirty,
+                &verified,
+            ),
             bootstrap,
             renamed_on_collision,
         ))

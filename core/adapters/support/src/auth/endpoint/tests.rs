@@ -1,6 +1,8 @@
 //! Unit and loopback HTTP fixture tests for authenticated API endpoint validation,
 //! SSRF/no-redirect/redaction guards, and model catalog discovery.
 
+#![allow(clippy::too_many_lines)]
+
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
