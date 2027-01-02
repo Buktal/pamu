@@ -281,6 +281,7 @@ describe("sidebarSelectionModel", () => {
     const activity: ThreadActivitySnapshot = {
       runningThreadIds: { "t-running": true },
       pendingApprovalThreadIds: { "t-approval": true },
+      pendingSideChatApprovalByThreadId: {},
       unreadOutcomeByThreadId: { "t-unread": "completed" },
     };
 

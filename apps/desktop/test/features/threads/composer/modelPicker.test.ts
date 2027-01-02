@@ -820,6 +820,12 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     expect(zhHighHtml).toContain('data-testid="model-picker-high-quota-hint"');
     expect(zhHighHtml).toContain("92%");
     expect(zhHighHtml).toContain("账号");
+    // Interactive switch hint button must not carry role="status".
+    const interactiveHintTag = zhHighHtml.match(
+      /<button[^>]*data-testid="model-picker-high-quota-hint"[^>]*>/,
+    )?.[0];
+    expect(interactiveHintTag).toBeDefined();
+    expect(interactiveHintTag).not.toContain('role="status"');
 
     await i18n.changeLanguage("en-US");
     const enHighListHtml = renderToStaticMarkup(
@@ -832,9 +838,26 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     expect(enHighListHtml).toContain(
       'data-testid="model-picker-high-quota-hint"',
     );
+    const staticHintTag = enHighListHtml.match(
+      /<div[^>]*data-testid="model-picker-high-quota-hint"[^>]*>/,
+    )?.[0];
+    expect(staticHintTag).toContain('role="status"');
     expect(enHighListHtml).toContain("8% left");
     expect(enHighListHtml).toContain("85% left");
     expect(enHighListHtml).toContain("92%");
+
+    // Compact floating submenu omits duplicate high-quota hint since parent ModelPickerContent already renders it.
+    const compactSubmenuHtml = renderToStaticMarkup(
+      createElement(ModelPickerInstanceList, {
+        compactSubmenu: true,
+        nowMs: fixedNowMs,
+        onBack: () => {},
+        switcher: highQuotaSwitcher,
+      }),
+    );
+    expect(compactSubmenuHtml).not.toContain(
+      'data-testid="model-picker-high-quota-hint"',
+    );
 
     const highTriggerHtml = renderToStaticMarkup(
       createElement(ModelPickerPopover, {

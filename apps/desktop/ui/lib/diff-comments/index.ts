@@ -3,6 +3,7 @@
  * content-aware line relocation, scope matching, and `pamu-quote` serialization helpers.
  */
 export {
+  buildBranchDiffCommentScopeKey,
   buildCheckpointDiffCommentScopeKey,
   buildDiffReviewSubmissionPayload,
   buildLineRangeSelectionQuote,

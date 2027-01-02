@@ -10,9 +10,9 @@ use std::{
 
 use pamu_agent_runtime::{
     ACTIVE_DEEP_LINK_SCHEME, DEEP_LINK_DEV_SCHEME, DEEP_LINK_RELEASE_SCHEME,
-    redact_deep_link_for_log,
+    host_contracts::is_pre_stat_network_path, redact_deep_link_for_log,
 };
-use pamu_platform::paths::{LocalPathError, is_network_path, resolve_local_canonical_path};
+use pamu_platform::paths::{LocalPathError, resolve_local_canonical_path};
 
 /// CLI flag passed exclusively by OS login autostart entries (`tauri-plugin-autostart`).
 pub const AUTOSTART_FLAG: &str = "--autostart";
@@ -277,10 +277,7 @@ pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
 /// Returns whether `raw` targets a UNC/SMB network share, Windows device namespace, or Unix
 /// automounter `/net/...` share BEFORE performing any filesystem `stat` syscall.
 pub fn is_cli_network_path(raw: &str) -> bool {
-    if raw == "/net" || raw.starts_with("/net/") {
-        return true;
-    }
-    is_network_path(Path::new(raw))
+    is_pre_stat_network_path(raw)
 }
 
 /// Resolves and strictly validates a CLI workspace directory argument against `cwd`.

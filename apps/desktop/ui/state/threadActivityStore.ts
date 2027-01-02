@@ -62,11 +62,19 @@ export interface ThreadActivityStoreState {
 export function resolveThreadLiveStatus(
   state: Pick<
     ThreadActivityStoreState,
-    "runningThreadIds" | "pendingApprovalThreadIds" | "unreadOutcomeByThreadId"
+    | "runningThreadIds"
+    | "pendingApprovalThreadIds"
+    | "pendingSideChatApprovalByThreadId"
+    | "unreadOutcomeByThreadId"
   >,
   threadId: string,
 ): ThreadLiveStatus {
-  if (state.pendingApprovalThreadIds[threadId]) return "pending-approval";
+  if (
+    state.pendingApprovalThreadIds[threadId] ||
+    state.pendingSideChatApprovalByThreadId[threadId]
+  ) {
+    return "pending-approval";
+  }
   if (state.runningThreadIds[threadId]) return "running";
   const outcome = state.unreadOutcomeByThreadId[threadId];
   if (outcome === "failed") return "unread-failed";

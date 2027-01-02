@@ -582,9 +582,12 @@ export const commands = {
 	/** Lists all built-in provider descriptors exposed by `AgentRuntime`. */
 	agentProviders: (options?: InvokeOptions) =>
 		typedError<ProviderDescription[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_providers", undefined, options)),
-	/** Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side. */
-	agentProbeInstance: (instanceId: string, options?: InvokeOptions) =>
-		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId }, options)),
+	/**
+	 * Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side.
+	 * Triggers zero-token quota window refresh only when `refresh_quota` is explicitly `Some(true)`.
+	 */
+	agentProbeInstance: (instanceId: string, refreshQuota: boolean | null, options?: InvokeOptions) =>
+		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId, refreshQuota }, options)),
 	/**
 	 * Returns the cached or freshly probed model and native slash-command catalog for one configured
 	 * provider instance and workspace, hydrating all settings and secrets strictly server-side.

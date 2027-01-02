@@ -12,7 +12,7 @@ use crate::{
     git::remote_delivery::PrRefFetchOutcome,
     git_delivery::{
         ActiveGitDeliveryEntry, CheckedOutPullRequestRef, GitDeliveryKind, LocalPrGitContext,
-        ParsedRemoteRepository, PullRequestForgeKind, parse_remote_repository,
+        ParsedRemoteRepository, PullRequestForgeKind, parse_remote_repository, split_host_port,
     },
     model::{CreateThread, Thread},
     workspace::ExecutionRoot,
@@ -455,15 +455,10 @@ impl PullRequestService {
             }
         }
 
-        let target_owner = target.repository_key.split('/').next().unwrap_or("");
-        let is_cross_repo_fork = snapshot
-            .head_owner
-            .as_deref()
-            .is_some_and(|owner| !owner.eq_ignore_ascii_case(target_owner));
-        let head_branch = snapshot.head_branch.trim();
-        if is_cross_repo_fork || head_branch.is_empty() {
+        if !can_fallback_to_head_branch(target.forge_kind, &target.repository_key, snapshot) {
             return Err(RuntimeError::PullRequest(PullRequestError::NotFound));
         }
+        let head_branch = snapshot.head_branch.trim();
 
         let fallback_ref = format!("refs/heads/{head_branch}");
         worktrees.append_creation_output(
@@ -553,6 +548,33 @@ impl PullRequestService {
     }
 }
 
+/// Reports whether PR/MR checkout may safely fall back to `refs/heads/<head_branch>` on the
+/// target remote when the forge's dedicated PR/MR ref is absent.
+/// Refuses empty branch names, GitHub cross-repo forks, and any GitLab MR not positively
+/// confirmed as same-project (`head_owner` matching the target repository owner).
+pub(super) fn can_fallback_to_head_branch(
+    forge_kind: PullRequestForgeKind,
+    target_repository_key: &str,
+    snapshot: &PullRequestSnapshot,
+) -> bool {
+    let head_branch = snapshot.head_branch.trim();
+    if head_branch.is_empty() {
+        return false;
+    }
+    let target_owner = target_repository_key.split('/').next().unwrap_or("");
+    if forge_kind == PullRequestForgeKind::GitLab {
+        return !target_owner.is_empty()
+            && snapshot
+                .head_owner
+                .as_deref()
+                .is_some_and(|owner| owner.eq_ignore_ascii_case(target_owner));
+    }
+    !snapshot
+        .head_owner
+        .as_deref()
+        .is_some_and(|owner| !owner.eq_ignore_ascii_case(target_owner))
+}
+
 /// Finds the workspace Git remote matching `(host, repository_key)`, tolerating SSH remotes without
 /// an HTTP port when matching ported self-hosted HTTPS URLs (for example `gitlab.local:8443`).
 fn match_remote_for_url(
@@ -560,7 +582,7 @@ fn match_remote_for_url(
     url_host: &str,
     url_repo_key: &str,
 ) -> Option<(String, ParsedRemoteRepository)> {
-    let url_bare_host = strip_host_port(url_host);
+    let url_bare_host = split_host_port(url_host).0;
     let mut exact_matches: Vec<(String, ParsedRemoteRepository)> = Vec::new();
     let mut bare_host_matches: Vec<(String, ParsedRemoteRepository)> = Vec::new();
 
@@ -573,7 +595,10 @@ fn match_remote_for_url(
         }
         if parsed.host.eq_ignore_ascii_case(url_host) {
             exact_matches.push((name.clone(), parsed));
-        } else if strip_host_port(&parsed.host).eq_ignore_ascii_case(url_bare_host) {
+        } else if split_host_port(&parsed.host)
+            .0
+            .eq_ignore_ascii_case(url_bare_host)
+        {
             bare_host_matches.push((name.clone(), parsed));
         }
     }
@@ -595,14 +620,4 @@ fn match_remote_for_url(
         return Some(found.clone());
     }
     pool.into_iter().next()
-}
-
-/// Strips an optional `:port` suffix from a normalized lowercase host authority.
-fn strip_host_port(host: &str) -> &str {
-    if let Some(rest) = host.strip_prefix('[')
-        && let Some(close) = rest.find(']')
-    {
-        return &rest[..close];
-    }
-    host.split_once(':').map_or(host, |(bare, _)| bare)
 }

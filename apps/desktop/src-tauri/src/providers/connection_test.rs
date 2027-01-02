@@ -12,7 +12,7 @@ use pamu_adapters::api_endpoint::{
 };
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
-    DryRunApiCredential, ProviderConnectionAuthMode, ProviderConnectionTestStatus,
+    DryRunApiCredential, ProviderConnectionAuthMode, ProviderConnectionTestStatus, ProviderKind,
     TestProviderConnectionInput, TestProviderConnectionResult, is_valid_secret_ref,
 };
 use zeroize::Zeroizing;
@@ -48,6 +48,7 @@ fn default_base_url_for_dry_run(
 async fn resolve_dry_run_api_key(
     settings: &SettingsStore,
     secrets: &Arc<InstanceSecretStore>,
+    provider_kind: ProviderKind,
     instance_id: Option<&str>,
     credential: DryRunApiCredential,
 ) -> Result<Option<Zeroizing<String>>, ProviderInstanceStoreError> {
@@ -78,6 +79,11 @@ async fn resolve_dry_run_api_key(
                 .provider_instances
                 .get(instance_id)
                 .ok_or_else(|| ProviderInstanceStoreError::not_found(instance_id))?;
+            if instance.config.provider_kind() != provider_kind {
+                return Err(ProviderInstanceStoreError::invalid(
+                    "Provider 实例类型与测试请求不匹配",
+                ));
+            }
             if !instance
                 .owned_secret_refs()
                 .iter()
@@ -117,6 +123,7 @@ pub async fn test_provider_connection(
     let Some(api_key) = resolve_dry_run_api_key(
         &settings,
         &secrets,
+        input.provider_kind,
         input.instance_id.as_deref(),
         input.credential,
     )

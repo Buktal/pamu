@@ -270,7 +270,7 @@ describe("OS deep-link routing, confirmation modal, and StrictMode peek/ack", ()
     )?.[0];
     expect(cancelTag).toContain('data-default-focus="true"');
 
-    // Blocks global Enter key outside explicit Cancel/Confirm buttons.
+    // Blocks global Enter key outside native buttons, while allowing Enter on any focused button (including corner Close).
     let prevented = false;
     expect(
       handleDeepLinkDialogKeyDown({
@@ -285,6 +285,21 @@ describe("OS deep-link routing, confirmation modal, and StrictMode peek/ack", ()
       }),
     ).toBe(true);
     expect(prevented).toBe(true);
+
+    let cornerClosePrevented = false;
+    expect(
+      handleDeepLinkDialogKeyDown({
+        key: "Enter",
+        target: {
+          tagName: "BUTTON",
+          getAttribute: () => null,
+        } as unknown as EventTarget,
+        preventDefault: () => {
+          cornerClosePrevented = true;
+        },
+      }),
+    ).toBe(false);
+    expect(cornerClosePrevented).toBe(false);
 
     // Explicitly resets focus to Cancel on initial open AND whenever pending seq advances (1 -> 2).
     const originalActEnv = (globalThis as Record<string, unknown>)
@@ -699,6 +714,184 @@ describe("OS deep-link routing, confirmation modal, and StrictMode peek/ack", ()
         prompt: "Prefill after register",
       });
     } finally {
+      dispose();
+      toasts.dispose();
+    }
+  });
+
+  test("preserves queue head under warm push race and clears modal before navigation/prefill or async ack", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(WORKSPACES_QUERY_KEY, []);
+
+    const hostQueue = createFakeHostDeepLinkQueue([
+      {
+        seq: 1,
+        route: { kind: "workspace_open", path: "/repos/head-first" },
+      },
+    ]);
+    let resolveDelayedAck!: () => void;
+    let delayFirstAck = true;
+    const ackedSeqs: number[] = [];
+
+    installTestTransports({
+      shell: {
+        peekPendingDeepLink: hostQueue.peekPendingDeepLink,
+        ackPendingDeepLink: async (seq) => {
+          ackedSeqs.push(seq);
+          if (delayFirstAck) {
+            delayFirstAck = false;
+            await new Promise<void>((resolve) => {
+              resolveDelayedAck = resolve;
+            });
+          }
+          return hostQueue.ackPendingDeepLink(seq);
+        },
+        subscribeDeepLinkReceived: async (listener) => {
+          const unlisten = await hostQueue.channel.subscribe(listener);
+          // Push seq=2 synchronously BEFORE initial cold-start drain runs to simulate warm push race.
+          hostQueue.push({
+            seq: 2,
+            route: { kind: "workspace_open", path: "/repos/warm-second" },
+          });
+          return unlisten;
+        },
+      },
+      agent: {
+        registerWorkspace: async (path) =>
+          makeWorkspace({
+            id: "88888888-8888-4888-8888-888888888888",
+            name: "warm-second",
+            path,
+          }),
+      },
+    });
+
+    let pendingAtNavigationStart: unknown = "unset";
+    const unsubNav = useNavigationStore.subscribe((next, prev) => {
+      if (next.homeComposerFocusNonce !== prev.homeComposerFocusNonce) {
+        pendingAtNavigationStart = useDeepLinkStore.getState().pending;
+      }
+    });
+
+    const dispose = subscribeDeepLinks(queryClient);
+    try {
+      // Must process head seq=1 first, never jumping ahead to warm push seq=2.
+      await waitUntil(() => useDeepLinkStore.getState().pending?.seq === 1);
+      expect(useDeepLinkStore.getState().pending).toMatchObject({
+        seq: 1,
+        kind: "workspace_open",
+        path: "/repos/head-first",
+      });
+
+      // Cancelling seq=1 clears the modal immediately BEFORE async ack resolves.
+      useDeepLinkStore.getState().respond(false);
+      await waitUntil(() => ackedSeqs.includes(1));
+      expect(useDeepLinkStore.getState().pending).toBeNull();
+
+      // Completing ack for seq=1 now advances cleanly to seq=2 (never discarded).
+      resolveDelayedAck();
+      await waitUntil(() => useDeepLinkStore.getState().pending?.seq === 2);
+      expect(useDeepLinkStore.getState().pending).toMatchObject({
+        seq: 2,
+        kind: "workspace_open",
+        path: "/repos/warm-second",
+      });
+
+      // Confirming seq=2 clears the modal BEFORE startNewThread bumps composer focus.
+      useDeepLinkStore.getState().respond(true);
+      await waitUntil(
+        () =>
+          ackedSeqs.includes(2) && useDeepLinkStore.getState().pending === null,
+      );
+      expect(pendingAtNavigationStart).toBeNull();
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe(
+        "88888888-8888-4888-8888-888888888888",
+      );
+    } finally {
+      unsubNav();
+      dispose();
+    }
+  });
+
+  test("refreshes stale WORKSPACES_QUERY_KEY cache once on new-thread workspace_id miss before reporting not found", async () => {
+    const queryClient = new QueryClient();
+    const toasts = createToastCapture();
+    const staleWs = makeWorkspace({
+      id: "11111111-1111-4111-8111-111111111111",
+      name: "stale-ws",
+      path: "/repos/stale",
+    });
+    const freshWs = makeWorkspace({
+      id: "66666666-6666-4666-8666-666666666666",
+      name: "fresh-ws",
+      path: "/repos/fresh",
+    });
+    // Cache only holds staleWs; host already knows about freshWs.
+    queryClient.setQueryData(WORKSPACES_QUERY_KEY, [staleWs]);
+    let listCalls = 0;
+
+    const hostQueue = createFakeHostDeepLinkQueue([
+      {
+        seq: 1,
+        route: {
+          kind: "new_thread",
+          workspace: { kind: "workspace_id", workspaceId: freshWs.id },
+          prompt: "Inspect fresh workspace",
+        },
+      },
+    ]);
+
+    installTestTransports({
+      shell: {
+        peekPendingDeepLink: hostQueue.peekPendingDeepLink,
+        ackPendingDeepLink: hostQueue.ackPendingDeepLink,
+        subscribeDeepLinkReceived: hostQueue.channel.subscribe,
+      },
+      agent: {
+        listWorkspaces: async () => {
+          listCalls += 1;
+          return [staleWs, freshWs];
+        },
+      },
+    });
+
+    let pendingAtPrefill: unknown = "unset";
+    const unsubSync = useWorkbenchSyncStore.subscribe((next, prev) => {
+      if (next.pendingHomeDraftPrefill !== prev.pendingHomeDraftPrefill) {
+        pendingAtPrefill = useDeepLinkStore.getState().pending;
+      }
+    });
+
+    const dispose = subscribeDeepLinks(queryClient);
+    try {
+      await waitUntil(() => useDeepLinkStore.getState().pending?.seq === 1);
+      expect(listCalls).toBe(1);
+      expect(toasts.toasts).toHaveLength(0);
+      expect(useDeepLinkStore.getState().pending).toMatchObject({
+        seq: 1,
+        kind: "new_thread",
+        workspaceId: freshWs.id,
+        workspaceName: "fresh-ws",
+        workspacePath: "/repos/fresh",
+      });
+      expect(
+        queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY),
+      ).toEqual([staleWs, freshWs]);
+
+      useDeepLinkStore.getState().respond(true);
+      await waitUntil(
+        () =>
+          hostQueue.ackedSeqs.length === 1 &&
+          useDeepLinkStore.getState().pending === null,
+      );
+      expect(pendingAtPrefill).toBeNull();
+      expect(useWorkbenchSyncStore.getState().pendingHomeDraftPrefill).toEqual({
+        seq: 1,
+        workspaceId: freshWs.id,
+        prompt: "Inspect fresh workspace",
+      });
+    } finally {
+      unsubSync();
       dispose();
       toasts.dispose();
     }

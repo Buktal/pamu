@@ -714,7 +714,7 @@ mod instances_tests {
             CommandFailureCode::ProviderAuthFailed
         );
 
-        let probe_err = runtime.probe_instance(&oc.id).await.unwrap_err();
+        let probe_err = runtime.probe_instance(&oc.id, false).await.unwrap_err();
         assert_eq!(
             HostCommandError::from(probe_err).envelope().code,
             CommandFailureCode::ProviderAuthFailed
@@ -1423,7 +1423,7 @@ mod connection_test_tests {
             ProviderConnectionTestStatus::InvalidBaseUrl
         );
 
-        // 4. Cross-instance `sec_*` secret ref must be rejected.
+        // 4. Cross-instance `sec_*` secret ref and provider_kind mismatch must both be rejected.
         let cross_err = test_provider_connection(
             Arc::clone(&settings),
             Arc::clone(&secrets),
@@ -1441,6 +1441,27 @@ mod connection_test_tests {
         .await
         .unwrap_err();
         assert_eq!(cross_err.code, CommandFailureCode::ProviderInstanceInvalid);
+
+        let mismatch_kind_err = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("https://api.openai.com/v1".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            mismatch_kind_err.code,
+            CommandFailureCode::ProviderInstanceInvalid
+        );
 
         // 5. Assert settings.json and secrets.enc bytes are 100% unchanged after all dry-run calls.
         assert_eq!(

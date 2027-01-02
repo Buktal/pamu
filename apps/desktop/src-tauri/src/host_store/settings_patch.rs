@@ -19,7 +19,7 @@ use pamu_agent_runtime::{
     normalize_terminal_shell_input, resolve_canonical_repo_root_key, strip_outer_quotes,
 };
 use pamu_platform::http::{
-    OutboundProxyConfig, OutboundProxyCredentials,
+    OutboundProxyConfig, OutboundProxyCredentials, ProxyConfigError,
     configure_outbound_proxy_with_credentials_and_cache_dir,
     current_outbound_proxy_with_credentials,
 };
@@ -60,6 +60,15 @@ impl From<SettingsError> for SettingsPatchError {
 impl From<SecretStoreError> for SettingsPatchError {
     fn from(error: SecretStoreError) -> Self {
         Self::SecretStore(error)
+    }
+}
+
+impl From<ProxyConfigError> for SettingsPatchError {
+    fn from(error: ProxyConfigError) -> Self {
+        match error {
+            ProxyConfigError::Proxy(_) => Self::ProxyApplyFailed,
+            ProxyConfigError::CustomCa(detail) => Self::CustomCaApplyFailed(detail),
+        }
     }
 }
 
@@ -155,14 +164,7 @@ fn prepare_proxy_patch(
         password_secret_ref: next_secret_ref,
         custom_ca_cert_path: next_custom_ca_cert_path,
     }
-    .normalize_and_validate()
-    .map_err(|detail| {
-        if detail.contains("CA certificate") || detail.contains("CA bundle") {
-            SettingsPatchError::CustomCaApplyFailed(detail)
-        } else {
-            SettingsPatchError::ProxyApplyFailed
-        }
-    })?;
+    .normalize_and_validate()?;
     let username = next_settings.username.clone().unwrap_or_default();
     let credentials = if next_settings.mode != OutboundProxyMode::Custom
         || (username.is_empty() && next_password.is_empty())
@@ -194,7 +196,7 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
     mut apply_proxy: impl FnMut(
         OutboundProxyConfig,
         Option<OutboundProxyCredentials>,
-    ) -> Result<(), String>,
+    ) -> Result<(), ProxyConfigError>,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
     let catalog_invalidation = resolve_catalog_invalidation(&patch);
     let proxy_patch = patch.outbound_proxy.take();
@@ -244,17 +246,7 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                 if let Some(prepared) = prepared_proxy {
                     current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
-                    if let Err(detail) =
-                        apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
-                    {
-                        return Err(
-                            if detail.contains("CA certificate") || detail.contains("CA bundle") {
-                                SettingsPatchError::CustomCaApplyFailed(detail)
-                            } else {
-                                SettingsPatchError::ProxyApplyFailed
-                            },
-                        );
-                    }
+                    apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)?;
                     proxy_applied = true;
                 } else {
                     validate_settings(current)?;

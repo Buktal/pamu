@@ -41,16 +41,12 @@ pub(crate) async fn run_list_catalog(
             )
     {
         let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
+        let models = pamu_adapter_support::auth::probe_api_endpoint_models_with_custom(
             &endpoint,
             &launch.runtime.secret_values,
-        )
-        .await
-        .map_err(|err| err.into_provider_error())?;
-        pamu_adapter_support::models::merge_custom_models(
-            &mut models,
             custom_models_from(&launch.spec),
-        );
+        )
+        .await?;
         return Ok(ProviderCatalog {
             models,
             slash_commands: Vec::new(),

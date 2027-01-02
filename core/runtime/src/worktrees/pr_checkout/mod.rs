@@ -3,7 +3,6 @@
 //! `branch.<name>.pamu-pr-ref` persistence, temporary fetch-ref cleanup, and atomic rollback.
 
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -22,8 +21,9 @@ use crate::{
 use super::{
     creation::{WorktreeAddSpec, run_cancellable_worktree_add},
     git_ops::{
-        SourceRepo, choose_worktree_branch_name, list_local_branch_names, random_8_hex,
-        set_merge_base_config, unlock_worktree_best_effort, verify_monorepo_subdir_in_commit,
+        BranchCollisionPolicy, SourceRepo, allocate_collision_free_branch_name,
+        choose_worktree_branch_name, list_local_branch_names, random_8_hex, set_merge_base_config,
+        unlock_worktree_best_effort, verify_monorepo_subdir_in_commit,
     },
     service::ManagedWorktreeService,
     types::{
@@ -58,46 +58,18 @@ pub fn resolve_pr_branch_name_against_existing(
     preferred_head: Option<&str>,
     hex_candidates: impl IntoIterator<Item = String>,
 ) -> Result<(String, bool), RuntimeError> {
-    let branches: HashSet<String> = existing_branches
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect();
-    let mut blocked_names = branches.clone();
-    for branch in &branches {
-        let segments: Vec<&str> = branch.split('/').collect();
-        for idx in 1..segments.len() {
-            blocked_names.insert(segments[..idx].join("/"));
-        }
-    }
-    let has_parent_collision = |candidate: &str| {
-        let segments: Vec<&str> = candidate.split('/').collect();
-        (1..segments.len()).any(|idx| branches.contains(&segments[..idx].join("/").to_lowercase()))
-    };
-
-    if let Some(head) = preferred_head.map(str::trim).filter(|s| !s.is_empty()) {
-        let lower = head.to_lowercase();
-        if !blocked_names.contains(&lower) && !has_parent_collision(head) {
-            return Ok((head.to_string(), false));
-        }
-    }
-
     let kind_slug = if forge_kind == PullRequestForgeKind::GitLab {
         "mr"
     } else {
         "pr"
     };
-    let parent_pamu_blocked = branches.contains("pamu");
-    for suffix in hex_candidates {
-        let candidate = if parent_pamu_blocked {
-            format!("pamu-{kind_slug}-{pr_number}-{suffix}")
-        } else {
-            format!("pamu/{kind_slug}-{pr_number}-{suffix}")
-        };
-        if !blocked_names.contains(&candidate.to_lowercase()) && !has_parent_collision(&candidate) {
-            return Ok((candidate, true));
-        }
-    }
-    Err(RuntimeError::Worktree(WorktreeError::BranchAlreadyExists))
+    let fallback_prefix = format!("{kind_slug}-{pr_number}-");
+    allocate_collision_free_branch_name(
+        existing_branches,
+        BranchCollisionPolicy::PreferOrFallback(preferred_head),
+        &fallback_prefix,
+        hex_candidates,
+    )
 }
 
 /// Chooses the local branch name for PR/MR checkout, respecting explicit custom branch overrides

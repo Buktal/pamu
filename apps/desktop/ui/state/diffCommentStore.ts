@@ -7,11 +7,7 @@
 import { MAX_SELECTION_QUOTES_TOTAL_CHARS } from "@pamu/contracts";
 import { z } from "zod";
 import { create } from "zustand";
-import {
-  createJSONStorage,
-  persist,
-  type StateStorage,
-} from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import {
   createDiffCommentId,
   type DiffLineCatalog,
@@ -31,6 +27,7 @@ import {
 } from "@/lib/diff-comments";
 import { normalizeRelativePath } from "@/lib/executionRoot";
 import { DIFF_COMMENT_SIDES } from "@/lib/selection-quotes";
+import { safeLocalStorage } from "@/lib/storage/safeLocalStorage";
 import { upsertLruRecord } from "@/lib/utils";
 
 export const DIFF_COMMENTS_STORAGE_KEY = "pamu.diffComments.v1";
@@ -94,35 +91,6 @@ const PersistedDiffCommentStateSchema = z.object({
   commentsByRoot: z.record(z.string(), z.array(PersistedDiffLineCommentSchema)),
   rootOrder: z.array(z.string()).optional(),
 });
-
-// Resolves browser `localStorage` dynamically when running in a WebView or DOM test environment.
-function readLocalStorage(): Storage | null {
-  if (typeof window !== "undefined" && window.localStorage) {
-    return window.localStorage;
-  }
-  if (typeof globalThis !== "undefined" && globalThis.localStorage) {
-    return globalThis.localStorage;
-  }
-  return null;
-}
-
-const diffCommentsStorage: StateStorage = {
-  getItem: (name) => readLocalStorage()?.getItem(name) ?? null,
-  setItem: (name, value) => {
-    try {
-      readLocalStorage()?.setItem(name, value);
-    } catch {
-      // Keep in-memory state functional if WebView storage quota is exceeded or unavailable.
-    }
-  },
-  removeItem: (name) => {
-    try {
-      readLocalStorage()?.removeItem(name);
-    } catch {
-      // Ignore unavailable storage during cleanup.
-    }
-  },
-};
 
 // Removes a single root bucket and its LRU entry once no pending comments remain.
 function removeRootBucketPatch(
@@ -433,7 +401,7 @@ export const useDiffCommentStore = create<DiffCommentStoreState>()(
     }),
     {
       name: DIFF_COMMENTS_STORAGE_KEY,
-      storage: createJSONStorage(() => diffCommentsStorage),
+      storage: createJSONStorage(() => safeLocalStorage),
       partialize: (state) => ({
         commentsByRoot: state.commentsByRoot,
         rootOrder: state.rootOrder,

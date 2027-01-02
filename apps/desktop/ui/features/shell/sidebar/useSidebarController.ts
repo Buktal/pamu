@@ -580,6 +580,9 @@ function useSidebarStoreSelectors() {
   const pendingApprovalThreadIds = useThreadActivityStore(
     (state) => state.pendingApprovalThreadIds,
   );
+  const pendingSideChatApprovalByThreadId = useThreadActivityStore(
+    (state) => state.pendingSideChatApprovalByThreadId,
+  );
   const unreadOutcomeByThreadId = useThreadActivityStore(
     (state) => state.unreadOutcomeByThreadId,
   );
@@ -587,9 +590,15 @@ function useSidebarStoreSelectors() {
     () => ({
       runningThreadIds,
       pendingApprovalThreadIds,
+      pendingSideChatApprovalByThreadId,
       unreadOutcomeByThreadId,
     }),
-    [pendingApprovalThreadIds, runningThreadIds, unreadOutcomeByThreadId],
+    [
+      pendingApprovalThreadIds,
+      pendingSideChatApprovalByThreadId,
+      runningThreadIds,
+      unreadOutcomeByThreadId,
+    ],
   );
 
   return {

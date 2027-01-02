@@ -308,7 +308,7 @@ impl OutboundProxySettings {
 
     /// Normalizes blank optional fields to `None` and validates proxy URL, username, `secretRef`,
     /// and custom `.pem` CA certificate path syntax.
-    pub fn normalize_and_validate(self) -> Result<Self, String> {
+    pub fn normalize_and_validate(self) -> Result<Self, pamu_platform::http::ProxyConfigError> {
         let trim_opt = |raw: Option<String>| {
             raw.as_deref()
                 .map(str::trim)
@@ -329,12 +329,16 @@ impl OutboundProxySettings {
         if let Some(username) = normalized.username.as_deref()
             && (username.chars().any(char::is_control) || username.len() > 256)
         {
-            return Err("Proxy username must be at most 256 non-control characters".to_string());
+            return Err(pamu_platform::http::ProxyConfigError::Proxy(
+                "Proxy username must be at most 256 non-control characters".to_string(),
+            ));
         }
         if let Some(secret_ref) = normalized.password_secret_ref.as_deref()
             && !pamu_provider_api::is_valid_secret_ref(secret_ref)
         {
-            return Err("Invalid proxy password secret reference".to_string());
+            return Err(pamu_platform::http::ProxyConfigError::Proxy(
+                "Invalid proxy password secret reference".to_string(),
+            ));
         }
         let config: pamu_platform::http::OutboundProxyConfig = normalized.clone().into();
         config.validate()?;

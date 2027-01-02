@@ -45,11 +45,11 @@ function useRuntimeStatusSnapshot(
       (isActive) =>
         subscribeRuntimeQuotaUpdated((event) => {
           if (!isActive()) return;
+          let matched = false;
           queryClient.setQueryData<RuntimeStatusSnapshot>(
             usageQueryKey({ kind: "runtime-status" }),
             (prev) => {
               if (!prev) return prev;
-              let matched = false;
               const instances = prev.instances.map((item) => {
                 if (item.instanceId !== event.instanceId) return item;
                 matched = true;
@@ -58,6 +58,11 @@ function useRuntimeStatusSnapshot(
               return matched ? { ...prev, instances } : prev;
             },
           );
+          if (!matched) {
+            void queryClient.invalidateQueries({
+              queryKey: usageQueryKey({ kind: "runtime-status" }),
+            });
+          }
         }),
       {
         onError: () => {

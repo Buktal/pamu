@@ -18,6 +18,7 @@
 | `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`             | `13` / `10` / `36` px  |
 | `DEFAULT_TERMINAL_FONT_SIZE` / `MIN_TERMINAL_FONT_SIZE` / `MAX_TERMINAL_FONT_SIZE` | `13` / `10` / `36` px  |
 | `MAX_FONT_FAMILY_CHARS`                                                            | `128` 字符             |
+| `MAX_WINDOW_TITLE_CONTEXT_CHARS`（`commands/shell/window_attention.rs`）           | `120` 字符             |
 | `MAX_IPC_ERROR_DETAIL_BYTES`                                                       | `1024` B               |
 | `MAX_DISABLED_USER_SKILLS`                                                         | `256`                  |
 | `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                           | `256`                  |
@@ -63,18 +64,19 @@
 
 ### 本地定时任务
 
-| 常量                                                                      | 值                     |
-| ------------------------------------------------------------------------- | ---------------------- |
-| `MAX_SCHEDULED_TASKS` / `MAX_RUNS_PER_SCHEDULED_TASK`                     | `100` / `100`          |
-| `SCHEDULED_TASK_RUN_RETENTION_DAYS`                                       | `90` 天                |
-| `MIN_SCHEDULE_INTERVAL_MS` / `SCHEDULED_TASK_MISFIRE_GRACE_MS`            | `60 s` / `15 min`      |
-| `SCHEDULED_TASK_WAKE_SETTLE_MS`                                           | `15 s`                 |
-| `MAX_SCHEDULED_TASK_TITLE_CHARS` / `MAX_SCHEDULED_TASK_PROMPT_BYTES`      | `120` 字符 / `256 KiB` |
-| `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`  | `512 KiB` / `64` 条    |
-| `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                   | `2,048` 字符           |
-| `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES` | `60 s` / `8 KiB`       |
-| `MAX_RICH_PROMPT_SCAN_DEPTH`                                              | `32` 层                |
-| `MAX_CACHED_TIMEZONE_CATALOGS`（`scheduleTimezones.ts`）                  | `4` 份                 |
+| 常量                                                                              | 值                     |
+| --------------------------------------------------------------------------------- | ---------------------- |
+| `MAX_SCHEDULED_TASKS` / `MAX_RUNS_PER_SCHEDULED_TASK`                             | `100` / `100`          |
+| `SCHEDULED_TASK_RUN_RETENTION_DAYS`                                               | `90` 天                |
+| `MIN_SCHEDULE_INTERVAL_MS` / `SCHEDULED_TASK_MISFIRE_GRACE_MS`                    | `60 s` / `15 min`      |
+| `SCHEDULED_TASK_WAKE_SETTLE_MS`                                                   | `15 s`                 |
+| `WAKE_MONITOR_INTERVAL` / `WAKE_JUMP_THRESHOLD_MS`（`lifecycle/wake_monitor.rs`） | `30 s` / `30 s`        |
+| `MAX_SCHEDULED_TASK_TITLE_CHARS` / `MAX_SCHEDULED_TASK_PROMPT_BYTES`              | `120` 字符 / `256 KiB` |
+| `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`          | `512 KiB` / `64` 条    |
+| `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                           | `2,048` 字符           |
+| `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES`         | `60 s` / `8 KiB`       |
+| `MAX_RICH_PROMPT_SCAN_DEPTH`                                                      | `32` 层                |
+| `MAX_CACHED_TIMEZONE_CATALOGS`（`scheduleTimezones.ts`）                          | `4` 份                 |
 
 ### 附件与工作区浏览
 
@@ -185,6 +187,7 @@
 | `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                                                        | `32` / `100 KiB`                                                |
 | `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                              | `128` / `16` / `250` 字符                                       |
 | `MAX_SKILL_ARCHIVE_BYTES` / `MAX_SKILL_UNPACKED_BYTES` / `MAX_SKILL_FILES` / `MAX_SKILL_DIRECTORY_DEPTH`                | `32 MiB` / `64 MiB` / `500` 个 / `8` 层                         |
+| `MAX_ZIP_CENTRAL_DIR_ENTRIES`（`extensions/skills/import.rs`）                                                          | `10,000` 条                                                     |
 | `SKILLS_REGISTRY_SEARCH_TIMEOUT_MS` / `SKILLS_REGISTRY_MAX_RESPONSE_BYTES` / `SKILLS_REGISTRY_MAX_RESULTS`              | `15 s` / `2 MiB` / `50` 条                                      |
 | `SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS` / `SKILLS_REMOTE_MAX_REDIRECTS`                                                      | `60 s` / `3` 跳                                                 |
 | `MAX_MANAGED_SKILL_RECORDS`（`extensions/skills/manifest.rs`）                                                          | `512` 条                                                        |
@@ -194,6 +197,8 @@
 | `MAX_CLAUDE_RULES_DEPTH` / `MAX_ELICITATION_QUESTIONS`                                                                  | `4` 层 / `32` 项                                                |
 | `MAX_BYPASS_CACHE_ENTRIES` / `BYPASS_CACHE_TTL_MS`（`claude-bridge/src/policy.ts`）                                     | `32` 条 / `15 s`                                                |
 | `MAX_NODE_VERSION_CACHE_ENTRIES`（`adapters/claude/src/runner.rs`）                                                     | `16` 条                                                         |
+| `MAX_API_DISCOVERED_MODELS` / `MAX_API_MODEL_PAGES`（`adapters/support/src/auth/endpoint/payload.rs`）                  | `2,000` / `10` 页                                               |
+| `OLLAMA_SHOW_MAX_CONCURRENCY` / `OLLAMA_SHOW_MAX_MODELS`（`adapters/support/src/auth/endpoint/ollama.rs`）              | `4` / `64`                                                      |
 | `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT`                          | `25 s` / `20 s` / `30 s`                                        |
 | `CLAUDE_USAGE_PROBE_TIMEOUT` / `STANDALONE_USAGE_TIMEOUT_MS`（Claude 按需配额探活）                                     | `12 s` / `10 s`                                                 |
 | `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                                               | `30 s` / `4` 个                                                 |

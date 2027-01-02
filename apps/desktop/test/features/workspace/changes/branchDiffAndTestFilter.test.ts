@@ -4,7 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { GitChangeEntry, GitDiffResult } from "@pamu/contracts";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
@@ -24,7 +25,11 @@ import {
 } from "@/features/workspace/changes/changesFilter";
 import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
 import { GitDiffViewerPane } from "@/features/workspace/changes/GitDiffViewerPane";
-import { createGitBranchDiffStore } from "@/features/workspace/changes/useGitBranchDiff";
+import {
+  createGitBranchDiffStore,
+  type GitBranchDiffState,
+  useGitBranchDiff,
+} from "@/features/workspace/changes/useGitBranchDiff";
 import {
   ChangesAllTestsHiddenState,
   ChangesBranchDiffEmptyState,
@@ -471,6 +476,19 @@ describe("WorkspaceChangesToolbar compact 240px layout, filter toggle, and empty
     });
     expect(unstagedHtml).toContain('data-testid="workspace-changes-toolbar"');
     expect(unstagedHtml).toContain("flex-wrap");
+    expect(unstagedHtml).toContain(
+      'data-testid="workspace-changes-toolbar-actions"',
+    );
+    const actionsClusterTag = unstagedHtml.match(
+      /<div[^>]*data-testid="workspace-changes-toolbar-actions"[^>]*>/,
+    )?.[0];
+    expect(actionsClusterTag).toBeDefined();
+    expect(actionsClusterTag).toContain("min-w-0");
+    expect(actionsClusterTag).toContain("max-w-full");
+    expect(actionsClusterTag).toContain("flex-wrap");
+    expect(actionsClusterTag).toContain("justify-end");
+    expect(actionsClusterTag).not.toContain("shrink-0");
+    expect(actionsClusterTag).not.toContain("flex-nowrap");
     expect(unstagedHtml).toContain('data-testid="git-source-select"');
     expect(unstagedHtml).toContain("Unstaged");
     expect(unstagedHtml).toContain(
@@ -737,6 +755,7 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
           null,
           createElement(BranchDiffListSection, {
             branchDiff: {
+              root: store.getState().root,
               result: store.getState().result,
               files,
               visibleFiles: files.slice(1),
@@ -809,4 +828,235 @@ describe("createGitBranchDiffStore behavioral matrix", () => {
     expect(store.getState().activeDiff).toBeNull();
     expect(diffCalls).toBe(0);
   });
+
+  test("useGitBranchDiff resets stale file counts when switching workspaces or branches while inactive", async () => {
+    const rootA = createExecutionRootTarget({
+      workspaceId: "ws-a",
+      workspacePath: "/repo/a",
+    });
+    const rootB = createExecutionRootTarget({
+      workspaceId: "ws-b",
+      workspacePath: "/repo/b",
+    });
+    const filesA: GitChangeEntry[] = [
+      {
+        ...SAMPLE_ENTRY,
+        path: "src/a1.ts",
+        workspaceRelativePath: "src/a1.ts",
+      },
+      {
+        ...SAMPLE_ENTRY,
+        path: "src/a2.ts",
+        workspaceRelativePath: "src/a2.ts",
+      },
+      {
+        ...SAMPLE_ENTRY,
+        path: "src/a3.ts",
+        workspaceRelativePath: "src/a3.ts",
+      },
+    ];
+    const filesB: GitChangeEntry[] = [
+      {
+        ...SAMPLE_ENTRY,
+        path: "src/b1.ts",
+        workspaceRelativePath: "src/b1.ts",
+      },
+      {
+        ...SAMPLE_ENTRY,
+        path: "src/b2.ts",
+        workspaceRelativePath: "src/b2.ts",
+      },
+    ];
+
+    installTestTransports({
+      agent: {
+        getGitBranchDiffFiles: async (workspaceId) => ({
+          available: true,
+          reason: null,
+          currentBranch: workspaceId === "ws-a" ? "feat/a" : "feat/b",
+          baseRef: "main",
+          mergeBaseOid: "1111111111111111111111111111111111111111",
+          headOid: "2222222222222222222222222222222222222222",
+          commitCount: 1,
+          totalAdditions: 5,
+          totalDeletions: 1,
+          files: workspaceId === "ws-a" ? filesA : filesB,
+        }),
+        getGitDiff: async ({ path }) => ({
+          ...SAMPLE_DIFF,
+          path,
+          scope: "branch_vs_base",
+        }),
+      },
+    });
+
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const container = {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument,
+      childNodes: [],
+      firstChild: null,
+      lastChild: null,
+      textContent: "",
+      appendChild() {},
+      removeChild() {},
+      insertBefore() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLElement;
+
+    const latest: { current: GitBranchDiffState | null } = { current: null };
+    const onState = (state: GitBranchDiffState) => {
+      latest.current = state;
+    };
+
+    const originalActEnv = (globalThis as Record<string, unknown>)
+      .IS_REACT_ACT_ENVIRONMENT;
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    let reactRoot: Root | null = null;
+    try {
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+      Object.defineProperty(globalThis, "document", {
+        value: ownerDocument,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "window", {
+        value: {
+          event: undefined,
+          HTMLIFrameElement: class {},
+          addEventListener() {},
+          removeEventListener() {},
+          document: ownerDocument,
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      reactRoot = createRoot(container);
+      // 1. Activate Branch vs Base on rootA -> loads 3 files.
+      await act(async () => {
+        reactRoot?.render(
+          createElement(BranchDiffHarness, {
+            root: rootA,
+            active: true,
+            branchSignature: "feat/a:111:msg:main:1:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.root?.rootKey).toBe(rootA.rootKey);
+      expect(latest.current?.files).toHaveLength(3);
+
+      // 2. Deactivate on same root & branch -> keeps cached count cleanly.
+      await act(async () => {
+        reactRoot?.render(
+          createElement(BranchDiffHarness, {
+            root: rootA,
+            active: false,
+            branchSignature: "feat/a:111:msg:main:1:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.files).toHaveLength(3);
+
+      // 3. Switch to rootB while STILL inactive -> resets immediately (no leaked count from rootA).
+      await act(async () => {
+        reactRoot?.render(
+          createElement(BranchDiffHarness, {
+            root: rootB,
+            active: false,
+            branchSignature: "feat/b:222:msg:main:1:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.root).toBeNull();
+      expect(latest.current?.result).toBeNull();
+      expect(latest.current?.files).toHaveLength(0);
+
+      // 4. Activate on rootB -> loads 2 files; then switch branch while inactive -> resets immediately.
+      await act(async () => {
+        reactRoot?.render(
+          createElement(BranchDiffHarness, {
+            root: rootB,
+            active: true,
+            branchSignature: "feat/b:222:msg:main:1:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.root?.rootKey).toBe(rootB.rootKey);
+      expect(latest.current?.files).toHaveLength(2);
+
+      await act(async () => {
+        reactRoot?.render(
+          createElement(BranchDiffHarness, {
+            root: rootB,
+            active: false,
+            branchSignature: "main:333:msg:main:0:0",
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.root).toBeNull();
+      expect(latest.current?.result).toBeNull();
+      expect(latest.current?.files).toHaveLength(0);
+    } finally {
+      try {
+        if (reactRoot) {
+          await act(async () => {
+            reactRoot?.unmount();
+          });
+        }
+      } finally {
+        if (originalWindow === undefined) {
+          Reflect.deleteProperty(globalThis, "window");
+        } else {
+          Object.defineProperty(globalThis, "window", {
+            value: originalWindow,
+            configurable: true,
+            writable: true,
+          });
+        }
+        if (originalDocument === undefined) {
+          Reflect.deleteProperty(globalThis, "document");
+        } else {
+          Object.defineProperty(globalThis, "document", {
+            value: originalDocument,
+            configurable: true,
+            writable: true,
+          });
+        }
+        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT =
+          originalActEnv;
+      }
+    }
+  });
 });
+
+function BranchDiffHarness(props: {
+  root: ReturnType<typeof createExecutionRootTarget> | null;
+  active: boolean;
+  branchSignature: string;
+  onState: (state: GitBranchDiffState) => void;
+}) {
+  const state = useGitBranchDiff(
+    props.root,
+    props.active,
+    false,
+    0,
+    props.branchSignature,
+  );
+  props.onState(state);
+  return null;
+}

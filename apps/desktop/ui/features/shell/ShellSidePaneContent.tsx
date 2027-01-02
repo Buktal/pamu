@@ -159,8 +159,12 @@ export function SidePaneCanvasContent({
                     executionRoot={activeExecutionRoot}
                     submittingDiffReview={submittingDiffReview}
                     canSendDiffReviewNow={canSendDiffReviewNow}
-                    onSubmitDiffReview={() => handleSubmitDiffReview()}
-                    onAddDiffReviewToDraft={() => handleAddDiffReviewToDraft()}
+                    onSubmitDiffReview={(scopeKey) =>
+                      handleSubmitDiffReview(scopeKey)
+                    }
+                    onAddDiffReviewToDraft={(scopeKey) =>
+                      handleAddDiffReviewToDraft(scopeKey)
+                    }
                     onQuoteLineSelection={(quote) =>
                       handleQuoteLineSelection(quote)
                     }

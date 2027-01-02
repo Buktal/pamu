@@ -402,6 +402,41 @@ fn deep_link_parser_blocks_network_traversal_control_bidi_and_unknown_routes() {
     }
 }
 
+/// Verifies `is_pre_stat_network_path` blocks case-insensitive `/net` automounter paths
+/// (protecting case-insensitive macOS APFS) while allowing unrelated `/network` prefixes.
+#[test]
+fn pre_stat_network_path_guard_blocks_case_insensitive_net_without_false_positives() {
+    use super::deep_link::{
+        DEEP_LINK_RELEASE_SCHEME, DeepLinkParseError, is_pre_stat_network_path, parse_deep_link_url,
+    };
+
+    for network in [
+        "/net",
+        "/Net",
+        "/NET",
+        "/Net/attacker/share",
+        "/NET/share",
+        r"/net\share",
+        r"/NET\share",
+    ] {
+        assert!(
+            is_pre_stat_network_path(network),
+            "expected pre-stat network block for {network}"
+        );
+        let encoded = url::form_urlencoded::byte_serialize(network.as_bytes()).collect::<String>();
+        assert_eq!(
+            parse_deep_link_url(
+                &format!("pamu://workspace/open?path={encoded}"),
+                DEEP_LINK_RELEASE_SCHEME,
+            ),
+            Err(DeepLinkParseError::NetworkPath),
+            "deep link must reject case-insensitive /net before stat: {network}"
+        );
+    }
+    assert!(!is_pre_stat_network_path("/network/repo"));
+    assert!(!is_pre_stat_network_path("/Network/repo"));
+}
+
 /// Verifies diagnostic log redaction strips `?query`, `#fragment`, and userinfo, and confirmation
 /// previews strip bidi chars while capping to `<= 240` chars and `<= 4` lines.
 #[test]

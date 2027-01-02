@@ -4,8 +4,14 @@
  * to the next queued deep link (`pending.seq`), and blocks accidental global Enter confirmation.
  */
 
+import type { TFunction } from "i18next";
 import { FolderOpen, MessageSquarePlus } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -19,24 +25,88 @@ import {
   useResetDeepLinkCancelFocus,
 } from "./deepLinkStore";
 
-// Blocks Enter outside explicit Cancel/Confirm buttons so keyboard focus never triggers accidental approval.
+// Allows Enter on any focused native button while blocking Enter on non-button dialog elements.
 export function handleDeepLinkDialogKeyDown(event: {
   key: string;
   target: EventTarget | null;
   preventDefault: () => void;
 }): boolean {
   if (event.key !== "Enter") return false;
-  const el = event.target as {
-    tagName?: string;
-    getAttribute?: (name: string) => string | null;
-  } | null;
-  const isButton = el?.tagName?.toUpperCase() === "BUTTON";
-  const action = el?.getAttribute?.("data-deep-link-action");
-  if (isButton && (action === "cancel" || action === "confirm")) {
+  const el = event.target as { tagName?: string } | null;
+  if (el?.tagName?.toUpperCase() === "BUTTON") {
     return false;
   }
   event.preventDefault();
   return true;
+}
+
+// Resolves localized title, description, confirm CTA label, and icon for one deep-link confirmation item.
+function resolveDeepLinkConfirmCopy(
+  item: DeepLinkConfirmationItem,
+  t: TFunction,
+): {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  confirmLabel: string;
+} {
+  const isWorkspaceOpen = item.kind === "workspace_open";
+  return {
+    icon: isWorkspaceOpen ? <FolderOpen /> : <MessageSquarePlus />,
+    title: isWorkspaceOpen
+      ? t("deepLink.workspaceOpenTitle")
+      : t("deepLink.newThreadTitle"),
+    description: isWorkspaceOpen
+      ? t("deepLink.workspaceOpenDescription")
+      : t("deepLink.newThreadDescription"),
+    confirmLabel: isWorkspaceOpen
+      ? t("deepLink.workspaceOpenConfirm")
+      : t("deepLink.newThreadConfirm"),
+  };
+}
+
+// Renders the shared Cancel-first action footer used by both the modal dialog and standalone test body.
+function DeepLinkConfirmFooter({
+  busy,
+  confirmLabel,
+  cancelButtonRef,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean;
+  confirmLabel: string;
+  cancelButtonRef?: RefObject<HTMLButtonElement | null>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <Button
+        ref={cancelButtonRef}
+        type="button"
+        variant="outline"
+        disabled={busy}
+        data-testid="deep-link-confirm-cancel"
+        data-deep-link-action="cancel"
+        {...{ [CONFIRM_DEFAULT_FOCUS_ATTR]: "true" }}
+        onClick={onCancel}
+      >
+        {t("deepLink.cancel")}
+      </Button>
+      <Button
+        type="button"
+        variant="default"
+        disabled={busy}
+        data-testid="deep-link-confirm-accept"
+        data-deep-link-action="confirm"
+        onClick={onConfirm}
+      >
+        {confirmLabel}
+      </Button>
+    </>
+  );
 }
 
 // Renders the sanitized path and optional truncated prompt preview inside a single neutral recessed container.
@@ -119,49 +189,23 @@ export function DeepLinkConfirmDialogBody({
   onConfirm,
 }: DeepLinkConfirmDialogBodyProps) {
   const { t } = useTranslation();
-  const isWorkspaceOpen = item.kind === "workspace_open";
-  const title = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenTitle")
-    : t("deepLink.newThreadTitle");
-  const description = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenDescription")
-    : t("deepLink.newThreadDescription");
-  const confirmLabel = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenConfirm")
-    : t("deepLink.newThreadConfirm");
+  const copy = resolveDeepLinkConfirmCopy(item, t);
 
   return (
     <ConfirmDialogBody
       tone="info"
       busy={busy}
-      icon={isWorkspaceOpen ? <FolderOpen /> : <MessageSquarePlus />}
-      title={title}
-      description={description}
+      icon={copy.icon}
+      title={copy.title}
+      description={copy.description}
       footer={
-        <>
-          <Button
-            ref={cancelButtonRef}
-            type="button"
-            variant="outline"
-            disabled={busy}
-            data-testid="deep-link-confirm-cancel"
-            data-deep-link-action="cancel"
-            {...{ [CONFIRM_DEFAULT_FOCUS_ATTR]: "true" }}
-            onClick={onCancel}
-          >
-            {t("deepLink.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            disabled={busy}
-            data-testid="deep-link-confirm-accept"
-            data-deep-link-action="confirm"
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </Button>
-        </>
+        <DeepLinkConfirmFooter
+          busy={busy}
+          confirmLabel={copy.confirmLabel}
+          cancelButtonRef={cancelButtonRef}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
       }
     >
       <DeepLinkConfirmationDetails item={item} />
@@ -180,16 +224,7 @@ export function DeepLinkConfirmDialog() {
 
   if (!pending) return null;
 
-  const isWorkspaceOpen = pending.kind === "workspace_open";
-  const title = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenTitle")
-    : t("deepLink.newThreadTitle");
-  const description = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenDescription")
-    : t("deepLink.newThreadDescription");
-  const confirmLabel = isWorkspaceOpen
-    ? t("deepLink.workspaceOpenConfirm")
-    : t("deepLink.newThreadConfirm");
+  const copy = resolveDeepLinkConfirmCopy(pending, t);
 
   return (
     <ConfirmDialog
@@ -197,9 +232,9 @@ export function DeepLinkConfirmDialog() {
       locked={busy}
       busy={busy}
       tone="info"
-      icon={isWorkspaceOpen ? <FolderOpen /> : <MessageSquarePlus />}
-      title={title}
-      description={description}
+      icon={copy.icon}
+      title={copy.title}
+      description={copy.description}
       contentTestId="deep-link-confirm-dialog"
       initialFocus={cancelButtonRef}
       onContentKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
@@ -211,30 +246,13 @@ export function DeepLinkConfirmDialog() {
         }
       }}
       footer={
-        <>
-          <Button
-            ref={cancelButtonRef}
-            type="button"
-            variant="outline"
-            disabled={busy}
-            data-testid="deep-link-confirm-cancel"
-            data-deep-link-action="cancel"
-            {...{ [CONFIRM_DEFAULT_FOCUS_ATTR]: "true" }}
-            onClick={() => respond(false)}
-          >
-            {t("deepLink.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            disabled={busy}
-            data-testid="deep-link-confirm-accept"
-            data-deep-link-action="confirm"
-            onClick={() => respond(true)}
-          >
-            {confirmLabel}
-          </Button>
-        </>
+        <DeepLinkConfirmFooter
+          busy={busy}
+          confirmLabel={copy.confirmLabel}
+          cancelButtonRef={cancelButtonRef}
+          onCancel={() => respond(false)}
+          onConfirm={() => respond(true)}
+        />
       }
     >
       <DeepLinkConfirmationDetails item={pending} />

@@ -3,13 +3,14 @@
 
 use std::{
     future::Future,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::SocketAddr,
     path::Path,
     pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+pub use pamu_platform::http::is_blocked_ssrf_ip as is_ssrf_blocked_ip;
 use pamu_platform::http::{
     BoundedHttpError, build_no_redirect_http_client_with_dns_resolver, read_bounded_response,
 };
@@ -164,16 +165,66 @@ pub trait RemoteHttpTransport: Send + Sync {
     ) -> BoxFuture<'a, Result<reqwest::Response, ExtensionsError>>;
 }
 
-/// DNS resolver pinning `reqwest` strictly to the pre-validated IP addresses for the current hop.
-struct PinnedDnsResolver(Vec<SocketAddr>);
+/// DNS resolver pinning `reqwest` strictly to pre-validated target IPs for the current hop
+/// while resolving any distinct outbound proxy hostname normally via Tokio DNS lookup.
+pub(super) struct PinnedDnsResolver {
+    target_host: String,
+    target_addrs: Vec<SocketAddr>,
+}
 
-impl reqwest::dns::Resolve for PinnedDnsResolver {
-    fn resolve(&self, _name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let addrs = self.0.clone();
+impl PinnedDnsResolver {
+    /// Creates a pinned DNS resolver bound strictly to `target_host` and its validated `target_addrs`.
+    pub(super) fn new(target_host: &str, target_addrs: Vec<SocketAddr>) -> Self {
+        Self {
+            target_host: target_host.trim_end_matches('.').to_ascii_lowercase(),
+            target_addrs,
+        }
+    }
+
+    /// Resolves `hostname`: returns pinned `target_addrs` for `target_host` (ASCII case-insensitive,
+    /// ignoring trailing dot) and delegates distinct hostnames (such as an outbound proxy) to `lookup_host`.
+    pub(super) fn resolve_host_name(&self, hostname: &str) -> reqwest::dns::Resolving {
+        if hostname
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(&self.target_host)
+        {
+            let addrs = self.target_addrs.clone();
+            return Box::pin(async move {
+                let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+                Ok(iter)
+            });
+        }
+        let host = hostname.to_string();
         Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::time::timeout(
+                DNS_RESOLVE_TIMEOUT,
+                tokio::net::lookup_host((host.as_str(), 0)),
+            )
+            .await
+            .map_err(|_| -> Box<dyn std::error::Error + Send + Sync> {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Proxy DNS resolution timed out",
+                ))
+            })?
+            .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) })?
+            .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Proxy DNS resolution returned no addresses",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
             let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
             Ok(iter)
         })
+    }
+}
+
+impl reqwest::dns::Resolve for PinnedDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        self.resolve_host_name(name.as_str())
     }
 }
 
@@ -220,10 +271,13 @@ impl RemoteHttpTransport for ReqwestRemoteTransport {
     ) -> BoxFuture<'a, Result<reqwest::Response, ExtensionsError>> {
         let url = url.clone();
         Box::pin(async move {
+            let target_host = url.host_str().ok_or_else(|| {
+                ExtensionsError::SkillRemoteTargetBlocked("Target URL is missing a host".into())
+            })?;
             let client = build_no_redirect_http_client_with_dns_resolver(
                 loopback,
                 timeout,
-                Arc::new(PinnedDnsResolver(resolved_addrs)),
+                Arc::new(PinnedDnsResolver::new(target_host, resolved_addrs)),
             )
             .map_err(ExtensionsError::SkillRemoteDownloadFailed)?;
             let req = client
@@ -242,88 +296,6 @@ impl RemoteHttpTransport for ReqwestRemoteTransport {
                 })
         })
     }
-}
-
-/// Returns `true` when `ip` is private, loopback, link-local, CGNAT, cloud-metadata, multicast,
-/// documentation, unspecified, reserved, or an IPv6 transition address embedding a blocked IPv4.
-pub fn is_ssrf_blocked_ip(ip: IpAddr) -> bool {
-    const AZURE_WIRESERVER_V4: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
-    const AWS_IMDS_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
-
-    match ip {
-        IpAddr::V4(v4) => is_blocked_ipv4(v4, AZURE_WIRESERVER_V4),
-        IpAddr::V6(v6) => is_blocked_ipv6(v6, AWS_IMDS_V6),
-    }
-}
-
-/// Evaluates whether an IPv4 address belongs to any non-public or SSRF-sensitive range.
-fn is_blocked_ipv4(v4: Ipv4Addr, azure_wireserver: Ipv4Addr) -> bool {
-    let [a, b, c, _] = v4.octets();
-    let is_cgnat = a == 100 && (64..=127).contains(&b);
-    let is_ietf_protocol = a == 192 && b == 0 && c == 0;
-    let is_benchmarking = a == 198 && (b == 18 || b == 19);
-    let is_reserved_or_broadcast = a >= 240;
-    a == 0
-        || v4.is_private()
-        || v4.is_loopback()
-        || v4.is_link_local()
-        || v4.is_multicast()
-        || v4.is_documentation()
-        || v4 == azure_wireserver
-        || is_cgnat
-        || is_ietf_protocol
-        || is_benchmarking
-        || is_reserved_or_broadcast
-}
-
-/// Evaluates whether an IPv6 address (including mapped/NAT64/6to4/Teredo forms) is SSRF-blocked.
-fn is_blocked_ipv6(v6: Ipv6Addr, aws_imds_v6: Ipv6Addr) -> bool {
-    if v6.is_unspecified()
-        || v6.is_loopback()
-        || v6.is_unicast_link_local()
-        || v6.is_unique_local()
-        || v6.is_multicast()
-        || v6 == aws_imds_v6
-    {
-        return true;
-    }
-    let segs = v6.segments();
-    // RFC 3849 documentation prefix (`2001:db8::/32`).
-    if segs[0] == 0x2001 && segs[1] == 0x0db8 {
-        return true;
-    }
-    if let Some(mapped) = v6.to_ipv4_mapped() {
-        return is_ssrf_blocked_ip(IpAddr::V4(mapped));
-    }
-    if let Some(compat) = v6.to_ipv4() {
-        return is_ssrf_blocked_ip(IpAddr::V4(compat));
-    }
-    // RFC 2765 IPv4-translated prefix (`::ffff:0:0:0/96`).
-    if segs[0..4] == [0, 0, 0, 0] && segs[4] == 0xffff && segs[5] == 0 {
-        let embedded = Ipv4Addr::from(((segs[6] as u32) << 16) | (segs[7] as u32));
-        return is_ssrf_blocked_ip(IpAddr::V4(embedded));
-    }
-    // RFC 6052 well-known NAT64 prefix (`64:ff9b::/96`).
-    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2..6] == [0, 0, 0, 0] {
-        let embedded = Ipv4Addr::from(((segs[6] as u32) << 16) | (segs[7] as u32));
-        return is_ssrf_blocked_ip(IpAddr::V4(embedded));
-    }
-    // RFC 8215 local-use NAT64 prefix (`64:ff9b:1::/48`).
-    if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001 {
-        return true;
-    }
-    // 6to4 (`2002::/16`) embeds IPv4 in segments 1..=2.
-    if segs[0] == 0x2002 {
-        let embedded = Ipv4Addr::from(((segs[1] as u32) << 16) | (segs[2] as u32));
-        return is_ssrf_blocked_ip(IpAddr::V4(embedded));
-    }
-    // Teredo (`2001:0000::/32`) embeds server IPv4 in 2..=3 and inverted client IPv4 in 6..=7.
-    if segs[0] == 0x2001 && segs[1] == 0x0000 {
-        let server = Ipv4Addr::from(((segs[2] as u32) << 16) | (segs[3] as u32));
-        let client = Ipv4Addr::from(!(((segs[6] as u32) << 16) | (segs[7] as u32)));
-        return is_ssrf_blocked_ip(IpAddr::V4(server)) || is_ssrf_blocked_ip(IpAddr::V4(client));
-    }
-    false
 }
 
 /// Checks whether a domain hostname is a blocked metadata or local-loopback alias.

@@ -6,8 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_platform::paths::{
-    is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path,
+use pamu_platform::{
+    fs_atomic::{BoundedFileReadError, read_bounded_regular_file},
+    paths::{is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path},
 };
 
 use crate::{
@@ -25,16 +26,20 @@ use super::{
     import::{StagedSkillPackage, stage_local_skill_package, validate_skill_slug},
     manifest::{
         ManagedSkillRecord, ManagedSkillsManifest, ManagedSyncedTarget,
-        load_managed_skills_manifest, normalize_manifest_path_key, save_managed_skills_manifest,
+        load_managed_skills_manifest_for_write, normalize_manifest_path_key,
+        save_managed_skills_manifest,
     },
     parse_skill_frontmatter,
     sync::{
         CLI_SKILL_SYNC_MATRIX, HostPlatform, ResolvedSyncTarget, SkillSyncStrategy,
         copy_directory_atomic, deploy_sync_target, find_recorded_target,
         inspect_sync_target_conflict, link_points_to_target, remove_entry_no_follow,
-        resolve_sync_targets,
+        resolve_sync_targets, verify_workspace_path_contained,
     },
 };
+
+/// Maximum `SKILL.md` bytes read during canonical skill frontmatter validation (64 KiB).
+const MAX_CANONICAL_SKILL_MD_BYTES: u64 = 64 * 1024;
 
 /// Imports a local folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs.
 pub fn import_local_skill_with_roots(
@@ -110,14 +115,7 @@ fn install_staged_skill_with_context(
     platform: HostPlatform,
 ) -> Result<ImportLocalSkillResult, ExtensionsError> {
     let scope = scope_ctx.scope;
-    let mut manifest = load_managed_skills_manifest(manifest_path);
     let ssot_target = scope_ctx.ssot_root.join(&staged.skill_slug);
-    let canonical_display = scope_ctx.display_ssot_path(&staged.skill_slug);
-    let existing_record = manifest
-        .find(&scope_ctx.ssot_root, &staged.skill_slug)
-        .cloned();
-    let existing_ssot_hash = try_hash_skill_directory(&ssot_target);
-
     let targets = resolve_sync_targets(
         scope,
         &scope_ctx.canonical_base,
@@ -125,6 +123,14 @@ fn install_staged_skill_with_context(
         &staged.skill_slug,
         platform,
     );
+    validate_workspace_boundaries(&scope_ctx, &ssot_target, &targets)?;
+    let mut manifest = load_managed_skills_manifest_for_write(manifest_path)?;
+    let canonical_display = scope_ctx.display_ssot_path(&staged.skill_slug);
+    let existing_record = manifest
+        .find(&scope_ctx.ssot_root, &staged.skill_slug)
+        .cloned();
+    let existing_ssot_hash = try_hash_skill_directory(&ssot_target);
+
     let mut conflicts = Vec::new();
     if let Some(ssot_conflict) = inspect_ssot_overwrite_conflict(
         &ssot_target,
@@ -161,9 +167,20 @@ fn install_staged_skill_with_context(
     let (canonical_ssot, _) = resolve_local_canonical_path(&ssot_target).map_err(|_| {
         ExtensionsError::InvalidConfig("Failed to canonicalize installed skill directory".into())
     })?;
+    if let Some(boundary) = scope_ctx.workspace_boundary()
+        && !is_within_canonical_root(boundary, &canonical_ssot)
+    {
+        return Err(ExtensionsError::SkillUnsafePath(
+            "Installed canonical skill directory escaped workspace root".into(),
+        ));
+    }
 
-    let (synced_outcomes, managed_targets) =
-        apply_sync_targets(&targets, &canonical_ssot, &staged.content_hash)?;
+    let (synced_outcomes, managed_targets) = apply_sync_targets(
+        &targets,
+        &canonical_ssot,
+        &staged.content_hash,
+        scope_ctx.workspace_boundary(),
+    )?;
 
     upsert_manifest_record(
         &mut manifest,
@@ -220,14 +237,15 @@ pub fn sync_canonical_skill_for_platform(
     let slug = validate_skill_slug(skill_slug)?;
     let scope_ctx = resolve_scope_context(scope, execution_root, roots)?;
     let ssot_target = scope_ctx.ssot_root.join(&slug);
-    let canonical_ssot = resolve_existing_ssot_dir(&scope_ctx.ssot_root, &ssot_target, &slug)?;
-    let skill_name = read_validated_skill_name(&canonical_ssot, &slug)?;
+    let targets = resolve_sync_targets(scope, &scope_ctx.canonical_base, roots, &slug, platform);
+    validate_workspace_boundaries(&scope_ctx, &ssot_target, &targets)?;
+    let canonical_ssot = resolve_existing_ssot_dir(&scope_ctx, &ssot_target, &slug)?;
     let content_hash = hash_skill_directory(&canonical_ssot)?;
+    let skill_name = read_validated_skill_name(&canonical_ssot, &slug)?;
     let canonical_display = scope_ctx.display_ssot_path(&slug);
 
-    let mut manifest = load_managed_skills_manifest(manifest_path);
+    let mut manifest = load_managed_skills_manifest_for_write(manifest_path)?;
     let existing_record = manifest.find(&scope_ctx.ssot_root, &slug).cloned();
-    let targets = resolve_sync_targets(scope, &scope_ctx.canonical_base, roots, &slug, platform);
 
     let mut conflicts = Vec::new();
     for target in &targets {
@@ -252,8 +270,12 @@ pub fn sync_canonical_skill_for_platform(
         });
     }
 
-    let (synced_outcomes, managed_targets) =
-        apply_sync_targets(&targets, &canonical_ssot, &content_hash)?;
+    let (synced_outcomes, managed_targets) = apply_sync_targets(
+        &targets,
+        &canonical_ssot,
+        &content_hash,
+        scope_ctx.workspace_boundary(),
+    )?;
 
     upsert_manifest_record(
         &mut manifest,
@@ -310,18 +332,18 @@ pub fn uninstall_canonical_skill_for_platform(
     let slug = validate_skill_slug(skill_slug)?;
     let scope_ctx = resolve_scope_context(scope, execution_root, roots)?;
     let ssot_target = scope_ctx.ssot_root.join(&slug);
-    let canonical_ssot = resolve_existing_ssot_dir(&scope_ctx.ssot_root, &ssot_target, &slug)?;
+    let targets = resolve_sync_targets(scope, &scope_ctx.canonical_base, roots, &slug, platform);
+    validate_workspace_boundaries(&scope_ctx, &ssot_target, &targets)?;
+    let canonical_ssot = resolve_existing_ssot_dir(&scope_ctx, &ssot_target, &slug)?;
     let canonical_display = scope_ctx.display_ssot_path(&slug);
 
-    let mut manifest = load_managed_skills_manifest(manifest_path);
+    let mut manifest = load_managed_skills_manifest_for_write(manifest_path)?;
     let existing_record = manifest.find(&scope_ctx.ssot_root, &slug).cloned();
     let current_ssot_hash = try_hash_skill_directory(&canonical_ssot);
-    let targets = resolve_sync_targets(scope, &scope_ctx.canonical_base, roots, &slug, platform);
 
     let conflicts = collect_uninstall_conflicts(
         &ssot_target,
         &canonical_display,
-        &canonical_ssot,
         existing_record.as_ref(),
         current_ssot_hash.as_deref(),
         &targets,
@@ -379,6 +401,28 @@ impl SkillScopeContext {
             SkillManageScope::UserGlobal => format!("~/.agents/skills/{slug}"),
         }
     }
+
+    /// Returns the workspace root boundary for `Workspace` scope or `None` for `UserGlobal`.
+    fn workspace_boundary(&self) -> Option<&Path> {
+        (self.scope == SkillManageScope::Workspace).then_some(self.canonical_base.as_path())
+    }
+}
+
+/// Verifies `.agents`, `.agents/skills`, `ssot_target`, and every CLI sync target path resolve
+/// strictly inside `canonical_base` for `Workspace` scope before any mutation or deletion.
+fn validate_workspace_boundaries(
+    scope_ctx: &SkillScopeContext,
+    ssot_target: &Path,
+    targets: &[ResolvedSyncTarget],
+) -> Result<(), ExtensionsError> {
+    let Some(boundary) = scope_ctx.workspace_boundary() else {
+        return Ok(());
+    };
+    verify_workspace_path_contained(boundary, ssot_target)?;
+    for target in targets {
+        verify_workspace_path_contained(boundary, &target.target_path)?;
+    }
+    Ok(())
 }
 
 /// Resolves and canonicalizes the scope base directory and `.agents/skills` SSOT root.
@@ -450,12 +494,16 @@ fn inspect_ssot_overwrite_conflict(
     None
 }
 
-/// Validates that an existing SSOT directory is present and contained inside `ssot_root`.
+/// Validates that an existing SSOT directory is present and contained inside `ssot_root`
+/// (and strictly inside `scope_ctx.canonical_base` for `Workspace` scope).
 fn resolve_existing_ssot_dir(
-    ssot_root: &Path,
+    scope_ctx: &SkillScopeContext,
     ssot_target: &Path,
     slug: &str,
 ) -> Result<PathBuf, ExtensionsError> {
+    if let Some(boundary) = scope_ctx.workspace_boundary() {
+        verify_workspace_path_contained(boundary, ssot_target)?;
+    }
     let meta = fs::symlink_metadata(ssot_target)
         .map_err(|_| ExtensionsError::SkillNotFound(slug.to_string()))?;
     if is_symlink_or_name_surrogate(ssot_target, &meta).unwrap_or(true) || !meta.is_dir() {
@@ -463,7 +511,7 @@ fn resolve_existing_ssot_dir(
             "Canonical skill path must be a real directory: {slug}"
         )));
     }
-    let (canonical_root, _) = resolve_local_canonical_path(ssot_root)
+    let (canonical_root, _) = resolve_local_canonical_path(&scope_ctx.ssot_root)
         .map_err(|_| ExtensionsError::SkillNotFound(slug.to_string()))?;
     let (canonical_target, _) = resolve_local_canonical_path(ssot_target)
         .map_err(|_| ExtensionsError::SkillNotFound(slug.to_string()))?;
@@ -472,16 +520,40 @@ fn resolve_existing_ssot_dir(
             "Canonical skill path escaped .agents/skills: {slug}"
         )));
     }
+    if let Some(boundary) = scope_ctx.workspace_boundary()
+        && (!is_within_canonical_root(boundary, &canonical_root)
+            || !is_within_canonical_root(boundary, &canonical_target))
+    {
+        return Err(ExtensionsError::SkillUnsafePath(format!(
+            "Canonical skill path escaped workspace root: {slug}"
+        )));
+    }
     Ok(canonical_target)
 }
 
-/// Reads and parses `SKILL.md` inside an existing canonical skill directory.
+/// Reads and parses `SKILL.md` inside an existing canonical skill directory without following
+/// symlinks or exceeding the bounded 64 KiB validation cap.
 fn read_validated_skill_name(
     canonical_ssot: &Path,
     fallback_slug: &str,
 ) -> Result<String, ExtensionsError> {
-    let content = fs::read_to_string(canonical_ssot.join("SKILL.md")).map_err(|err| {
-        ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {err}"))
+    let skill_md_path = canonical_ssot.join("SKILL.md");
+    let raw =
+        read_bounded_regular_file(&skill_md_path, MAX_CANONICAL_SKILL_MD_BYTES).map_err(|err| {
+            match err {
+                BoundedFileReadError::NotRegularFile => ExtensionsError::SkillUnsafePath(
+                    "SKILL.md must be a regular non-symlink file".into(),
+                ),
+                BoundedFileReadError::TooLarge => ExtensionsError::SkillPackageInvalid(
+                    "SKILL.md exceeds the 64 KiB metadata validation cap".into(),
+                ),
+                BoundedFileReadError::Io(io_err) => {
+                    ExtensionsError::SkillPackageInvalid(format!("Cannot read SKILL.md: {io_err}"))
+                }
+            }
+        })?;
+    let content = String::from_utf8(raw).map_err(|_| {
+        ExtensionsError::SkillPackageInvalid("SKILL.md must be valid UTF-8 text".into())
     })?;
     let parsed = parse_skill_frontmatter(&content, fallback_slug)
         .map_err(ExtensionsError::SkillPackageInvalid)?;
@@ -493,6 +565,7 @@ fn apply_sync_targets(
     targets: &[ResolvedSyncTarget],
     canonical_ssot: &Path,
     content_hash: &str,
+    workspace_boundary: Option<&Path>,
 ) -> Result<(Vec<SkillSyncTargetOutcome>, Vec<ManagedSyncedTarget>), ExtensionsError> {
     let mut outcomes = Vec::with_capacity(CLI_SKILL_SYNC_MATRIX.len());
     let mut managed_targets = Vec::with_capacity(targets.len());
@@ -509,7 +582,7 @@ fn apply_sync_targets(
         let Some(target) = targets.iter().find(|t| t.provider_id == spec.provider_id) else {
             continue;
         };
-        let method = deploy_sync_target(target, canonical_ssot)?;
+        let method = deploy_sync_target(target, canonical_ssot, workspace_boundary)?;
         outcomes.push(SkillSyncTargetOutcome {
             provider_id: target.provider_id.to_string(),
             method,
@@ -529,7 +602,6 @@ fn apply_sync_targets(
 fn collect_uninstall_conflicts(
     ssot_target: &Path,
     canonical_display: &str,
-    canonical_ssot: &Path,
     record: Option<&ManagedSkillRecord>,
     current_ssot_hash: Option<&str>,
     targets: &[ResolvedSyncTarget],
@@ -567,7 +639,6 @@ fn collect_uninstall_conflicts(
             });
         }
     }
-    let _ = canonical_ssot;
     conflicts
 }
 

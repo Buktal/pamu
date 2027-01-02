@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  buildBranchDiffCommentScopeKey,
   buildCheckpointDiffCommentScopeKey,
   MAX_DIFF_COMMENT_BODY_CHARS,
   MAX_DIFF_COMMENT_ROOTS,
@@ -300,13 +301,24 @@ describe("diffCommentStore", () => {
   test("clears workspace, worktree execution-root, thread checkpoint, and single checkpoint scopes without collateral deletion", () => {
     const store = useDiffCommentStore.getState();
     const ws1Main = "ws-1::main";
+    const ws1MainBranch = buildBranchDiffCommentScopeKey(ws1Main);
     const ws1Wt = "ws-1::wt::/wt/a";
+    const ws1WtBranch = buildBranchDiffCommentScopeKey(ws1Wt);
     const ws1Cp1 = buildCheckpointDiffCommentScopeKey(ws1Main, "th-1", "t-1");
     const ws1Cp2 = buildCheckpointDiffCommentScopeKey(ws1Main, "th-1", "t-2");
     const ws1WtCp = buildCheckpointDiffCommentScopeKey(ws1Wt, "th-2", "t-1");
     const ws2Main = "ws-2::main";
 
-    for (const scope of [ws1Main, ws1Wt, ws1Cp1, ws1Cp2, ws1WtCp, ws2Main]) {
+    for (const scope of [
+      ws1Main,
+      ws1MainBranch,
+      ws1Wt,
+      ws1WtBranch,
+      ws1Cp1,
+      ws1Cp2,
+      ws1WtCp,
+      ws2Main,
+    ]) {
       store.addComment(scope, {
         filePath: "src/a.ts",
         side: "file",
@@ -334,14 +346,20 @@ describe("diffCommentStore", () => {
     expect(useDiffCommentStore.getState().commentsByRoot[ws1Main]).toHaveLength(
       1,
     );
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1MainBranch],
+    ).toHaveLength(1);
     expect(useDiffCommentStore.getState().commentsByRoot[ws1WtCp]).toHaveLength(
       1,
     );
 
-    // 3. Remove managed worktree ws1Wt -> clears worktree root + its checkpoint, preserves ws1Main and ws2Main.
+    // 3. Remove managed worktree ws1Wt -> clears worktree root, its branch-diff scope, and its checkpoint.
     useDiffCommentStore.getState().clearExecutionRootComments(ws1Wt);
     expect(
       useDiffCommentStore.getState().commentsByRoot[ws1Wt],
+    ).toBeUndefined();
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1WtBranch],
     ).toBeUndefined();
     expect(
       useDiffCommentStore.getState().commentsByRoot[ws1WtCp],
@@ -349,14 +367,20 @@ describe("diffCommentStore", () => {
     expect(useDiffCommentStore.getState().commentsByRoot[ws1Main]).toHaveLength(
       1,
     );
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1MainBranch],
+    ).toHaveLength(1);
     expect(useDiffCommentStore.getState().commentsByRoot[ws2Main]).toHaveLength(
       1,
     );
 
-    // 4. Remove workspace ws-1 -> clears ws1Main and preserves ws2Main.
+    // 4. Remove workspace ws-1 -> clears ws1Main + ws1MainBranch and preserves ws2Main.
     useDiffCommentStore.getState().clearWorkspaceComments("ws-1");
     expect(
       useDiffCommentStore.getState().commentsByRoot[ws1Main],
+    ).toBeUndefined();
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ws1MainBranch],
     ).toBeUndefined();
     expect(useDiffCommentStore.getState().commentsByRoot[ws2Main]).toHaveLength(
       1,

@@ -12,6 +12,9 @@ pub mod remote;
 mod roots;
 mod sync;
 
+#[cfg(test)]
+mod tests;
+
 /// Maximum byte size permitted for an imported `.zip` skill archive (32 MiB).
 pub const MAX_SKILL_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
 

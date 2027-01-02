@@ -249,7 +249,7 @@ pub(in crate::lifecycle) fn open_storage_at_with_secrets(
         diagnostics::failure_with_detail(
             stage::HOST,
             "应用全局出站代理或自定义根证书配置失败",
-            Some(&detail),
+            Some(detail.as_str()),
         );
         if proxy_cfg.custom_ca_cert_path.is_some() {
             let mut fallback = proxy_cfg;

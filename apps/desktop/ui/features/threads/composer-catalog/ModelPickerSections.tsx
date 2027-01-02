@@ -295,11 +295,11 @@ export function ModelPickerInstanceList({
           )}
         </div>
       )}
-      {activeHighUsage && (
+      {!compactSubmenu && activeHighUsage && (
         <HighQuotaSwitchHint
           highUsage={activeHighUsage}
           canSwitch={switcher.options.length > 1}
-          className={compactSubmenu ? "mt-1" : "mt-1.5"}
+          className="mt-1.5"
         />
       )}
       <div

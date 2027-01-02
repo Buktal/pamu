@@ -228,7 +228,8 @@ function useProviderProbeSync(
       const fingerprint = computeInstanceProbeFingerprint(latestConfig);
       await queryClient.fetchQuery({
         queryKey: providerProbeQueryKey(instanceId, fingerprint),
-        queryFn: () => probeProviderInstance(instanceId),
+        queryFn: () =>
+          probeProviderInstance(instanceId, { refreshQuota: true }),
         staleTime: 0,
       });
       void queryClient.invalidateQueries({
@@ -240,16 +241,21 @@ function useProviderProbeSync(
 
   const recheckAll = useCallback(async () => {
     await Promise.all(
-      orderedConfigs.map((instance, index) =>
-        instance.enabled && probeQueries[index]
-          ? probeQueries[index].refetch()
-          : Promise.resolve(),
-      ),
+      orderedConfigs.map((instance) => {
+        if (!instance.enabled) return Promise.resolve();
+        const fingerprint = computeInstanceProbeFingerprint(instance);
+        return queryClient.fetchQuery({
+          queryKey: providerProbeQueryKey(instance.id, fingerprint),
+          queryFn: () =>
+            probeProviderInstance(instance.id, { refreshQuota: true }),
+          staleTime: 0,
+        });
+      }),
     );
     void queryClient.invalidateQueries({
       queryKey: usageQueryKey({ kind: "runtime-status" }),
     });
-  }, [orderedConfigs, probeQueries, queryClient]);
+  }, [orderedConfigs, queryClient]);
 
   return { providerBaselines, probeQueries, recheckInstance, recheckAll };
 }

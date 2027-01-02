@@ -15,6 +15,7 @@ import {
 export interface ThreadActivitySnapshot {
   runningThreadIds: Readonly<Record<string, true>>;
   pendingApprovalThreadIds: Readonly<Record<string, true>>;
+  pendingSideChatApprovalByThreadId: Readonly<Record<string, true>>;
   unreadOutcomeByThreadId: Readonly<Record<string, ThreadUnreadOutcome>>;
 }
 

@@ -33,12 +33,10 @@ import {
   useDeepLinkStore,
 } from "./deepLinkStore";
 
-// Loads known registered workspaces from React Query cache, falling back to a single host query.
-async function loadKnownWorkspaces(
+// Fetches the latest registered workspaces from the host and updates the React Query cache.
+async function fetchAndCacheWorkspaces(
   queryClient: QueryClient,
 ): Promise<readonly Workspace[]> {
-  const cached = queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
-  if (cached !== undefined) return cached;
   try {
     const fresh = await listWorkspaces();
     queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, fresh);
@@ -46,6 +44,15 @@ async function loadKnownWorkspaces(
   } catch {
     return [];
   }
+}
+
+// Loads known registered workspaces from React Query cache, falling back to a single host query.
+async function loadKnownWorkspaces(
+  queryClient: QueryClient,
+): Promise<readonly Workspace[]> {
+  const cached = queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+  if (cached !== undefined) return cached;
+  return fetchAndCacheWorkspaces(queryClient);
 }
 
 // Finds a registered workspace matching `localPath` via separator/case-normalized path comparison.
@@ -111,21 +118,73 @@ async function handleWorkspaceOpenDeepLink(
     existingWorkspaceName: existing?.name ?? null,
   });
   if (outcome === "aborted" || !isActive()) return false;
-  if (outcome !== "confirm") return true;
+  if (outcome !== "confirm") {
+    useDeepLinkStore.getState().clearPending();
+    return true;
+  }
 
   store.setBusy(true);
   try {
     const registered = await registerWorkspace(path);
     await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    useDeepLinkStore.getState().clearPending();
     if (isActive()) {
       useNavigationStore.getState().startNewThread(registered.id);
     }
   } catch (error) {
+    useDeepLinkStore.getState().clearPending();
     appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
-  } finally {
-    useDeepLinkStore.getState().setBusy(false);
   }
   return true;
+}
+
+// Resolves a `new-thread` workspace target, refreshing a stale workspace cache once on UUID miss.
+async function resolveNewThreadWorkspace(
+  workspace: Extract<
+    PendingDeepLinkEvent["route"],
+    { kind: "new_thread" }
+  >["workspace"],
+  queryClient: QueryClient,
+  isActive: () => boolean,
+): Promise<
+  | { status: "aborted" }
+  | { status: "missing" }
+  | {
+      status: "resolved";
+      workspaceId: string | null;
+      workspaceName: string | null;
+      displayPath: string;
+    }
+> {
+  const cached = queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+  const workspaces =
+    cached !== undefined ? cached : await fetchAndCacheWorkspaces(queryClient);
+  if (!isActive()) return { status: "aborted" };
+
+  if (workspace.kind === "workspace_id") {
+    let matched =
+      workspaces.find((ws) => ws.id === workspace.workspaceId) ?? null;
+    if (!matched && cached !== undefined) {
+      const fresh = await fetchAndCacheWorkspaces(queryClient);
+      if (!isActive()) return { status: "aborted" };
+      matched = fresh.find((ws) => ws.id === workspace.workspaceId) ?? null;
+    }
+    if (!matched) return { status: "missing" };
+    return {
+      status: "resolved",
+      workspaceId: matched.id,
+      workspaceName: matched.name,
+      displayPath: matched.path,
+    };
+  }
+
+  const existing = findWorkspaceByPath(workspaces, workspace.path);
+  return {
+    status: "resolved",
+    workspaceId: existing?.id ?? null,
+    workspaceName: existing?.name ?? null,
+    displayPath: workspace.path,
+  };
 }
 
 // Prompts default-Cancel confirmation for `pamu://new-thread` and prefills composer ONLY (never submits).
@@ -135,28 +194,15 @@ async function handleNewThreadDeepLink(
   queryClient: QueryClient,
   isActive: () => boolean,
 ): Promise<boolean> {
-  const workspaces = await loadKnownWorkspaces(queryClient);
-  if (!isActive()) return false;
-
-  let resolvedWorkspaceId: string | null = null;
-  let resolvedWorkspaceName: string | null = null;
-  let displayPath: string;
-  if (route.workspace.kind === "workspace_id") {
-    const requestedWorkspaceId = route.workspace.workspaceId;
-    const matched =
-      workspaces.find((ws) => ws.id === requestedWorkspaceId) ?? null;
-    if (!matched) {
-      appToast.info(i18n.t("deepLink.workspaceNotFound"));
-      return true;
-    }
-    resolvedWorkspaceId = matched.id;
-    resolvedWorkspaceName = matched.name;
-    displayPath = matched.path;
-  } else {
-    const existing = findWorkspaceByPath(workspaces, route.workspace.path);
-    resolvedWorkspaceId = existing?.id ?? null;
-    resolvedWorkspaceName = existing?.name ?? null;
-    displayPath = route.workspace.path;
+  const target = await resolveNewThreadWorkspace(
+    route.workspace,
+    queryClient,
+    isActive,
+  );
+  if (target.status === "aborted") return false;
+  if (target.status === "missing") {
+    appToast.info(i18n.t("deepLink.workspaceNotFound"));
+    return true;
   }
 
   const sanitizedPrompt = sanitizeDeepLinkDisplayText(
@@ -167,33 +213,36 @@ async function handleNewThreadDeepLink(
   const outcome = await store.presentConfirmation({
     seq,
     kind: "new_thread",
-    workspaceId: resolvedWorkspaceId,
-    workspaceName: resolvedWorkspaceName,
-    workspacePath: sanitizeDeepLinkDisplayText(displayPath),
+    workspaceId: target.workspaceId,
+    workspaceName: target.workspaceName,
+    workspacePath: sanitizeDeepLinkDisplayText(target.displayPath),
     prompt: sanitizedPrompt,
     promptPreview: preview.text,
     promptTruncated: preview.truncated,
   });
   if (outcome === "aborted" || !isActive()) return false;
-  if (outcome !== "confirm") return true;
+  if (outcome !== "confirm") {
+    useDeepLinkStore.getState().clearPending();
+    return true;
+  }
 
   store.setBusy(true);
   try {
-    let targetWorkspaceId = resolvedWorkspaceId;
+    let targetWorkspaceId = target.workspaceId;
     if (targetWorkspaceId === null && route.workspace.kind === "local_path") {
       const registered = await registerWorkspace(route.workspace.path);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
       targetWorkspaceId = registered.id;
     }
+    useDeepLinkStore.getState().clearPending();
     if (isActive() && targetWorkspaceId !== null) {
       useWorkbenchSyncStore
         .getState()
         .requestPrefillHomeDraft(targetWorkspaceId, sanitizedPrompt);
     }
   } catch (error) {
+    useDeepLinkStore.getState().clearPending();
     appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
-  } finally {
-    useDeepLinkStore.getState().setBusy(false);
   }
   return true;
 }
@@ -232,22 +281,22 @@ export function subscribeDeepLinks(queryClient: QueryClient): () => void {
   let lastAckedSeq = 0;
   const isActive = () => active;
 
-  const drain = async (initialCandidate?: PendingDeepLinkEvent | null) => {
+  const drain = async () => {
     if (draining) {
       drainRequested = true;
       return;
     }
     draining = true;
     try {
-      let current: PendingDeepLinkEvent | null | undefined = initialCandidate;
+      let current: PendingDeepLinkEvent | null | undefined;
       while (active) {
         if (current === undefined) {
+          drainRequested = false;
           current = await peekPendingDeepLink().catch(() => null);
         }
         if (!active) break;
         if (!current) {
           if (drainRequested) {
-            drainRequested = false;
             current = undefined;
             continue;
           }
@@ -276,9 +325,9 @@ export function subscribeDeepLinks(queryClient: QueryClient): () => void {
   };
 
   const stopSubscription = attachAsyncSubscription(async (isSubActive) => {
-    const unlisten = await subscribeDeepLinkReceived((event) => {
+    const unlisten = await subscribeDeepLinkReceived(() => {
       if (!isSubActive() || !active) return;
-      void drain(event);
+      void drain();
     });
     if (isSubActive() && active) {
       void drain();

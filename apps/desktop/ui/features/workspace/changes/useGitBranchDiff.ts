@@ -53,6 +53,7 @@ export interface GitBranchDiffStoreState extends GitBranchDiffStoreData {
 }
 
 export interface GitBranchDiffState {
+  root: BoundBranchDiffRoot | null;
   result: GitBranchDiffFilesResult | null;
   files: GitChangeEntry[];
   visibleFiles: GitChangeEntry[];
@@ -298,19 +299,31 @@ export function createGitBranchDiffStore(
   });
 }
 
-// React hook binding a scoped `createGitBranchDiffStore` instance to `WorkspaceChangesPane`.
-export function useGitBranchDiff(
-  executionRoot: BoundBranchDiffRoot | null,
-  active: boolean,
-  hideTestFiles: boolean,
-  refreshNonce: number,
-): GitBranchDiffState {
-  const storeRef = useRef<StoreApi<GitBranchDiffStoreState> | null>(null);
-  if (!storeRef.current) {
-    storeRef.current = createGitBranchDiffStore(MAX_CACHED_GIT_DIFFS);
+// Resets cached inactive branch-diff state when switching execution roots or branches.
+function resetInactiveBranchDiffIfStale(params: {
+  store: StoreApi<GitBranchDiffStoreState>;
+  rootKey: string | null;
+  branchSignature: string | undefined;
+  loadedBranchSigRef: { current: string | undefined };
+}): void {
+  const { store, rootKey, branchSignature, loadedBranchSigRef } = params;
+  const state = store.getState();
+  const rootChanged = (state.root?.rootKey ?? null) !== rootKey;
+  const branchChanged =
+    branchSignature !== undefined &&
+    loadedBranchSigRef.current !== undefined &&
+    loadedBranchSigRef.current !== branchSignature;
+  if (!rootKey || rootChanged || branchChanged) {
+    loadedBranchSigRef.current = undefined;
+    if (state.root !== null || state.result !== null || state.loading) {
+      state.reset();
+    }
   }
-  const store = storeRef.current;
+}
 
+// Subscribes to individual reactive fields of the scoped Branch vs Base store.
+function useBranchDiffStoreFields(store: StoreApi<GitBranchDiffStoreState>) {
+  const root = useStore(store, (s) => s.root);
   const result = useStore(store, (s) => s.result);
   const loading = useStore(store, (s) => s.loading);
   const error = useStore(store, (s) => s.error);
@@ -318,71 +331,108 @@ export function useGitBranchDiff(
   const activeDiff = useStore(store, (s) => s.activeDiff);
   const diffLoading = useStore(store, (s) => s.diffLoading);
   const diffError = useStore(store, (s) => s.diffError);
+  return {
+    root,
+    result,
+    loading,
+    error,
+    selectedPath,
+    activeDiff,
+    diffLoading,
+    diffError,
+  };
+}
+
+// React hook binding a scoped `createGitBranchDiffStore` instance to `WorkspaceChangesPane`.
+export function useGitBranchDiff(
+  executionRoot: BoundBranchDiffRoot | null,
+  active: boolean,
+  hideTestFiles: boolean,
+  refreshNonce: number,
+  branchSignature?: string,
+): GitBranchDiffState {
+  const storeRef = useRef<StoreApi<GitBranchDiffStoreState> | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = createGitBranchDiffStore(MAX_CACHED_GIT_DIFFS);
+  }
+  const store = storeRef.current;
+  const fields = useBranchDiffStoreFields(store);
 
   const rootKey = executionRoot?.rootKey ?? null;
   const workspaceId = executionRoot?.workspaceId ?? null;
   const worktreePath = executionRoot?.worktreePath ?? null;
   const hideTestFilesRef = useRef(hideTestFiles);
   hideTestFilesRef.current = hideTestFiles;
+  const loadedBranchSigRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    // Re-read branch diff whenever the workspace Git status refresh nonce advances.
     void refreshNonce;
     if (!active) {
-      if (!rootKey) store.getState().reset();
+      resetInactiveBranchDiffIfStale({
+        store,
+        rootKey,
+        branchSignature,
+        loadedBranchSigRef,
+      });
       return;
     }
     const target =
       workspaceId && rootKey ? { workspaceId, worktreePath, rootKey } : null;
+    loadedBranchSigRef.current = target ? branchSignature : undefined;
     void store.getState().load(target, hideTestFilesRef.current);
-  }, [active, rootKey, workspaceId, worktreePath, refreshNonce, store]);
+  }, [
+    active,
+    branchSignature,
+    rootKey,
+    workspaceId,
+    worktreePath,
+    refreshNonce,
+    store,
+  ]);
 
   useEffect(() => {
     void store.getState().setHideTestFiles(hideTestFiles);
   }, [hideTestFiles, store]);
 
   const files = useMemo(
-    () => (result?.available ? result.files : []),
-    [result],
+    () => (fields.result?.available ? fields.result.files : []),
+    [fields.result],
   );
   const filtered = useMemo(
     () => filterChangeEntries(files, hideTestFiles),
     [files, hideTestFiles],
   );
   const selectedEntry = useMemo(
-    () => filtered.visible.find((entry) => entry.path === selectedPath) ?? null,
-    [filtered.visible, selectedPath],
+    () =>
+      filtered.visible.find((entry) => entry.path === fields.selectedPath) ??
+      null,
+    [filtered.visible, fields.selectedPath],
   );
   const selectFile = useCallback(
-    (entry: GitChangeEntry) => {
-      void store.getState().selectFile(entry.path);
-    },
+    (entry: GitChangeEntry) => void store.getState().selectFile(entry.path),
     [store],
   );
-  const clearSelection = useCallback(() => {
-    void store.getState().selectFile(null);
-  }, [store]);
-  const retryDiff = useCallback(() => {
-    void store.getState().retryDiff();
-  }, [store]);
+  const clearSelection = useCallback(
+    () => void store.getState().selectFile(null),
+    [store],
+  );
+  const retryDiff = useCallback(
+    () => void store.getState().retryDiff(),
+    [store],
+  );
   const refresh = useCallback(() => {
     const target =
       workspaceId && rootKey ? { workspaceId, worktreePath, rootKey } : null;
+    loadedBranchSigRef.current = target ? branchSignature : undefined;
     void store.getState().load(target, hideTestFilesRef.current);
-  }, [rootKey, store, workspaceId, worktreePath]);
+  }, [branchSignature, rootKey, store, workspaceId, worktreePath]);
 
   return {
-    result,
+    ...fields,
     files,
     visibleFiles: filtered.visible,
     hiddenTestCount: filtered.hiddenCount,
-    loading,
-    error,
-    selectedPath,
     selectedEntry,
-    activeDiff,
-    diffLoading,
-    diffError,
     selectFile,
     clearSelection,
     retryDiff,

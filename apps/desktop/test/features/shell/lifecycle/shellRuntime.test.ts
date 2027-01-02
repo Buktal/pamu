@@ -1323,4 +1323,88 @@ describe("subscribeCliWorkspaceLaunches", () => {
       invalidateSpy.mockRestore();
     }
   });
+
+  test("preserves cold-start CLI workspace launch across StrictMode double-mount when Mount 1 unmounts mid-take", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    const registeredPaths: string[] = [];
+    let pendingLaunch: WorkspaceLaunchRequestedEvent | null = {
+      path: "/repos/strictmode-cold",
+    };
+    let resolveFirstTake!: (
+      event: WorkspaceLaunchRequestedEvent | null,
+    ) => void;
+    let takeCallCount = 0;
+
+    installTestTransports({
+      agent: {
+        registerWorkspace: async (path: string): Promise<Workspace> => {
+          registeredPaths.push(path);
+          return {
+            id: "ws-strictmode-cold",
+            name: "strictmode-cold",
+            path,
+            available: true,
+            isGitRepo: true,
+            gitBranch: "main",
+            lastOpenedAt: Date.now(),
+            defaultInstanceId: null,
+            defaultModelId: null,
+            defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
+          };
+        },
+      },
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: () => {
+          takeCallCount += 1;
+          const next = pendingLaunch;
+          pendingLaunch = null;
+          if (takeCallCount === 1) {
+            return new Promise<WorkspaceLaunchRequestedEvent | null>(
+              (resolve) => {
+                resolveFirstTake = () => resolve(next);
+              },
+            );
+          }
+          return Promise.resolve(next);
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    useNavigationStore.setState({
+      activeView: "settings",
+      activeWorkspaceId: null,
+      activeThreadId: "old-thread",
+    });
+
+    // StrictMode Mount 1 subscribes and invokes host `.take()`, then immediately unmounts before IPC resolves.
+    const disposeFirst = subscribeCliWorkspaceLaunches(queryClient);
+    await Promise.resolve();
+    expect(takeCallCount).toBe(1);
+    disposeFirst();
+
+    // StrictMode Mount 2 re-subscribes; host queue is already empty (`null`).
+    const disposeSecond = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      await Promise.resolve();
+      expect(takeCallCount).toBe(2);
+
+      // Mount 1's consumed cold-start target resolves and MUST still open the workspace.
+      resolveFirstTake({ path: "/repos/strictmode-cold" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual(["/repos/strictmode-cold"]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe(
+        "ws-strictmode-cold",
+      );
+      expect(useNavigationStore.getState().activeThreadId).toBeNull();
+    } finally {
+      disposeSecond();
+    }
+  });
 });

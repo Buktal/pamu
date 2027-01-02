@@ -15,9 +15,9 @@ use tokio::{
 use super::{
     ApiEndpointError, ApiProtocol, build_gemini_models_url, build_models_candidate_urls,
     build_models_endpoint_url, probe_api_endpoint_auth, probe_api_endpoint_connection,
-    probe_api_endpoint_models, probe_gemini_api_connection, probe_gemini_api_models,
-    resolve_claude_api_endpoint, resolve_codex_api_endpoint, resolve_gemini_api_endpoint,
-    resolve_multi_provider_api_endpoint, validate_api_base_url,
+    probe_api_endpoint_models, probe_api_endpoint_models_with_custom, probe_gemini_api_connection,
+    probe_gemini_api_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
+    resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoint, validate_api_base_url,
 };
 
 /// Parsed HTTP request received by `spawn_routed_mock_server`.
@@ -1539,4 +1539,80 @@ async fn dry_run_gemini_connection_probe_distinguishes_200_404_405_and_401() {
     assert_eq!(nf_res.http_status, Some(405));
     assert!(nf_res.latency_ms.is_some());
     nf_server.abort();
+}
+
+#[tokio::test]
+async fn models_unsupported_404_405_marks_auth_authenticated_and_falls_back_to_custom_models() {
+    use pamu_provider_api::{CustomModelConfig, ProviderError};
+
+    let custom_models = vec![CustomModelConfig {
+        id: "relay-claude-opus".into(),
+        display_name: Some("Relay Opus".into()),
+        supports_vision: true,
+        effort_levels: vec!["low".into(), "high".into()],
+        default_effort: Some("high".into()),
+        ..Default::default()
+    }];
+
+    for (status_line, code_str) in [("404 Not Found", "404"), ("405 Method Not Allowed", "405")] {
+        let (url, server) = spawn_routed_mock_server(move |_| async move {
+            MockHttpResponse::json(status_line, r#"{"error":"models endpoint disabled"}"#)
+        })
+        .await;
+        let ep = resolve_claude_api_endpoint(&[
+            ("ANTHROPIC_API_KEY".into(), "relay-valid-key".into()),
+            ("ANTHROPIC_BASE_URL".into(), url),
+        ])
+        .unwrap()
+        .unwrap();
+
+        let auth = probe_api_endpoint_auth(&ep, &[]).await;
+        assert_eq!(
+            auth,
+            ProviderAuthStatus::Authenticated {
+                label: Some("Anthropic API Key".into()),
+                account: None,
+            }
+        );
+
+        let fallback = probe_api_endpoint_models_with_custom(&ep, &[], &custom_models)
+            .await
+            .expect("custom models must remain selectable when relay returns 404/405");
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].id, "relay-claude-opus");
+        assert_eq!(fallback[0].display_name, "Relay Opus");
+        assert!(fallback[0].supports_vision);
+        assert_eq!(fallback[0].effort_levels, vec!["low", "high"]);
+        assert_eq!(fallback[0].default_effort.as_deref(), Some("high"));
+
+        let empty_err = probe_api_endpoint_models_with_custom(&ep, &[], &[])
+            .await
+            .expect_err("404/405 without custom models must still surface unsupported error");
+        assert!(
+            matches!(empty_err, ProviderError::Protocol(ref msg) if msg.contains(code_str)),
+            "expected Protocol error mentioning HTTP {code_str}, got: {empty_err:?}"
+        );
+
+        server.abort();
+    }
+
+    let (unauth_url, unauth_server) = spawn_routed_mock_server(|_| async move {
+        MockHttpResponse::json("401 Unauthorized", r#"{"error":"invalid key"}"#)
+    })
+    .await;
+    let unauth_ep = resolve_claude_api_endpoint(&[
+        ("ANTHROPIC_API_KEY".into(), "bad-key".into()),
+        ("ANTHROPIC_BASE_URL".into(), unauth_url),
+    ])
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        probe_api_endpoint_auth(&unauth_ep, &[]).await,
+        ProviderAuthStatus::Unauthenticated { detail: Some(_) }
+    ));
+    let auth_err = probe_api_endpoint_models_with_custom(&unauth_ep, &[], &custom_models)
+        .await
+        .expect_err("401 must fail even when custom models are configured");
+    assert!(matches!(auth_err, ProviderError::AuthFailed(_)));
+    unauth_server.abort();
 }

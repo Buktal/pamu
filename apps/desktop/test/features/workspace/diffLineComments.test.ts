@@ -31,10 +31,13 @@ import {
 } from "@/features/threads/selection-quotes/SelectionQuotesStrip";
 import type { SubmitComposerTurnParams } from "@/features/threads/submission/turnSubmission";
 import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
+import { WorkspaceChangesPane } from "@/features/workspace/changes/WorkspaceChangesPane";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
+import { workspaceGitStore } from "@/features/workspace/git";
 import i18n from "@/i18n";
 import {
+  buildBranchDiffCommentScopeKey,
   buildCheckpointDiffCommentScopeKey,
   buildLineRangeSelectionQuote,
   type DiffLineComment,
@@ -108,6 +111,7 @@ describe("diffLineComments widgets and batch submission", () => {
   beforeEach(() => {
     useDiffCommentStore.getState().reset();
     useSelectionQuoteStore.getState().reset();
+    workspaceGitStore.setState(workspaceGitStore.getInitialState(), true);
   });
 
   test("renders inline comment editor, active/outdated cards, and sticky review bar", () => {
@@ -841,5 +845,174 @@ describe("diffLineComments widgets and batch submission", () => {
       expect(html).toContain('data-testid="diff-review-add-to-draft"');
       expect(html).toContain('data-testid="diff-review-submit"');
     }
+  });
+
+  test("isolates Branch vs Base comments from working-tree reconciliation and excludes plain-file and branch-diff comments from working-tree badges", async () => {
+    const branchScope = buildBranchDiffCommentScopeKey(ROOT.rootKey);
+    expect(branchScope).toBe(`${ROOT.rootKey}::branch-diff`);
+
+    // Seed working-tree diff comment, plain-file comment, and Branch vs Base comment.
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/working.ts",
+      side: "additions",
+      startLine: 10,
+      endLine: 10,
+      codeExcerpt: "workingTreeLine();",
+      body: "Working tree review note",
+    });
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/only-file.ts",
+      side: "file",
+      startLine: 4,
+      endLine: 4,
+      codeExcerpt: "plainFileLine();",
+      body: "Plain file note",
+    });
+    useDiffCommentStore.getState().addComment(branchScope, {
+      filePath: "src/working.ts",
+      side: "additions",
+      startLine: 2,
+      endLine: 2,
+      codeExcerpt: "branchBaseLine();",
+      body: "Branch vs Base note",
+    });
+    useDiffCommentStore.getState().addComment(branchScope, {
+      filePath: "src/branch-only.ts",
+      side: "additions",
+      startLine: 3,
+      endLine: 3,
+      codeExcerpt: "branchOnlyLine();",
+      body: "Branch only note",
+    });
+
+    // Reconciling Branch vs Base catalog on src/working.ts must NOT mark the Unstaged comment outdated, and vice versa.
+    useDiffCommentStore
+      .getState()
+      .reconcileFileComments(branchScope, "src/working.ts", {
+        additions: new Set([2]),
+        deletions: new Set(),
+      });
+    useDiffCommentStore
+      .getState()
+      .reconcileFileComments(ROOT.rootKey, "src/working.ts", {
+        additions: new Set([10]),
+        deletions: new Set(),
+      });
+    expect(
+      useDiffCommentStore
+        .getState()
+        .commentsByRoot[ROOT.rootKey]?.find(
+          (c) => c.filePath === "src/working.ts",
+        )?.outdated,
+    ).toBe(false);
+    expect(
+      useDiffCommentStore
+        .getState()
+        .commentsByRoot[branchScope]?.find(
+          (c) => c.filePath === "src/working.ts",
+        )?.outdated,
+    ).toBe(false);
+
+    // Working-tree GitChangeList shows a badge ONLY for src/working.ts (neither src/only-file.ts nor src/branch-only.ts).
+    const makeEntry = (path: string): GitChangeEntry => ({
+      path,
+      workspaceRelativePath: path,
+      originalPath: null,
+      kind: "modified",
+      additions: 1,
+      deletions: 0,
+      isBinary: false,
+      staged: false,
+      conflicted: false,
+      untracked: false,
+    });
+    workspaceGitStore.setState({
+      rootKey: ROOT.rootKey,
+      loading: false,
+      selectedPath: null,
+      activeSource: "unstaged",
+      status: {
+        workspaceId: ROOT.workspaceId,
+        worktreePath: ROOT.worktreePath,
+        executionRootKey: ROOT.executionRootKey,
+        summary: {
+          available: true,
+          reason: null,
+          repoRoot: ROOT.executionPath,
+          workspacePrefix: null,
+          currentBranch: "feat/scope",
+          detachedHead: false,
+          headOid: "1111111111111111111111111111111111111111",
+          upstreamBranch: null,
+          aheadCount: 1,
+          behindCount: 0,
+          defaultBranch: "main",
+          remotes: [],
+          dirty: true,
+          unstagedCount: 3,
+          stagedCount: 0,
+          conflictedCount: 0,
+          totalAdditions: 3,
+          totalDeletions: 0,
+          userName: null,
+          userEmail: null,
+          operationInProgress: null,
+          preparedCommitMessage: null,
+          headCommitMessage: "feat",
+        },
+        unstaged: [
+          makeEntry("src/working.ts"),
+          makeEntry("src/only-file.ts"),
+          makeEntry("src/branch-only.ts"),
+        ],
+        staged: [],
+      },
+    });
+    const originalGitInitialState = workspaceGitStore.getInitialState;
+    workspaceGitStore.getInitialState = workspaceGitStore.getState;
+    let changesHtml: string;
+    try {
+      changesHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(WorkspaceChangesPane, { executionRoot: ROOT }),
+          ),
+        ),
+      );
+    } finally {
+      workspaceGitStore.getInitialState = originalGitInitialState;
+    }
+    expect(changesHtml).toContain(
+      'data-testid="git-change-comment-count-src/working.ts"',
+    );
+    expect(changesHtml).not.toContain(
+      'data-testid="git-change-comment-count-src/only-file.ts"',
+    );
+    expect(changesHtml).not.toContain(
+      'data-testid="git-change-comment-count-src/branch-only.ts"',
+    );
+
+    // Submitting Branch vs Base comments clears only branchScope while preserving working-tree & plain-file comments.
+    const outcome = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      commentScopeKey: branchScope,
+      activeThread: ACTIVE_THREAD,
+      t: mockT,
+      submitTurn: async (params) => {
+        expect(params.explicitQuotes).toHaveLength(2);
+        return { status: "sent", threadId: ACTIVE_THREAD.id };
+      },
+    });
+    expect(outcome).toEqual({ status: "sent", count: 2 });
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[branchScope] ?? [],
+    ).toHaveLength(0);
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [],
+    ).toHaveLength(2);
   });
 });

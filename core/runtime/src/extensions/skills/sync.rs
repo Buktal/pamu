@@ -12,7 +12,10 @@ use std::{
 
 use pamu_platform::{
     fs_atomic::rename_with_retry,
-    paths::{is_symlink_or_name_surrogate, is_within_canonical_root, same_physical_path},
+    paths::{
+        is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_future_path,
+        same_physical_path,
+    },
 };
 use uuid::Uuid;
 
@@ -411,11 +414,50 @@ pub(crate) fn link_points_to_target(
     same_physical_path(&resolved, expected_target)
 }
 
-/// Deploys one non-native CLI target from `canonical_ssot` using the platform strategy.
+/// Verifies that `target_path` and every existing or future intermediate component beneath
+/// `canonical_base` resolve via `resolve_local_future_path` strictly inside `canonical_base`,
+/// blocking any symlink or NTFS name-surrogate component that escapes the workspace root.
+pub(crate) fn verify_workspace_path_contained(
+    canonical_base: &Path,
+    target_path: &Path,
+) -> Result<(), ExtensionsError> {
+    let rel = target_path.strip_prefix(canonical_base).map_err(|_| {
+        ExtensionsError::SkillUnsafePath(
+            "Workspace skill path is outside the workspace execution root".into(),
+        )
+    })?;
+    let mut current = canonical_base.to_path_buf();
+    for component in rel.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err(ExtensionsError::SkillUnsafePath(
+                "Workspace skill path contains an unsafe path component".into(),
+            ));
+        }
+        current.push(component.as_os_str());
+        let (resolved, _) = resolve_local_future_path(&current).map_err(|_| {
+            ExtensionsError::SkillUnsafePath(
+                "Workspace skill path traverses an invalid, cyclic, or network link".into(),
+            )
+        })?;
+        if !is_within_canonical_root(canonical_base, &resolved) {
+            return Err(ExtensionsError::SkillUnsafePath(
+                "Workspace skill path escapes the workspace root via symlink or junction".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Deploys one non-native CLI target from `canonical_ssot` using the platform strategy,
+/// enforcing workspace boundary containment when `workspace_boundary` is `Some`.
 pub(crate) fn deploy_sync_target(
     target: &ResolvedSyncTarget,
     canonical_ssot: &Path,
+    workspace_boundary: Option<&Path>,
 ) -> Result<SkillSyncMethod, ExtensionsError> {
+    if let Some(boundary) = workspace_boundary {
+        verify_workspace_path_contained(boundary, &target.target_path)?;
+    }
     let parent = target.target_path.parent().ok_or_else(|| {
         ExtensionsError::InvalidConfig("Sync target path has no parent directory".into())
     })?;
@@ -423,13 +465,13 @@ pub(crate) fn deploy_sync_target(
         ExtensionsError::InvalidConfig(format!("Failed to create CLI skills directory: {err}"))
     })?;
 
-    if fs::symlink_metadata(&target.target_path).is_ok() {
-        remove_entry_no_follow(&target.target_path)?;
-    }
-
     if target.uses_real_copy {
         copy_directory_atomic(canonical_ssot, &target.target_path)?;
         return Ok(SkillSyncMethod::Copy);
+    }
+
+    if fs::symlink_metadata(&target.target_path).is_ok() {
+        remove_entry_no_follow(&target.target_path)?;
     }
     create_dir_symlink_or_junction(&target.target_path, canonical_ssot)
 }

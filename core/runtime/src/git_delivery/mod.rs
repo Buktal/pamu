@@ -12,6 +12,7 @@ pub use self::remote_url::{
     ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
     infer_forge_kind, parse_remote_repository,
 };
+pub(crate) use self::remote_url::{format_url_host_authority, split_host_port};
 pub use self::types::{
     ActiveGitDeliverySummary, CheckedOutPullRequestRef, GIT_PUSH_MAX_OUTPUT_BYTES,
     GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind,

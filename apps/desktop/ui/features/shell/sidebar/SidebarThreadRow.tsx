@@ -563,7 +563,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
     >
       <Pressable
         type="button"
-        aria-selected={isMultiSelected || undefined}
+        aria-pressed={isMultiSelectMode ? isMultiSelected : undefined}
         onClick={(event) => {
           const hasModifier = event.shiftKey || event.ctrlKey || event.metaKey;
           if (event.detail > 1 && !hasModifier) return;

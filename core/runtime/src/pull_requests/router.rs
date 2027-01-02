@@ -11,7 +11,9 @@ use lru::LruCache;
 
 use crate::{
     PullRequestError, RuntimeError,
-    git_delivery::{ParsedRemoteRepository, PullRequestForgeKind, infer_forge_kind},
+    git_delivery::{
+        ParsedRemoteRepository, PullRequestForgeKind, infer_forge_kind, split_host_port,
+    },
 };
 
 use super::{
@@ -82,13 +84,7 @@ fn normalize_host_key(host: &str) -> String {
 
 /// Returns whether `host` specifies an explicit non-443 TCP port (supported by `glab` via `GITLAB_HOST`, not `gh`).
 fn has_custom_non_443_port(host: &str) -> bool {
-    let trimmed = host.trim();
-    let port_str = if let Some(rest) = trimmed.strip_prefix('[') {
-        rest.split_once("]:").map(|(_, port)| port)
-    } else {
-        trimmed.split_once(':').map(|(_, port)| port)
-    };
-    port_str.is_some_and(|port| !port.is_empty() && port != "443")
+    split_host_port(host).1.is_some_and(|port| port != "443")
 }
 
 /// Resolves the concrete provider for `repo`, probing registered providers when `repo.forge_kind == Unknown`.

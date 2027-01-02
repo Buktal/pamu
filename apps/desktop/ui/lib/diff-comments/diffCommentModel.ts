@@ -79,6 +79,7 @@ const DEFAULT_DIFF_SIDES: readonly DiffCommentSide[] = [
 ];
 const FILE_ONLY_SIDES: readonly DiffCommentSide[] = ["file"];
 const CHECKPOINT_SCOPE_MARKER = "::checkpoint::";
+const BRANCH_DIFF_SCOPE_SUFFIX = "::branch-diff";
 
 // Creates a stable client-side identifier for one pending inline comment.
 export function createDiffCommentId(): string {
@@ -577,6 +578,11 @@ export function buildDiffReviewSubmissionPayload(
   };
 }
 
+// Namespaces Branch vs Base diff comments away from working-tree comments for the same root.
+export function buildBranchDiffCommentScopeKey(rootKey: string): string {
+  return `${rootKey}${BRANCH_DIFF_SCOPE_SUFFIX}`;
+}
+
 // Namespaces historical checkpoint diff comments away from live working-tree comments for the same root.
 export function buildCheckpointDiffCommentScopeKey(
   rootKey: string,
@@ -586,7 +592,7 @@ export function buildCheckpointDiffCommentScopeKey(
   return `${rootKey}${CHECKPOINT_SCOPE_MARKER}${threadId}::${turnId}`;
 }
 
-// Returns whether a comment scope key belongs to `workspaceId` (main root, worktrees, or checkpoints).
+// Returns whether a comment scope key belongs to `workspaceId` (main root, worktrees, branch diffs, or checkpoints).
 export function matchesWorkspaceCommentScope(
   scopeKey: string,
   workspaceId: string,
@@ -594,13 +600,14 @@ export function matchesWorkspaceCommentScope(
   return scopeKey === workspaceId || scopeKey.startsWith(`${workspaceId}::`);
 }
 
-// Returns whether a comment scope key matches `rootKey` or a checkpoint scope nested beneath it.
+// Returns whether a comment scope key matches `rootKey`, its branch-diff scope, or a nested checkpoint scope.
 export function matchesExecutionRootCommentScope(
   scopeKey: string,
   rootKey: string,
 ): boolean {
   return (
     scopeKey === rootKey ||
+    scopeKey === buildBranchDiffCommentScopeKey(rootKey) ||
     scopeKey.startsWith(`${rootKey}${CHECKPOINT_SCOPE_MARKER}`)
   );
 }

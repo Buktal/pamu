@@ -312,9 +312,10 @@ export function subscribeCliWorkspaceLaunches(
       void openWorkspaceFromCli(event.path, { queryClient });
     });
     if (isActive()) {
+      // Host `.take()` consumes the cold-start target atomically, so finish routing even across StrictMode unmount.
       void takePendingWorkspaceLaunch()
         .then((pending) => {
-          if (isActive() && pending) {
+          if (pending) {
             void openWorkspaceFromCli(pending.path, { queryClient });
           }
         })

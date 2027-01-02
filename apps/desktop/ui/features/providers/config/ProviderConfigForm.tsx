@@ -116,8 +116,13 @@ export function ProviderConfigForm({
     acpSource,
   });
   const managedKeys = getManagedApiCredentialEnvKeys(providerKind);
+  const [ownedCustomRowIds, setOwnedCustomRowIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const customEnvRows = draft.environment.filter(
-    (row) => !managedKeys.has(row.name.trim().toUpperCase()),
+    (row) =>
+      ownedCustomRowIds.has(row.rowId) ||
+      !managedKeys.has(row.name.trim().toUpperCase()),
   );
 
   const hasRemoteOpenCode =
@@ -134,6 +139,7 @@ export function ProviderConfigForm({
   useEffect(() => {
     if (!dirty) {
       setOpencodeMode(hasRemoteOpenCode ? "remote" : "local");
+      setOwnedCustomRowIds((prev) => (prev.size === 0 ? prev : new Set()));
     }
   }, [dirty, hasRemoteOpenCode]);
 
@@ -251,24 +257,24 @@ export function ProviderConfigForm({
           <ProviderEnvVarsEditor
             rows={customEnvRows}
             disabled={saving}
-            onChange={(nextCustomRows) =>
+            onChange={(nextCustomRows) => {
+              const nextCustomIds = new Set(
+                nextCustomRows.map((row) => row.rowId),
+              );
+              setOwnedCustomRowIds(nextCustomIds);
               onDraftChange((prev) => {
-                const managedRows = prev.environment.filter((row) =>
-                  managedKeys.has(row.name.trim().toUpperCase()),
+                const managedRows = prev.environment.filter(
+                  (row) =>
+                    !ownedCustomRowIds.has(row.rowId) &&
+                    !nextCustomIds.has(row.rowId) &&
+                    managedKeys.has(row.name.trim().toUpperCase()),
                 );
-                const managedNames = new Set(
-                  managedRows.map((row) => row.name.trim().toUpperCase()),
-                );
-                const dedupedCustomRows = nextCustomRows.filter((row) => {
-                  const key = row.name.trim().toUpperCase();
-                  return key.length === 0 || !managedNames.has(key);
-                });
                 return {
                   ...prev,
-                  environment: [...managedRows, ...dedupedCustomRows],
+                  environment: [...managedRows, ...nextCustomRows],
                 };
-              })
-            }
+              });
+            }}
           />
         </div>
       </SettingsCard>

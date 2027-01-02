@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { MAX_SELECTION_QUOTE_CHARS } from "@pamu/contracts";
 import { parsePatchFiles } from "@pierre/diffs";
 import {
+  buildBranchDiffCommentScopeKey,
   buildCheckpointDiffCommentScopeKey,
   buildDiffReviewSubmissionPayload,
   buildLineRangeSelectionQuote,
@@ -456,22 +457,31 @@ describe("diffCommentModel", () => {
     });
   });
 
-  test("matches workspace, execution-root, thread, and checkpoint comment scopes accurately", () => {
+  test("matches workspace, execution-root, branch-diff, thread, and checkpoint comment scopes accurately", () => {
     const mainRoot = "ws-1::main";
     const wtRoot = "ws-1::wt::/tmp/wt-a";
+    const mainBranch = buildBranchDiffCommentScopeKey(mainRoot);
+    const wtBranch = buildBranchDiffCommentScopeKey(wtRoot);
     const cpMain = buildCheckpointDiffCommentScopeKey(mainRoot, "th-1", "t-1");
     const cpWt = buildCheckpointDiffCommentScopeKey(wtRoot, "th-2", "t-9");
     const otherWs = "ws-10::main";
 
+    expect(mainBranch).toBe("ws-1::main::branch-diff");
+    expect(wtBranch).toBe("ws-1::wt::/tmp/wt-a::branch-diff");
+
     expect(matchesWorkspaceCommentScope(mainRoot, "ws-1")).toBe(true);
     expect(matchesWorkspaceCommentScope(wtRoot, "ws-1")).toBe(true);
+    expect(matchesWorkspaceCommentScope(mainBranch, "ws-1")).toBe(true);
+    expect(matchesWorkspaceCommentScope(wtBranch, "ws-1")).toBe(true);
     expect(matchesWorkspaceCommentScope(cpMain, "ws-1")).toBe(true);
     expect(matchesWorkspaceCommentScope(cpWt, "ws-1")).toBe(true);
     expect(matchesWorkspaceCommentScope(otherWs, "ws-1")).toBe(false);
 
     expect(matchesExecutionRootCommentScope(wtRoot, wtRoot)).toBe(true);
+    expect(matchesExecutionRootCommentScope(wtBranch, wtRoot)).toBe(true);
     expect(matchesExecutionRootCommentScope(cpWt, wtRoot)).toBe(true);
     expect(matchesExecutionRootCommentScope(mainRoot, wtRoot)).toBe(false);
+    expect(matchesExecutionRootCommentScope(mainBranch, wtRoot)).toBe(false);
     expect(matchesExecutionRootCommentScope(cpMain, wtRoot)).toBe(false);
 
     expect(matchesThreadCheckpointCommentScope(cpMain, "th-1")).toBe(true);

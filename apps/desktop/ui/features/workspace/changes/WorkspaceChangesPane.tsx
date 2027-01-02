@@ -6,7 +6,7 @@
 
 import type { GitChangeEntry } from "@pamu/contracts";
 import { AlertCircle, Send, Trash2, Undo2 } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -25,14 +25,12 @@ import {
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { workspaceGitStore } from "@/features/workspace/git";
 import { isCompletableGitOperation } from "@/features/workspace/git-workflow/gitWorkflowModel";
-import type { DiffLineComment } from "@/lib/diff-comments";
+import {
+  buildBranchDiffCommentScopeKey,
+  type DiffLineComment,
+} from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import type { SelectionQuoteItem } from "@/lib/selection-quotes";
-import {
-  countDiffCommentsByFile,
-  selectRootDiffComments,
-  useDiffCommentStore,
-} from "@/state";
 import {
   BranchDiffListSection,
   HiddenTestFilesBar,
@@ -56,8 +54,8 @@ export interface WorkspaceChangesPaneProps {
   executionRoot: ExecutionRootContext | null;
   submittingDiffReview?: boolean;
   canSendDiffReviewNow?: boolean;
-  onSubmitDiffReview?: () => void;
-  onAddDiffReviewToDraft?: () => void;
+  onSubmitDiffReview?: (commentScopeKey?: string) => void;
+  onAddDiffReviewToDraft?: (commentScopeKey?: string) => void;
   onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
   onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
   onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
@@ -336,8 +334,8 @@ function ChangesDiffSection({
   vm: ReturnType<typeof useWorkspaceChangesPane>;
   submittingDiffReview: boolean;
   canSendDiffReviewNow: boolean;
-  onSubmitDiffReview?: () => void;
-  onAddDiffReviewToDraft?: () => void;
+  onSubmitDiffReview?: (commentScopeKey?: string) => void;
+  onAddDiffReviewToDraft?: (commentScopeKey?: string) => void;
   onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
   onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
   onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
@@ -373,9 +371,12 @@ function ChangesDiffSection({
     );
   }
   if (vm.branchVsBaseMode) {
+    const branchDiffScopeKey = buildBranchDiffCommentScopeKey(
+      executionRoot.rootKey,
+    );
     return (
       <GitDiffViewerPane
-        rootKey={executionRoot.rootKey}
+        rootKey={branchDiffScopeKey}
         entry={vm.branchDiff.selectedEntry}
         scope="branch_vs_base"
         diff={vm.branchDiff.activeDiff}
@@ -389,8 +390,16 @@ function ChangesDiffSection({
         baseRef={vm.branchDiff.result?.baseRef ?? null}
         submittingDiffReview={submittingDiffReview}
         canSendDiffReviewNow={canSendDiffReviewNow}
-        onSubmitDiffReview={onSubmitDiffReview}
-        onAddDiffReviewToDraft={onAddDiffReviewToDraft}
+        onSubmitDiffReview={
+          onSubmitDiffReview
+            ? () => onSubmitDiffReview(branchDiffScopeKey)
+            : undefined
+        }
+        onAddDiffReviewToDraft={
+          onAddDiffReviewToDraft
+            ? () => onAddDiffReviewToDraft(branchDiffScopeKey)
+            : undefined
+        }
         onQuoteLineSelection={onQuoteLineSelection}
         onAddSingleCommentToDraft={onAddSingleCommentToDraft}
         onSendSingleCommentNow={onSendSingleCommentNow}
@@ -423,8 +432,16 @@ function ChangesDiffSection({
       mutating={vm.mutating}
       submittingDiffReview={submittingDiffReview}
       canSendDiffReviewNow={canSendDiffReviewNow}
-      onSubmitDiffReview={onSubmitDiffReview}
-      onAddDiffReviewToDraft={onAddDiffReviewToDraft}
+      onSubmitDiffReview={
+        onSubmitDiffReview
+          ? () => onSubmitDiffReview(executionRoot.rootKey)
+          : undefined
+      }
+      onAddDiffReviewToDraft={
+        onAddDiffReviewToDraft
+          ? () => onAddDiffReviewToDraft(executionRoot.rootKey)
+          : undefined
+      }
       onQuoteLineSelection={onQuoteLineSelection}
       onAddSingleCommentToDraft={onAddSingleCommentToDraft}
       onSendSingleCommentNow={onSendSingleCommentNow}
@@ -458,13 +475,6 @@ export function WorkspaceChangesPane({
 }: WorkspaceChangesPaneProps) {
   const { t } = useTranslation();
   const vm = useWorkspaceChangesPane(executionRoot);
-  const rootComments = useDiffCommentStore((state) =>
-    selectRootDiffComments(state, executionRoot?.rootKey ?? null),
-  );
-  const commentCountByPath = useMemo(
-    () => countDiffCommentsByFile(rootComments),
-    [rootComments],
-  );
 
   if (!executionRoot) return <ChangesNoWorkspaceState />;
   if (vm.loading && !vm.status) return <ChangesLoadingState />;
@@ -514,7 +524,7 @@ export function WorkspaceChangesPane({
     <BranchDiffListSection
       branchDiff={vm.branchDiff}
       fallbackCurrentBranch={vm.status?.summary.currentBranch ?? null}
-      commentCountByPath={commentCountByPath}
+      commentCountByPath={vm.branchCommentCountByPath}
       onShowTestFiles={vm.handleShowTestFiles}
       onToggleStageEntry={vm.handleToggleStageEntry}
       onRevealInTree={vm.handleRevealInTree}
@@ -526,7 +536,7 @@ export function WorkspaceChangesPane({
     <WorkingTreeListSection
       vm={vm}
       totalChangeCount={totalChangeCount}
-      commentCountByPath={commentCountByPath}
+      commentCountByPath={vm.workingCommentCountByPath}
     />
   );
 
@@ -566,7 +576,10 @@ export function WorkspaceChangesPane({
         unstagedCount={vm.unstagedEntries.length}
         stagedCount={vm.stagedEntries.length}
         branchDiffCount={
-          vm.branchDiff.result?.available ? vm.branchDiff.files.length : null
+          vm.branchDiff.result?.available &&
+          vm.branchDiff.root?.rootKey === executionRoot.rootKey
+            ? vm.branchDiff.files.length
+            : null
         }
         visibleCount={vm.visibleEntries.length}
         totalChangeCount={totalChangeCount}

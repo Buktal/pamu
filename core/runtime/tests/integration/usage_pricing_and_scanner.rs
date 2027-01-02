@@ -1126,6 +1126,22 @@ async fn pricing_catalog_supports_gzip_and_suppresses_futile_refetches_for_free_
         assert_eq!(trace.usage_summary.cost.confidence, expected_confidence);
     }
 
+    let dashboard = runtime
+        .get_usage_dashboard(UsageDashboardQuery {
+            date_range: UsageDateRange::All,
+            workspace_id: None,
+            thread_limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(dashboard.summary.total_turns, 2);
+    assert_eq!(dashboard.summary.cost.estimated_cost_turns, 1);
+    assert_eq!(dashboard.summary.cost.unknown_cost_turns, 1);
+    assert_eq!(
+        dashboard.summary.cost.total_priced_cost_nanodollars,
+        Some(0)
+    );
+
     tokio::time::sleep(Duration::from_millis(80)).await;
     assert_eq!(
         refetch_hits.load(Ordering::SeqCst),

@@ -3,12 +3,9 @@
 // directories consistently across working-tree and Branch vs Base diffs.
 import { z } from "zod";
 import { create } from "zustand";
-import {
-  createJSONStorage,
-  persist,
-  type StateStorage,
-} from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { normalizeRelativePath } from "@/lib/executionRoot";
+import { safeLocalStorage } from "@/lib/storage/safeLocalStorage";
 
 export const CHANGES_PREFS_STORAGE_KEY = "pamu.workspaceChangesPrefs.v1";
 
@@ -26,35 +23,6 @@ export interface WorkspaceChangesPrefsState {
   toggleHideTestFiles: () => void;
   reset: () => void;
 }
-
-// Resolves WebView or DOM test `localStorage` dynamically without throwing in non-DOM runtimes.
-function readLocalStorage(): Storage | null {
-  if (typeof window !== "undefined" && window.localStorage) {
-    return window.localStorage;
-  }
-  if (typeof globalThis !== "undefined" && globalThis.localStorage) {
-    return globalThis.localStorage;
-  }
-  return null;
-}
-
-const changesPrefsStorage: StateStorage = {
-  getItem: (name) => readLocalStorage()?.getItem(name) ?? null,
-  setItem: (name, value) => {
-    try {
-      readLocalStorage()?.setItem(name, value);
-    } catch {
-      // Keep in-memory state functional if storage quota is exceeded or unavailable.
-    }
-  },
-  removeItem: (name) => {
-    try {
-      readLocalStorage()?.removeItem(name);
-    } catch {
-      // Ignore unavailable storage during cleanup.
-    }
-  },
-};
 
 // Returns whether a repo-relative path matches Pamu's test-file filter rule set.
 export function isTestChangePath(rawPath: string): boolean {
@@ -103,7 +71,7 @@ export const useWorkspaceChangesPrefsStore =
       }),
       {
         name: CHANGES_PREFS_STORAGE_KEY,
-        storage: createJSONStorage(() => changesPrefsStorage),
+        storage: createJSONStorage(() => safeLocalStorage),
         partialize: (state) => ({ hideTestFiles: state.hideTestFiles }),
         merge: (persisted, current) => {
           const parsed = PersistedChangesPrefsSchema.safeParse(persisted);

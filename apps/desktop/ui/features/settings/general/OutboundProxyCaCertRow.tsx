@@ -23,7 +23,7 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { isImeComposing } from "@/lib/shortcuts";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import { appToast, useNavigationStore, useSettingsStore } from "@/state";
 import { normalizePathInput } from "@/state/settings/desktopSettingsModel";
 import {
   buildCustomCaCertSavePayload,
@@ -31,6 +31,44 @@ import {
 } from "./outboundProxySetting";
 
 type CaCertNotice = "saved" | "cleared" | null;
+
+// Renders inline validation errors or post-save/clear confirmation below the CA certificate row.
+function CaCertRowFeedback({
+  error,
+  notice,
+}: {
+  error: string | null;
+  notice: CaCertNotice;
+}) {
+  const { t } = useTranslation();
+  if (error === null && notice === null) return null;
+  return (
+    <div className="flex flex-col gap-2 px-4 pb-3">
+      {error && (
+        <StatusAlert
+          tone="destructive"
+          data-testid="outbound-proxy-ca-cert-error"
+          icon={<AlertTriangle />}
+          description={error}
+        />
+      )}
+      {notice && !error && (
+        <p
+          data-testid="outbound-proxy-ca-cert-saved-notice"
+          role="status"
+          className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground"
+        >
+          <Check className="size-3.5 shrink-0" />
+          <span>
+            {notice === "saved"
+              ? t("settings.general.outboundProxy.caCertSavedNotice")
+              : t("settings.general.outboundProxy.caCertClearedNotice")}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
 
 // Renders the custom `.pem` root CA selector row bound to `useSettingsStore.settings.outboundProxy`.
 export function OutboundProxyCaCertRow() {
@@ -102,6 +140,8 @@ export function OutboundProxyCaCertRow() {
       if (picked) {
         setDraft(picked);
       }
+    } catch (pickError) {
+      appToast.errorFromUnknown(pickError, "errors.pickExecutableFailed");
     } finally {
       setPicking(false);
     }
@@ -214,33 +254,7 @@ export function OutboundProxyCaCertRow() {
         }
       />
 
-      {(error !== null || notice !== null) && (
-        <div className="flex flex-col gap-2 px-4 pb-3">
-          {error && (
-            <StatusAlert
-              tone="destructive"
-              data-testid="outbound-proxy-ca-cert-error"
-              icon={<AlertTriangle />}
-              description={error}
-            />
-          )}
-
-          {notice && !error && (
-            <p
-              data-testid="outbound-proxy-ca-cert-saved-notice"
-              role="status"
-              className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground"
-            >
-              <Check className="size-3.5 shrink-0" />
-              <span>
-                {notice === "saved"
-                  ? t("settings.general.outboundProxy.caCertSavedNotice")
-                  : t("settings.general.outboundProxy.caCertClearedNotice")}
-              </span>
-            </p>
-          )}
-        </div>
-      )}
+      <CaCertRowFeedback error={error} notice={notice} />
     </div>
   );
 }

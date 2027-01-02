@@ -530,7 +530,17 @@ async fn runtime_status_lists_instances_with_empty_quota_windows_slot() {
 }
 
 /// Stub adapter emitting in-band `QuotaWindowsUpdated` events and supporting manual quota refresh.
-struct QuotaStubProvider;
+struct QuotaStubProvider {
+    refresh_calls: std::sync::atomic::AtomicUsize,
+}
+
+impl QuotaStubProvider {
+    fn new() -> Self {
+        Self {
+            refresh_calls: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
 
 impl ProviderAdapter for QuotaStubProvider {
     fn description(&self) -> ProviderDescription {
@@ -555,6 +565,8 @@ impl ProviderAdapter for QuotaStubProvider {
         &self,
         _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
+        self.refresh_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async {
             Some(vec![pamu_provider_api::QuotaWindowSlot {
                 window_id: "five_hour".into(),
@@ -622,9 +634,10 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     let ws_dir = dir.path().join("ws");
     std::fs::create_dir_all(&ws_dir).unwrap();
 
+    let adapter = Arc::new(QuotaStubProvider::new());
     let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
-        [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
     .runtime_options(RuntimeOptions::default())
     .build()
@@ -637,11 +650,31 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     let initial = runtime.get_runtime_status().await.unwrap();
     assert!(initial.instances[0].quota_windows.is_empty());
 
-    // Manual probe triggers on-demand `refresh_quota_windows`.
+    // Automatic cold-start probes (`refresh_quota = false` and `probe()`) must NOT invoke `refresh_quota_windows`.
+    runtime.probe_instance("claude", false).await.unwrap();
     runtime
         .probe(ProviderLaunchSpec::new("claude"))
         .await
         .unwrap();
+    assert_eq!(
+        adapter
+            .refresh_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "automatic probes must skip zero-token quota subcommands"
+    );
+    assert!(quota_rx.try_recv().is_err());
+    let after_auto_probe = runtime.get_runtime_status().await.unwrap();
+    assert!(after_auto_probe.instances[0].quota_windows.is_empty());
+
+    // Explicit manual probe (`refresh_quota = true`) triggers on-demand `refresh_quota_windows`.
+    runtime.probe_instance("claude", true).await.unwrap();
+    assert_eq!(
+        adapter
+            .refresh_calls
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
     let pushed = quota_rx
         .try_recv()
         .expect("quota update event pushed on probe");
@@ -718,7 +751,7 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
 
     let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
-        [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
+        [Arc::new(QuotaStubProvider::new()) as Arc<dyn ProviderAdapter>],
     )
     .runtime_options(RuntimeOptions::default())
     .build()

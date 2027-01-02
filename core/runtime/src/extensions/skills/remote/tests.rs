@@ -259,3 +259,34 @@ fn registry_parser_enforces_50_item_cap_and_endpoint_blocks_ssrf_overrides() {
         "http://127.0.0.1:4123/api/search?q=tdd&limit=20"
     );
 }
+
+#[tokio::test]
+async fn pinned_dns_resolver_pins_target_host_and_resolves_proxy_host_via_lookup_host() {
+    use std::net::SocketAddr;
+
+    use super::http::PinnedDnsResolver;
+
+    let pinned_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(140, 82, 121, 4)), 443);
+    let resolver = PinnedDnsResolver::new("github.com", vec![pinned_addr]);
+
+    for matched_host in ["github.com", "GITHUB.COM", "github.com."] {
+        let resolved: Vec<SocketAddr> = resolver
+            .resolve_host_name(matched_host)
+            .await
+            .expect("pinned target host must resolve")
+            .collect();
+        assert_eq!(resolved, vec![pinned_addr]);
+    }
+
+    let proxy_addrs: Vec<SocketAddr> = resolver
+        .resolve_host_name("localhost")
+        .await
+        .expect("distinct proxy hostname must resolve normally via lookup_host")
+        .collect();
+    assert!(!proxy_addrs.is_empty());
+    assert!(
+        proxy_addrs.iter().all(|addr| addr.ip().is_loopback()),
+        "proxy host localhost must resolve to loopback instead of pinned target IP: {proxy_addrs:?}"
+    );
+    assert!(!proxy_addrs.contains(&pinned_addr));
+}

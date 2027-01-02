@@ -4,7 +4,14 @@
  * and execution-root path actions while keeping `WorkspaceChangesPane.tsx` focused on layout.
  */
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   buildWorkingTreeConflictPrompt,
@@ -23,9 +30,13 @@ import {
   pullRequestStore,
   usePullRequestStore,
 } from "@/features/workspace/pull-requests";
+import { buildBranchDiffCommentScopeKey } from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
   appToast,
+  countDiffCommentsByFile,
+  selectRootDiffComments,
+  useDiffCommentStore,
   useLayoutStore,
   useSettingsStore,
   useWorkbenchSyncStore,
@@ -477,7 +488,57 @@ function useAuxViewRefreshNonces(
     setBranchRefreshNonce((n) => n + 1);
   }, []);
 
-  return { historyRefreshNonce, branchRefreshNonce, refreshAuxViews };
+  return {
+    historyRefreshNonce,
+    branchRefreshNonce,
+    branchSignature,
+    refreshAuxViews,
+  };
+}
+
+// Selects isolated per-file comment badge counts for working-tree diffs (excluding plain-file comments) and Branch vs Base.
+function useChangesCommentCounts(executionRoot: ExecutionRootContext | null) {
+  const rootKey = executionRoot?.rootKey ?? null;
+  const branchDiffScopeKey = rootKey
+    ? buildBranchDiffCommentScopeKey(rootKey)
+    : null;
+  const getWorkingTreeComments = useCallback(
+    () => selectRootDiffComments(useDiffCommentStore.getState(), rootKey),
+    [rootKey],
+  );
+  const getBranchDiffComments = useCallback(
+    () =>
+      selectRootDiffComments(
+        useDiffCommentStore.getState(),
+        branchDiffScopeKey,
+      ),
+    [branchDiffScopeKey],
+  );
+  const workingTreeComments = useSyncExternalStore(
+    useDiffCommentStore.subscribe,
+    getWorkingTreeComments,
+    getWorkingTreeComments,
+  );
+  const branchDiffComments = useSyncExternalStore(
+    useDiffCommentStore.subscribe,
+    getBranchDiffComments,
+    getBranchDiffComments,
+  );
+  const workingCommentCountByPath = useMemo(
+    () =>
+      countDiffCommentsByFile(
+        workingTreeComments.filter((comment) => comment.side !== "file"),
+      ),
+    [workingTreeComments],
+  );
+  const branchCommentCountByPath = useMemo(
+    () => countDiffCommentsByFile(branchDiffComments),
+    [branchDiffComments],
+  );
+  return {
+    workingCommentCountByPath,
+    branchCommentCountByPath,
+  };
 }
 
 // Filters working-tree entries by `hideTestFiles` and reconciles selection when visibility changes.
@@ -549,8 +610,12 @@ export function useWorkspaceChangesPane(
 
   const historyMode = paneMode === "history";
   const branchVsBaseMode = paneMode === "branch_vs_base";
-  const { historyRefreshNonce, branchRefreshNonce, refreshAuxViews } =
-    useAuxViewRefreshNonces(storeState.status, historyMode, branchVsBaseMode);
+  const aux = useAuxViewRefreshNonces(
+    storeState.status,
+    historyMode,
+    branchVsBaseMode,
+  );
+  const commentCounts = useChangesCommentCounts(executionRoot);
   const workingSelection = useWorkingTreeFilteredSelection({
     active: paneMode === "working",
     activeSource: storeState.activeSource,
@@ -558,41 +623,37 @@ export function useWorkspaceChangesPane(
     selectedPath: storeState.selectedPath,
     hideTestFiles,
   });
-
   const history = useGitHistory(
     executionRoot,
     historyMode,
-    historyRefreshNonce,
+    aux.historyRefreshNonce,
   );
   const branchDiff = useGitBranchDiff(
     executionRoot,
     branchVsBaseMode,
     hideTestFiles,
-    branchRefreshNonce,
+    aux.branchRefreshNonce,
+    aux.branchSignature,
   );
-
   const handleSelectPaneSource = useCallback((next: ChangesPaneSource) => {
     setPaneMode(
-      next === "history"
-        ? "history"
-        : next === "branch_vs_base"
-          ? "branch_vs_base"
-          : "working",
+      next === "history" || next === "branch_vs_base" ? next : "working",
     );
   }, []);
-  const handleToggleHideTestFiles = useCallback(() => {
-    useWorkspaceChangesPrefsStore.getState().toggleHideTestFiles();
-  }, []);
-  const handleShowTestFiles = useCallback(() => {
-    useWorkspaceChangesPrefsStore.getState().setHideTestFiles(false);
-  }, []);
-
+  const handleToggleHideTestFiles = useCallback(
+    () => useWorkspaceChangesPrefsStore.getState().toggleHideTestFiles(),
+    [],
+  );
+  const handleShowTestFiles = useCallback(
+    () => useWorkspaceChangesPrefsStore.getState().setHideTestFiles(false),
+    [],
+  );
   const discard = useDiscardConfirmation();
   const gitActions = useChangesGitActions(
     storeState.activeSource,
     storeState.selectedPath,
     handleSelectPaneSource,
-    refreshAuxViews,
+    aux.refreshAuxViews,
   );
   const pathHandlers = useChangesPathHandlers(
     executionRoot,
@@ -608,6 +669,7 @@ export function useWorkspaceChangesPane(
   return {
     ...storeState,
     ...conflictHandoff,
+    ...commentCounts,
     hideTestFiles,
     ...workingSelection,
     paneSource,

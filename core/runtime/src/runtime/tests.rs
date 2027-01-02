@@ -2445,7 +2445,10 @@ mod catalog_and_probe_cache {
         let runtime = services.runtime.clone();
 
         // Populate cached probe capabilities before creating any thread or connection.
-        let status = runtime.probe_instance("acp-probe-cap").await.unwrap();
+        let status = runtime
+            .probe_instance("acp-probe-cap", false)
+            .await
+            .unwrap();
         assert!(matches!(status, ProviderStatus::Available { .. }));
 
         let thread_id = runtime
@@ -3546,7 +3549,7 @@ mod builder_and_catalog_bounds {
         // 1. Custom ProviderInstanceResolver resolves `custom-builder-inst`.
         let status = services
             .runtime
-            .probe_instance("custom-builder-inst")
+            .probe_instance("custom-builder-inst", false)
             .await
             .unwrap();
         assert!(matches!(status, ProviderStatus::Available { .. }));

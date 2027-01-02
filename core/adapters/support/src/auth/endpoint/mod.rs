@@ -20,6 +20,7 @@ pub use gemini::{
 };
 pub use probe::{
     probe_api_endpoint_auth, probe_api_endpoint_connection, probe_api_endpoint_models,
+    probe_api_endpoint_models_with_custom,
 };
 pub use resolve::{
     ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint, build_models_candidate_urls,

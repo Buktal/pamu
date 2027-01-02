@@ -61,6 +61,8 @@ pub struct GitLabMergeRequestJson {
     #[serde(default)]
     pub source_project_id: Option<u64>,
     #[serde(default)]
+    pub target_project_id: Option<u64>,
+    #[serde(default)]
     pub author: Option<GitLabUserJson>,
     #[serde(default)]
     pub reviewers: Vec<GitLabUserJson>,
@@ -93,6 +95,15 @@ impl GitLabMergeRequestJson {
         }
         let lower = self.title.trim_start().to_ascii_lowercase();
         lower.starts_with("draft:") || lower.starts_with("wip:") || lower.starts_with("[wip]")
+    }
+
+    /// Returns whether this merge request is positively confirmed to originate from the target
+    /// repository itself (`source_project_id` and `target_project_id` are both present and equal).
+    pub fn is_same_project(&self) -> bool {
+        matches!(
+            (self.source_project_id, self.target_project_id),
+            (Some(source), Some(target)) if source == target
+        )
     }
 }
 
@@ -212,17 +223,31 @@ pub fn build_gitlab_snapshot(
     let check_statuses: Vec<PullRequestCheckStatus> = checks.iter().map(|c| c.status).collect();
     let checks_state = rollup_check_statuses(&check_statuses);
 
+    let normalized_repo_key = repository_key.trim();
+    // Populate `head_owner` strictly when source and target project IDs match so PR checkout
+    // refuses `refs/heads/<head_branch>` fallback for cross-repo forks and unknown-project MRs.
+    let head_owner = mr
+        .is_same_project()
+        .then(|| {
+            normalized_repo_key
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .filter(|owner| !owner.is_empty());
+
     PullRequestSnapshot {
         forge_kind: PullRequestForgeKind::GitLab,
         host: host.trim().to_ascii_lowercase(),
-        repository_key: repository_key.trim().to_string(),
+        repository_key: normalized_repo_key.to_string(),
         number: mr.iid,
         url: mr.web_url.clone(),
         title: mr.title.clone(),
         state,
         is_draft: is_draft || state == PullRequestState::Draft,
         head_branch: mr.source_branch.clone(),
-        head_owner: None,
+        head_owner,
         base_branch: mr.target_branch.clone(),
         author_login: mr
             .author

@@ -89,7 +89,7 @@ export function FontFamilyTextControl({
           id={errorId}
           role="alert"
           data-testid={`${testIdPrefix}-error`}
-          className="max-w-64 text-right text-xs text-destructive"
+          className="max-w-64 text-right text-xs text-destructive-surface-foreground"
         >
           {errorMessage}
         </p>

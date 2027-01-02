@@ -4,7 +4,8 @@
 use std::{collections::HashSet, time::Duration};
 
 use pamu_provider_api::{
-    ModelInfo, ProviderAuthStatus, ProviderConnectionTestStatus, TestProviderConnectionResult,
+    CustomModelConfig, ModelInfo, ProviderAuthStatus, ProviderConnectionTestStatus, ProviderError,
+    TestProviderConnectionResult,
 };
 use reqwest::{Client, Response};
 use serde_json::Value;
@@ -170,8 +171,9 @@ pub(super) fn map_transport_error_to_result(
     }
 }
 
-/// Performs a real, bounded-timeout authenticated probe against `endpoint` and returns
-/// `Authenticated` on a valid JSON models response or `Unauthenticated` with a redacted detail.
+/// Performs a real, bounded-timeout authenticated probe against `endpoint`, returning
+/// `Authenticated` on a valid JSON models response or a reachable relay whose `/models`
+/// endpoint is unsupported (`404`/`405`), and `Unauthenticated` with a redacted detail otherwise.
 pub async fn probe_api_endpoint_auth(
     endpoint: &ConfiguredApiEndpoint,
     secret_values: &[String],
@@ -183,15 +185,20 @@ pub async fn probe_api_endpoint_auth(
         ProbeMode::AuthOnly,
     )
     .await
-    .into_models_result()
     {
-        Ok(_) => ProviderAuthStatus::Authenticated {
-            label: Some(endpoint.auth_label.clone()),
-            account: None,
-        },
-        Err(error) => ProviderAuthStatus::Unauthenticated {
-            detail: Some(error.to_string()),
-        },
+        EndpointProbeOutcome::Connected { .. } | EndpointProbeOutcome::ModelsUnsupported { .. } => {
+            ProviderAuthStatus::Authenticated {
+                label: Some(endpoint.auth_label.clone()),
+                account: None,
+            }
+        }
+        outcome => {
+            let detail = outcome
+                .into_models_result()
+                .err()
+                .map(|error| error.to_string());
+            ProviderAuthStatus::Unauthenticated { detail }
+        }
     }
 }
 
@@ -222,6 +229,29 @@ pub async fn probe_api_endpoint_models(
     secret_values: &[String],
 ) -> Result<Vec<ModelInfo>, ApiEndpointError> {
     probe_api_endpoint_models_within(endpoint, secret_values, API_ENDPOINT_PROBE_TIMEOUT).await
+}
+
+/// Queries remote `/models` for `endpoint` and merges `custom_models`, falling back to
+/// `custom_models` alone when `/models` returns `404`/`405` and at least one valid custom model exists.
+pub async fn probe_api_endpoint_models_with_custom(
+    endpoint: &ConfiguredApiEndpoint,
+    secret_values: &[String],
+    custom_models: &[CustomModelConfig],
+) -> Result<Vec<ModelInfo>, ProviderError> {
+    let mut models = match probe_api_endpoint_models(endpoint, secret_values).await {
+        Ok(discovered) => discovered,
+        Err(err @ ApiEndpointError::HttpStatus(404 | 405)) => {
+            let mut fallback = Vec::new();
+            crate::models::merge_custom_models(&mut fallback, custom_models);
+            if !fallback.is_empty() {
+                return Ok(fallback);
+            }
+            return Err(err.into_provider_error());
+        }
+        Err(err) => return Err(err.into_provider_error()),
+    };
+    crate::models::merge_custom_models(&mut models, custom_models);
+    Ok(models)
 }
 
 /// Executes full endpoint model discovery under an explicit total `timeout` budget.

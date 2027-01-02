@@ -138,19 +138,31 @@ pub fn strip_unicode_bidi_chars(text: &str) -> String {
         .collect()
 }
 
-/// Returns whether `raw` targets a UNC/SMB share, Windows device/verbatim namespace, or Unix `/net`.
-pub fn is_deep_link_network_path(raw: &str) -> bool {
+/// Returns whether `raw` targets a UNC/SMB share, Windows device/verbatim namespace, or Unix
+/// automounter `/net` path (ASCII case-insensitive for case-insensitive macOS APFS) before `stat`.
+pub fn is_pre_stat_network_path(raw: &str) -> bool {
     if raw.starts_with("\\\\")
         || raw.starts_with("//")
         || raw.starts_with("\\/")
         || raw.starts_with("/\\")
-        || raw == "/net"
-        || raw.starts_with("/net/")
-        || raw.starts_with("/net\\")
+    {
+        return true;
+    }
+    if let Some(rest) = raw
+        .as_bytes()
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(b"/net"))
+        .map(|_| &raw[4..])
+        && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\'))
     {
         return true;
     }
     is_network_path(Path::new(raw))
+}
+
+/// Returns whether `raw` targets a UNC/SMB share, Windows device/verbatim namespace, or Unix `/net`.
+pub fn is_deep_link_network_path(raw: &str) -> bool {
+    is_pre_stat_network_path(raw)
 }
 
 /// Returns whether `raw` uses valid POSIX (`/abs/...`) or Windows drive (`C:\...` / `C:/...`) syntax.
@@ -178,7 +190,7 @@ pub fn validate_deep_link_local_path_pre_stat(raw: &str) -> Result<String, DeepL
     if contains_unicode_bidi_char(raw) {
         return Err(DeepLinkParseError::UnicodeBidiNotAllowed);
     }
-    if is_deep_link_network_path(raw) {
+    if is_pre_stat_network_path(raw) {
         return Err(DeepLinkParseError::NetworkPath);
     }
     if raw.split(['/', '\\']).any(|segment| segment == "..") {

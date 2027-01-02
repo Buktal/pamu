@@ -500,5 +500,15 @@ describe("sidebar thread activity store & status dots", () => {
     expect(
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
     ).toBe("idle");
+
+    // Explicit side-chat approval tracking resolves to pending-approval until cleared.
+    store.syncSideChatApproval("side-1", true);
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
+    ).toBe("pending-approval");
+    store.syncSideChatApproval("side-1", false);
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
+    ).toBe("idle");
   });
 });

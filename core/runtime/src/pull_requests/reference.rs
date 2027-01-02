@@ -3,7 +3,7 @@
 //! the workspace repository forge), and full HTTP/HTTPS PR or MR URLs (including self-hosted
 //! domains, explicit HTTP/HTTPS ports, and nested GitLab subgroups).
 
-use crate::PullRequestError;
+use crate::{PullRequestError, git_delivery::format_url_host_authority};
 
 /// Maximum accepted character length for a user-entered PR/MR reference or URL.
 pub const MAX_PR_REFERENCE_CHARS: usize = 2_048;
@@ -108,27 +108,8 @@ fn parse_pull_request_url(raw: &str) -> Result<ParsedPullRequestRef, PullRequest
         return Err(PullRequestError::InvalidReference);
     }
 
-    let raw_host = parsed
-        .host_str()
-        .ok_or(PullRequestError::InvalidReference)?
-        .to_ascii_lowercase();
-    let bare_host = raw_host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
-    if bare_host.is_empty() {
-        return Err(PullRequestError::InvalidReference);
-    }
-    let host = match parsed.port() {
-        Some(port) => {
-            if raw_host.starts_with('[') && raw_host.ends_with(']') {
-                format!("{raw_host}:{port}")
-            } else {
-                format!("{bare_host}:{port}")
-            }
-        }
-        None => bare_host,
-    };
+    let host =
+        format_url_host_authority(&parsed, true).ok_or(PullRequestError::InvalidReference)?;
 
     let segments: Vec<&str> = parsed
         .path()

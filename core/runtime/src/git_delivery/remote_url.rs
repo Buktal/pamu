@@ -174,6 +174,46 @@ pub fn build_compare_url_for_head(
     Some(url)
 }
 
+/// Formats a parsed `url::Url` host into normalized lowercase `host` or `host:port`,
+/// preserving IPv6 brackets when a port is appended.
+pub fn format_url_host_authority(parsed: &url::Url, include_port: bool) -> Option<String> {
+    let raw_host = parsed.host_str()?.to_ascii_lowercase();
+    let bare_host = raw_host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    if bare_host.is_empty() {
+        return None;
+    }
+    Some(match parsed.port().filter(|_| include_port) {
+        Some(port) if raw_host.starts_with('[') && raw_host.ends_with(']') => {
+            format!("{raw_host}:{port}")
+        }
+        Some(port) => format!("{bare_host}:{port}"),
+        None => bare_host,
+    })
+}
+
+/// Splits a host authority (including bracketed IPv6 `[::1]:8443`) into `(bare_host, port)`,
+/// stripping IPv6 brackets and returning `("", None)` for malformed unclosed brackets.
+pub fn split_host_port(host: &str) -> (&str, Option<&str>) {
+    let trimmed = host.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some(close) = rest.find(']') else {
+            return ("", None);
+        };
+        let bare = &rest[..close];
+        let port = rest[close + 1..]
+            .strip_prefix(':')
+            .filter(|p| !p.is_empty());
+        return (bare, port);
+    }
+    match trimmed.split_once(':') {
+        Some((bare, port)) => (bare, (!port.is_empty()).then_some(port)),
+        None => (trimmed, None),
+    }
+}
+
 /// Parses scheme-prefixed remote URLs (`https://`, `http://`, `ssh://`, `git://`) via `url::Url`.
 /// Preserves explicit non-default HTTP/HTTPS ports (`host:port`) for self-hosted web/API instances
 /// while stripping SSH transport ports (`ssh://...:2222`).
@@ -184,24 +224,7 @@ fn parse_scheme_remote_url(raw: &str) -> Option<(String, String, bool)> {
         "ssh" => true,
         _ => return None,
     };
-    let raw_host_str = parsed.host_str()?.to_ascii_lowercase();
-    let bare_host = raw_host_str
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
-    if bare_host.is_empty() {
-        return None;
-    }
-    let host = match parsed.port() {
-        Some(port) if matches!(parsed.scheme(), "http" | "https") => {
-            if raw_host_str.starts_with('[') && raw_host_str.ends_with(']') {
-                format!("{raw_host_str}:{port}")
-            } else {
-                format!("{bare_host}:{port}")
-            }
-        }
-        _ => bare_host,
-    };
+    let host = format_url_host_authority(&parsed, matches!(parsed.scheme(), "http" | "https"))?;
     let path = parsed.path().trim_start_matches('/');
     (!path.is_empty()).then(|| (host, path.to_string(), is_ssh))
 }
@@ -228,19 +251,8 @@ fn parse_scp_remote_url(raw: &str) -> Option<(String, String, bool)> {
 
 /// Strips a trailing `:port` (or bracketed IPv6 `[::1]:port`) from a URL host authority.
 fn strip_optional_port(host_and_port: &str) -> Option<String> {
-    let trimmed = host_and_port.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        let close = rest.find(']')?;
-        let host = &rest[..close];
-        return (!host.is_empty()).then(|| host.to_ascii_lowercase());
-    }
-    let host = trimmed
-        .split_once(':')
-        .map_or(trimmed, |(host, _port)| host);
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    let (bare, _) = split_host_port(host_and_port);
+    (!bare.is_empty()).then(|| bare.to_ascii_lowercase())
 }
 
 /// Normalizes a remote host, folding single-segment `github.com-<alias>` SSH host aliases back to `github.com`.

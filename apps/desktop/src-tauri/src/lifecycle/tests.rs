@@ -2188,7 +2188,12 @@ mod background_and_cli_lifecycle_tests {
             r"\\?\UNC\server\share",
             r"\\.\GLOBALROOT\Device\LanmanRedirector\server\share",
             "/net",
+            "/Net",
+            "/NET",
             "/net/fileserver/repo",
+            "/Net/attacker/share",
+            "/NET/share",
+            r"/net\share",
         ] {
             assert!(is_cli_network_path(network), "expected network: {network}");
             assert_eq!(
@@ -2197,6 +2202,8 @@ mod background_and_cli_lifecycle_tests {
                 "network path must be rejected: {network}"
             );
         }
+        assert!(!is_cli_network_path("/network/repo"));
+        assert!(!is_cli_network_path("/Network/repo"));
 
         // Relative `.` invoked from a UNC or `/net/...` caller `cwd` is also rejected before stat.
         assert_eq!(

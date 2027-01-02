@@ -191,7 +191,10 @@ export interface TerminalAttachmentHandle {
 /** Transport seam satisfied by the Tauri IPC adapter and scoped per-test transport stubs. */
 export interface AgentTransport {
   listProviders(): Promise<ProviderDescription[]>;
-  probeProviderInstance(instanceId: string): Promise<ProviderStatus>;
+  probeProviderInstance(
+    instanceId: string,
+    options?: { refreshQuota?: boolean },
+  ): Promise<ProviderStatus>;
   listProviderCatalog(params: {
     instanceId: string;
     workspacePath?: string | null;

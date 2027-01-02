@@ -6,27 +6,72 @@
 //! (`system`, `direct`, `custom` + `NO_PROXY`) remain consistent across runtime pricing, remote
 //! MCP probes, endpoint probes, remote skills downloads, provider transports, and updater checks.
 
+mod bounded;
 mod ca_certs;
+mod ssrf;
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
     time::Duration,
 };
 
 use arc_swap::{ArcSwap, Guard};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::{
-    Certificate, Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy,
-};
+use reqwest::{Certificate, Client, ClientBuilder, NoProxy, Proxy, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 
+pub use bounded::{BoundedHttpError, get_bounded_bytes, read_bounded_response};
 pub use ca_certs::{
     LoadedCustomCaCerts, MAX_CUSTOM_CA_CERT_BYTES, MAX_CUSTOM_CA_CERT_PATH_CHARS,
     MERGED_CA_BUNDLE_FILENAME, build_merged_ca_bundle_pem, encode_der_as_pem,
     load_custom_ca_pem_file, load_system_root_certs_der, normalize_custom_ca_cert_path,
     parse_custom_ca_pem_bytes, validate_custom_ca_cert_path_syntax, write_merged_ca_bundle_atomic,
 };
+pub use ssrf::{is_blocked_ssrf_ip, is_blocked_ssrf_ip_allowing_local};
+
+/// Typed error distinguishing outbound proxy failures from custom CA certificate failures.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ProxyConfigError {
+    #[error("{0}")]
+    Proxy(String),
+    #[error("{0}")]
+    CustomCa(String),
+}
+
+impl ProxyConfigError {
+    /// Returns the error diagnostic text without consuming `self`.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Proxy(msg) | Self::CustomCa(msg) => msg,
+        }
+    }
+
+    /// Consumes `self` and returns the inner error diagnostic string.
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Proxy(msg) | Self::CustomCa(msg) => msg,
+        }
+    }
+}
+
+impl From<ProxyConfigError> for String {
+    fn from(error: ProxyConfigError) -> Self {
+        error.into_message()
+    }
+}
+
+impl From<&str> for ProxyConfigError {
+    fn from(message: &str) -> Self {
+        Self::Proxy(message.to_string())
+    }
+}
+
+impl From<String> for ProxyConfigError {
+    fn from(message: String) -> Self {
+        Self::Proxy(message)
+    }
+}
 
 /// Outbound network proxy policy for Pamu HTTP requests and child CLI environments.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,15 +229,15 @@ fn encode_proxy_cred_component(raw: &str) -> String {
 impl OutboundProxyConfig {
     /// Validates proxy fields, custom proxy URL syntax/scheme/host/credentials, and custom CA path
     /// syntax without echoing the raw `customUrl` in error diagnostics.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), ProxyConfigError> {
         if let Some(url) = self.custom_url.as_deref() {
-            reject_control_chars("customUrl", url)?;
+            reject_control_chars("customUrl", url).map_err(ProxyConfigError::Proxy)?;
         }
         if let Some(no_proxy) = self.no_proxy.as_deref() {
-            reject_control_chars("noProxy", no_proxy)?;
+            reject_control_chars("noProxy", no_proxy).map_err(ProxyConfigError::Proxy)?;
         }
         if let Some(ca_path) = self.custom_ca_cert_path.as_deref() {
-            validate_custom_ca_cert_path_syntax(ca_path)?;
+            validate_custom_ca_cert_path_syntax(ca_path).map_err(ProxyConfigError::CustomCa)?;
         }
         if self.mode == OutboundProxyMode::Custom {
             let raw = self
@@ -200,21 +245,30 @@ impl OutboundProxyConfig {
                 .as_deref()
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
-                .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
+                .ok_or_else(|| {
+                    ProxyConfigError::Proxy(
+                        "Custom proxy mode requires a non-empty proxy URL".to_string(),
+                    )
+                })?;
             let normalized = normalize_custom_proxy_url(raw);
-            let parsed = Url::parse(&normalized)
-                .map_err(|err| format!("Invalid custom proxy URL: {err}"))?;
+            let parsed = Url::parse(&normalized).map_err(|err| {
+                ProxyConfigError::Proxy(format!("Invalid custom proxy URL: {err}"))
+            })?;
             if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
-                return Err(format!(
+                return Err(ProxyConfigError::Proxy(format!(
                     "Unsupported proxy scheme '{}'; expected http, https, socks5, or socks5h",
                     parsed.scheme()
-                ));
+                )));
             }
             if !parsed.username().is_empty() || parsed.password().is_some() {
-                return Err("Custom proxy URL must not embed credentials".to_string());
+                return Err(ProxyConfigError::Proxy(
+                    "Custom proxy URL must not embed credentials".to_string(),
+                ));
             }
             if !parsed.has_host() || parsed.host_str().is_none_or(str::is_empty) {
-                return Err("Custom proxy URL must include a host".to_string());
+                return Err(ProxyConfigError::Proxy(
+                    "Custom proxy URL must include a host".to_string(),
+                ));
             }
         }
         Ok(())
@@ -329,6 +383,12 @@ struct SharedHttpPool {
 
 static SHARED_HTTP_POOL: OnceLock<ArcSwap<SharedHttpPool>> = OnceLock::new();
 static CA_BUNDLE_CACHE_DIR: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
+static HTTP_POOL_RECONFIGURE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// Returns the process-wide mutex serializing shared HTTP pool reconfiguration and CA refreshes.
+fn pool_reconfigure_lock() -> &'static Mutex<()> {
+    HTTP_POOL_RECONFIGURE_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 /// Configures the host-owned cache directory (`<data_dir>/cache`) where `ca-bundle.pem` is stored.
 pub fn set_ca_bundle_cache_dir(cache_dir: PathBuf) {
@@ -420,7 +480,7 @@ pub fn current_outbound_proxy_child_env_overrides() -> Vec<(&'static str, Option
 }
 
 /// Validates and updates the global outbound proxy and custom CA policy without separate credentials.
-pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
+pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), ProxyConfigError> {
     configure_outbound_proxy_with_credentials_and_cache_dir(config, None, None)
 }
 
@@ -429,7 +489,7 @@ pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), Strin
 pub fn configure_outbound_proxy_with_credentials(
     config: OutboundProxyConfig,
     credentials: Option<OutboundProxyCredentials>,
-) -> Result<(), String> {
+) -> Result<(), ProxyConfigError> {
     configure_outbound_proxy_with_credentials_and_cache_dir(config, credentials, None)
 }
 
@@ -439,7 +499,19 @@ pub fn configure_outbound_proxy_with_credentials_and_cache_dir(
     config: OutboundProxyConfig,
     credentials: Option<OutboundProxyCredentials>,
     cache_dir: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), ProxyConfigError> {
+    let _guard = pool_reconfigure_lock()
+        .lock()
+        .expect("HTTP pool reconfigure lock poisoned");
+    configure_outbound_proxy_locked(config, credentials, cache_dir)
+}
+
+/// Rebuilds and atomically swaps the shared HTTP pool while the caller holds `HTTP_POOL_RECONFIGURE_LOCK`.
+fn configure_outbound_proxy_locked(
+    config: OutboundProxyConfig,
+    credentials: Option<OutboundProxyCredentials>,
+    cache_dir: Option<&Path>,
+) -> Result<(), ProxyConfigError> {
     let normalized = normalize_config(config);
     normalized.validate()?;
     let effective_credentials = if normalized.mode == OutboundProxyMode::Custom {
@@ -450,7 +522,8 @@ pub fn configure_outbound_proxy_with_credentials_and_cache_dir(
     let resolved_cache_dir = resolve_ca_bundle_cache_dir(cache_dir);
     let (custom_certs, custom_pem_bytes) = match normalized.custom_ca_cert_path.as_deref() {
         Some(path) => {
-            let loaded = load_custom_ca_pem_file(Path::new(path))?;
+            let loaded =
+                load_custom_ca_pem_file(Path::new(path)).map_err(ProxyConfigError::CustomCa)?;
             (loaded.certs, Some(loaded.raw_pem_bytes))
         }
         None => (Vec::new(), None),
@@ -462,19 +535,28 @@ pub fn configure_outbound_proxy_with_credentials_and_cache_dir(
     let merged_ca_bundle_path = match custom_pem_bytes.as_deref() {
         Some(pem_bytes) => {
             let dir = resolved_cache_dir.as_deref().ok_or_else(|| {
-                "Could not resolve cache directory for merged CA certificate bundle".to_string()
+                ProxyConfigError::CustomCa(
+                    "Could not resolve cache directory for merged CA certificate bundle"
+                        .to_string(),
+                )
             })?;
-            Some(write_merged_ca_bundle_atomic(dir, pem_bytes)?)
+            Some(
+                write_merged_ca_bundle_atomic(dir, pem_bytes)
+                    .map_err(ProxyConfigError::CustomCa)?,
+            )
         }
         None => None,
     };
 
-    let next = Arc::new(build_pool(
-        normalized,
-        effective_credentials,
-        effective_certs,
-        merged_ca_bundle_path,
-    )?);
+    let next = Arc::new(
+        build_pool(
+            normalized,
+            effective_credentials,
+            effective_certs,
+            merged_ca_bundle_path,
+        )
+        .map_err(ProxyConfigError::Proxy)?,
+    );
     shared_pool_slot().store(next);
     if custom_pem_bytes.is_none()
         && let Some(dir) = resolved_cache_dir.as_deref()
@@ -487,15 +569,12 @@ pub fn configure_outbound_proxy_with_credentials_and_cache_dir(
 /// Best-effort rebuilds the shared HTTP pool after macOS/Linux login-shell env hydration completes
 /// so newly discovered shell `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` take effect without disruption.
 pub(crate) fn refresh_after_login_shell_hydration() {
-    let Some(slot) = SHARED_HTTP_POOL.get() else {
-        return;
-    };
-    let current = slot.load();
-    let _ = configure_outbound_proxy_with_credentials_and_cache_dir(
-        current.config.clone(),
-        current.credentials.clone(),
-        None,
-    );
+    let _guard = pool_reconfigure_lock()
+        .lock()
+        .expect("HTTP pool reconfigure lock poisoned");
+    let current = shared_pool_slot().load();
+    let _ =
+        configure_outbound_proxy_locked(current.config.clone(), current.credentials.clone(), None);
 }
 
 /// Returns the initialized lock-free `ArcSwap` slot holding the shared HTTP client pool.
@@ -694,72 +773,4 @@ fn reject_control_chars(field: &str, value: &str) -> Result<(), String> {
 /// Returns the uniform Pamu User-Agent header string.
 fn user_agent() -> &'static str {
     concat!("Pamu/", env!("CARGO_PKG_VERSION"))
-}
-
-/// Typed failure returned by [`get_bounded_bytes`] and [`read_bounded_response`].
-#[derive(Debug, thiserror::Error)]
-pub enum BoundedHttpError {
-    #[error("HTTP request timed out")]
-    Timeout,
-    #[error("HTTP request failed: {0}")]
-    Request(#[source] reqwest::Error),
-    #[error("HTTP status {0}")]
-    HttpStatus(u16),
-    #[error("HTTP response stream failed: {0}")]
-    Stream(#[source] reqwest::Error),
-    #[error("HTTP response exceeded {max_bytes}-byte limit")]
-    TooLarge {
-        declared: Option<u64>,
-        max_bytes: usize,
-    },
-}
-
-/// Reads an HTTP response body into memory while enforcing a strict `max_bytes` upper bound
-/// via both upfront `Content-Length` pre-check and streaming chunk accumulation.
-pub async fn read_bounded_response(
-    mut response: Response,
-    max_bytes: usize,
-) -> Result<Vec<u8>, BoundedHttpError> {
-    if let Some(len) = response.content_length()
-        && len > max_bytes as u64
-    {
-        return Err(BoundedHttpError::TooLarge {
-            declared: Some(len),
-            max_bytes,
-        });
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(BoundedHttpError::Stream)? {
-        if body.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(BoundedHttpError::TooLarge {
-                declared: None,
-                max_bytes,
-            });
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
-}
-
-/// Performs an HTTP GET against `url` under a total `timeout` and strict `max_bytes` body cap.
-pub async fn get_bounded_bytes(
-    client: &Client,
-    url: &str,
-    max_bytes: usize,
-    timeout: Duration,
-) -> Result<Vec<u8>, BoundedHttpError> {
-    tokio::time::timeout(timeout, async {
-        let response = client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(BoundedHttpError::Request)?;
-        if !response.status().is_success() {
-            return Err(BoundedHttpError::HttpStatus(response.status().as_u16()));
-        }
-        read_bounded_response(response, max_bytes).await
-    })
-    .await
-    .map_err(|_| BoundedHttpError::Timeout)?
 }

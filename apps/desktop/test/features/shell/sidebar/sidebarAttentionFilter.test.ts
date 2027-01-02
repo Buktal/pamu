@@ -82,6 +82,7 @@ function makeActivity(
   return {
     runningThreadIds: {},
     pendingApprovalThreadIds: {},
+    pendingSideChatApprovalByThreadId: {},
     unreadOutcomeByThreadId: {},
     ...overrides,
   };
@@ -192,5 +193,29 @@ describe("sidebarAttentionFilter", () => {
 
     expect(countAttentionThreads(groups, activity)).toBe(0);
     expect(filterAttentionWorkspaceGroups(groups, activity)).toEqual([]);
+  });
+
+  test("includes threads with pending side-chat approvals at pending-approval urgency so sidebar matches OS unread badge", () => {
+    const ws1 = makeWorkspace("ws-1", "alpha");
+    const tSideApproval = makeThread("t-side-approval", "ws-1", {
+      updatedAt: 100,
+    });
+    const tRunning = makeThread("t-running", "ws-1", { updatedAt: 500 });
+    const tIdle = makeThread("t-idle", "ws-1", { updatedAt: 900 });
+    const groups: WorkspaceThreadGroup[] = [
+      { workspace: ws1, threads: [tIdle, tRunning, tSideApproval] },
+    ];
+    const activity = makeActivity({
+      runningThreadIds: { "t-running": true },
+      pendingSideChatApprovalByThreadId: { "t-side-approval": true },
+    });
+
+    expect(isThreadAttentionActive(activity, "t-side-approval")).toBe(true);
+    expect(countAttentionThreads(groups, activity)).toBe(2);
+    const filtered = filterAttentionWorkspaceGroups(groups, activity);
+    expect(filtered[0]?.threads.map((thread) => thread.id)).toEqual([
+      "t-side-approval",
+      "t-running",
+    ]);
   });
 });

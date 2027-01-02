@@ -281,6 +281,14 @@ mod nsis_hooks_tests {
             run_pos < data_cleanup_pos,
             "autostart registry cleanup must execute on every non-upgrade full uninstall, not only when DeleteAppData is checked"
         );
+        let managed_skills_cleanup = r#"Delete "$PROFILE\.pamu\data\managed-skills.json""#;
+        let managed_skills_pos = post_uninstall
+            .find(managed_skills_cleanup)
+            .expect("NSIS_HOOK_POSTUNINSTALL must clean managed-skills.json on data cleanup");
+        assert!(
+            managed_skills_pos > data_cleanup_pos,
+            "managed-skills.json deletion must be guarded by $PamuShouldCleanData = 1"
+        );
         assert!(
             !hooks.contains(r#"DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Run""#)
         );

@@ -3093,4 +3093,114 @@ broken.example.com
             PullRequestError::NotFound
         ));
     }
+
+    /// Verifies GitLab cross-repo fork and unknown-project MRs refuse `refs/heads/<head_branch>`
+    /// checkout fallback while confirmed same-project MRs (`source_project_id == target_project_id`)
+    /// allow fallback, and verifies shared host `:port` splitting handles IPv4, domains, and IPv6.
+    #[test]
+    fn gitlab_checkout_fallback_blocks_cross_repo_forks_and_unknown_projects() {
+        use super::super::checkout::can_fallback_to_head_branch;
+        use super::super::gitlab::mr_parse::{build_gitlab_snapshot, parse_gitlab_mr_detail_json};
+        use crate::git_delivery::split_host_port;
+
+        let same_project_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 12,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/12",
+                "title": "Same project MR",
+                "state": "opened",
+                "source_branch": "feat/same-repo",
+                "target_branch": "main",
+                "source_project_id": 100,
+                "target_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(same_project_mr.is_same_project());
+        let same_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &same_project_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert_eq!(same_snap.head_owner.as_deref(), Some("team"));
+        assert!(can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &same_snap,
+        ));
+
+        // Cross-repo fork MR (source_project_id != target_project_id, even under same group).
+        let fork_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 13,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/13",
+                "title": "Cross-repo fork MR",
+                "state": "opened",
+                "source_branch": "main",
+                "target_branch": "main",
+                "source_project_id": 200,
+                "target_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(!fork_mr.is_same_project());
+        let fork_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &fork_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert_eq!(fork_snap.head_owner, None);
+        assert!(!can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &fork_snap,
+        ));
+
+        // Unknown project IDs must fail closed on GitLab fallback.
+        let unknown_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 14,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/14",
+                "title": "Missing target_project_id MR",
+                "state": "opened",
+                "source_branch": "feat/unknown",
+                "target_branch": "main",
+                "source_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(!unknown_mr.is_same_project());
+        let unknown_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &unknown_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert!(!can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &unknown_snap,
+        ));
+
+        // Shared host `:port` splitter handles standard hosts, ports, IPv6, and malformed brackets.
+        assert_eq!(
+            split_host_port("gitlab.local:8443"),
+            ("gitlab.local", Some("8443"))
+        );
+        assert_eq!(split_host_port("github.com"), ("github.com", None));
+        assert_eq!(split_host_port("[::1]:8443"), ("::1", Some("8443")));
+        assert_eq!(split_host_port("[::1]"), ("::1", None));
+        assert_eq!(split_host_port("[::1"), ("", None));
+    }
 }

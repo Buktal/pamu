@@ -593,7 +593,7 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
             .unwrap();
 
     assert!(matches!(
-        runtime.probe_instance("claude").await.unwrap(),
+        runtime.probe_instance("claude", false).await.unwrap(),
         ProviderStatus::Available { .. }
     ));
     let catalog = runtime
@@ -604,7 +604,7 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
     assert_eq!(adapter.catalog_probe_count(), 1);
 
     assert!(matches!(
-        runtime.probe_instance("missing-instance").await,
+        runtime.probe_instance("missing-instance", false).await,
         Err(RuntimeError::Core(
             pamu_agent_runtime::RuntimeCoreError::ProviderInstanceNotFound(id),
         )) if id == "missing-instance"

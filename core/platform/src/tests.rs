@@ -561,7 +561,7 @@ mod http {
         .validate()
         .unwrap_err();
         assert!(
-            !cred_err.contains("secret") && !cred_err.contains(cred_url),
+            !cred_err.as_str().contains("secret") && !cred_err.as_str().contains(cred_url),
             "credential proxy error leaked raw input: {cred_err}"
         );
 
@@ -575,7 +575,8 @@ mod http {
         .validate()
         .unwrap_err();
         assert!(
-            !user_only_err.contains("tok_only") && !user_only_err.contains(user_only_url),
+            !user_only_err.as_str().contains("tok_only")
+                && !user_only_err.as_str().contains(user_only_url),
             "username-only proxy error leaked raw input: {user_only_err}"
         );
 
@@ -590,7 +591,7 @@ mod http {
         .validate()
         .unwrap_err();
         assert!(
-            !bad_err.contains("secret_leak_999") && !bad_err.contains(bad_url),
+            !bad_err.as_str().contains("secret_leak_999") && !bad_err.as_str().contains(bad_url),
             "parse error leaked raw customUrl: {bad_err}"
         );
 
@@ -610,6 +611,30 @@ mod http {
                 .is_err()
             );
         }
+    }
+
+    /// Verifies `ProxyConfigError` distinguishes proxy validation errors from custom CA errors.
+    #[test]
+    fn classifies_proxy_vs_custom_ca_config_errors_explicitly() {
+        let proxy_err = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("ftp://127.0.0.1:21".into()),
+            no_proxy: None,
+            custom_ca_cert_path: None,
+        }
+        .validate()
+        .unwrap_err();
+        assert!(matches!(proxy_err, crate::http::ProxyConfigError::Proxy(_)));
+
+        let ca_err = OutboundProxyConfig {
+            mode: OutboundProxyMode::System,
+            custom_url: None,
+            no_proxy: None,
+            custom_ca_cert_path: Some("relative/ca.pem".into()),
+        }
+        .validate()
+        .unwrap_err();
+        assert!(matches!(ca_err, crate::http::ProxyConfigError::CustomCa(_)));
     }
 
     /// Verifies child process environment variable overrides for system, direct, and custom proxy modes.
@@ -1738,14 +1763,14 @@ w7iyKU0=\n\
             custom_ca_cert_path: Some(corrupt_path.to_string_lossy().into_owned()),
             ..OutboundProxyConfig::default()
         };
-        assert!(
+        assert!(matches!(
             configure_outbound_proxy_with_credentials_and_cache_dir(
                 corrupt_cfg,
                 None,
                 Some(&cache_dir)
-            )
-            .is_err()
-        );
+            ),
+            Err(crate::http::ProxyConfigError::CustomCa(_))
+        ));
         assert_eq!(current_outbound_proxy(), valid_cfg);
         assert_eq!(current_merged_ca_bundle_path(), Some(merged_path.clone()));
         assert!(merged_path.is_file());
@@ -2090,5 +2115,87 @@ w7iyKU0=\n\
             )));
         }
         install_login_shell_env(LoginShellEnvSnapshot::default());
+    }
+
+    /// Verifies shared SSRF IP helpers classify private, loopback, link-local, documentation,
+    /// cloud-metadata, and IPv6 transition prefixes (`RFC 2765`, `NAT64`, `6to4`, `Teredo`).
+    #[test]
+    fn ssrf_ip_helpers_classify_strict_and_local_friendly_policies_including_ipv6_transitions() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        use crate::http::{is_blocked_ssrf_ip, is_blocked_ssrf_ip_allowing_local};
+
+        // Always blocked in both strict and local-friendly modes (unspecified, link-local, IMDS, transition encodings).
+        let always_blocked: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+            IpAddr::V4(Ipv4Addr::new(168, 63, 129, 16)),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1)),
+            IpAddr::V6(Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)),
+            // IPv4-mapped IMDS (`::ffff:169.254.169.254`).
+            IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0xa9fe, 0xa9fe)),
+            // IPv4-compatible IMDS (`::169.254.169.254`).
+            IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0xa9fe, 0xa9fe)),
+            // RFC 2765 IPv4-translated IMDS (`::ffff:0:169.254.169.254`).
+            IpAddr::V6(Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, 0xa9fe, 0xa9fe)),
+            // RFC 6052 well-known NAT64 IMDS (`64:ff9b::169.254.169.254`).
+            IpAddr::V6(Ipv6Addr::new(0x0064, 0xff9b, 0, 0, 0, 0, 0xa9fe, 0xa9fe)),
+            // RFC 8215 local-use NAT64 (`64:ff9b:1::1`).
+            IpAddr::V6(Ipv6Addr::new(0x0064, 0xff9b, 0x0001, 0, 0, 0, 0, 1)),
+            // 6to4 embedding IMDS (`2002:a9fe:a9fe::1`).
+            IpAddr::V6(Ipv6Addr::new(0x2002, 0xa9fe, 0xa9fe, 0, 0, 0, 0, 1)),
+            // Teredo embedding inverted IMDS client (`!0xa9fea9fe = 0x56015601`).
+            IpAddr::V6(Ipv6Addr::new(
+                0x2001, 0x0000, 0x4136, 0xe378, 0x8000, 0x63bf, 0x5601, 0x5601,
+            )),
+        ];
+        for ip in always_blocked {
+            assert!(is_blocked_ssrf_ip(*ip), "strict must block {ip}");
+            assert!(
+                is_blocked_ssrf_ip_allowing_local(*ip),
+                "local-friendly must block {ip}"
+            );
+        }
+
+        // Blocked in strict mode, allowed in local-friendly API mode (loopback & RFC 1918/ULA LAN).
+        let local_only: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 1)),
+            // 6to4 embedding RFC 1918 (`2002:0a00:0001::1`).
+            IpAddr::V6(Ipv6Addr::new(0x2002, 0x0a00, 0x0001, 0, 0, 0, 0, 1)),
+        ];
+        for ip in local_only {
+            assert!(is_blocked_ssrf_ip(*ip), "strict must block local IP {ip}");
+            assert!(
+                !is_blocked_ssrf_ip_allowing_local(*ip),
+                "local-friendly must allow local IP {ip}"
+            );
+        }
+
+        // Documentation prefixes blocked in strict mode.
+        assert!(is_blocked_ssrf_ip(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
+        assert!(is_blocked_ssrf_ip(IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0x0db8, 0, 0, 0, 0, 0, 1
+        ))));
+
+        // Public internet addresses allowed in both modes.
+        let public: &[IpAddr] = &[
+            IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(140, 82, 121, 4)),
+            IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111)),
+        ];
+        for ip in public {
+            assert!(!is_blocked_ssrf_ip(*ip), "strict must allow public {ip}");
+            assert!(
+                !is_blocked_ssrf_ip_allowing_local(*ip),
+                "local-friendly must allow public {ip}"
+            );
+        }
     }
 }

@@ -88,16 +88,15 @@ pub(crate) async fn run_list_catalog(
         true,
     ) {
         let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
-            &endpoint,
-            &launch.runtime.secret_values,
-        )
-        .await
-        .map_err(|err| err.into_provider_error())?;
         let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&launch.spec)
             .map(|cfg| cfg.custom_models.clone())
             .unwrap_or_default();
-        pamu_adapter_support::models::merge_custom_models(&mut models, &custom_models);
+        let models = pamu_adapter_support::auth::probe_api_endpoint_models_with_custom(
+            &endpoint,
+            &launch.runtime.secret_values,
+            &custom_models,
+        )
+        .await?;
         return Ok(ProviderCatalog {
             models,
             slash_commands: parse_commands(None),

@@ -455,7 +455,7 @@ describe("Sidebar Pending / Unread filter pill & expanded group rendering", () =
 });
 
 describe("SidebarThreadRow multi-select presentation and SidebarBatchActionBar", () => {
-  test("highlights multi-selected rows with semantic primary-surface tokens and aria-selected", async () => {
+  test("highlights multi-selected rows with semantic primary-surface tokens and aria-pressed", async () => {
     const thread = makeThread("t-sel", "ws-1", { title: "Selected chat" });
     const html = await renderWithProviders(
       "en-US",
@@ -474,9 +474,47 @@ describe("SidebarThreadRow multi-select presentation and SidebarBatchActionBar",
       }),
     );
     expect(html).toContain('data-multi-selected="true"');
-    expect(html).toContain('aria-selected="true"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain("aria-selected=");
     expect(html).toContain("bg-primary-surface");
     expect(html).not.toContain('data-testid="sidebar-thread-hover-archive"');
+
+    const unselectedInMultiModeHtml = await renderWithProviders(
+      "en-US",
+      createElement(SidebarThreadRow, {
+        thread,
+        isSelected: false,
+        isMultiSelected: false,
+        isMultiSelectMode: true,
+        locale: "en-US",
+        nowMs: 3000,
+        onSelect: () => {},
+        onRename: async () => true,
+        onTogglePin: async () => {},
+        onArchive: async () => {},
+        onRequestDelete: () => {},
+      }),
+    );
+    expect(unselectedInMultiModeHtml).toContain('aria-pressed="false"');
+
+    const normalModeHtml = await renderWithProviders(
+      "en-US",
+      createElement(SidebarThreadRow, {
+        thread,
+        isSelected: true,
+        isMultiSelected: false,
+        isMultiSelectMode: false,
+        locale: "en-US",
+        nowMs: 3000,
+        onSelect: () => {},
+        onRename: async () => true,
+        onTogglePin: async () => {},
+        onArchive: async () => {},
+        onRequestDelete: () => {},
+      }),
+    );
+    expect(normalModeHtml).not.toContain("aria-pressed=");
+    expect(normalModeHtml).not.toContain("aria-selected=");
   });
 
   test("renders floating batch action bar with bilingual copy, dynamic Pin/Unpin, disabled guards, and callbacks", async () => {

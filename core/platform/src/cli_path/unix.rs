@@ -280,7 +280,7 @@ fn live_unix_context(
     let appimage = env::var_os("APPIMAGE");
     let target =
         resolve_unix_target_executable(current_exe, appimage.as_deref(), cfg!(target_os = "linux"));
-    let path_dirs = env::var_os("PATH")
+    let path_dirs = crate::login_shell_env::effective_path_env()
         .map(|raw| env::split_paths(&raw).collect())
         .unwrap_or_default();
     let shell_env = env::var("SHELL").ok();

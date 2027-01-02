@@ -446,7 +446,10 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
           />
         </div>
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div
+          data-testid="workspace-changes-toolbar-actions"
+          className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1"
+        >
           {showTestFilterToggle && (
             <Tooltip>
               <TooltipTrigger

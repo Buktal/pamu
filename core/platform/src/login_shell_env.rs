@@ -455,7 +455,8 @@ pub async fn hydrate_login_shell_env() -> Option<LoginShellEnvSnapshot> {
     )
     .await?;
     if !snapshot.is_empty() {
-        install_login_shell_env(snapshot.clone());
+        let to_install = snapshot.clone();
+        let _ = tokio::task::spawn_blocking(move || install_login_shell_env(to_install)).await;
     }
     Some(snapshot)
 }

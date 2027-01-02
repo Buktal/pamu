@@ -146,7 +146,6 @@ export function HighQuotaSwitchHint({
     return (
       <Pressable
         type="button"
-        role="status"
         data-testid="model-picker-high-quota-hint"
         onClick={onSwitchClick}
         className={cn(

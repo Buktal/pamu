@@ -172,14 +172,18 @@ impl UsageCoordinator {
             .await
     }
 
-    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown-gated pricing refresh if needed.
+    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown-gated pricing
+    /// refresh only when at least one non-loopback record remained unpriced (`Unknown`).
     pub async fn get_usage_dashboard(
         self: &Arc<Self>,
         query: UsageDashboardQuery,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let snapshot = self.get_usage_dashboard_at(query, now_ms).await?;
-        self.maybe_spawn_query_pricing_refresh(now_ms);
+        let (snapshot, saw_refreshable_unknown) =
+            self.get_usage_dashboard_at_inner(query, now_ms).await?;
+        if saw_refreshable_unknown {
+            self.maybe_spawn_query_pricing_refresh(now_ms);
+        }
         Ok(snapshot)
     }
 
@@ -189,20 +193,33 @@ impl UsageCoordinator {
         query: UsageDashboardQuery,
         now_ms: i64,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
+        let (snapshot, _) = self.get_usage_dashboard_at_inner(query, now_ms).await?;
+        Ok(snapshot)
+    }
+
+    /// Executes the dashboard query and reports whether any non-loopback record resolved as `Unknown`.
+    async fn get_usage_dashboard_at_inner(
+        &self,
+        query: UsageDashboardQuery,
+        now_ms: i64,
+    ) -> Result<(UsageDashboardSnapshot, bool), RuntimeError> {
         let pricing = self.pricing_resolver();
+        let pricing_for_query = Arc::clone(&pricing);
         let pricing_status = self.pricing_status.read().expect("lock poisoned").clone();
         let usage_policy = self.usage_policy;
-        self.store
+        let snapshot = self
+            .store
             .read(move |store| {
                 store.query_usage_dashboard(
                     &query,
                     now_ms,
                     usage_policy,
-                    pricing.as_ref(),
+                    pricing_for_query.as_ref(),
                     pricing_status,
                 )
             })
-            .await
+            .await?;
+        Ok((snapshot, pricing.saw_refreshable_unknown()))
     }
 
     /// Queries cumulative token, cache-hit, and three-state cost metrics for a single active thread.

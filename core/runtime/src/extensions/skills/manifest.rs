@@ -134,7 +134,14 @@ impl ManagedSkillsManifest {
     }
 }
 
+/// Minimal version-only header probed before typed decoding to enforce ADR 0003 forward rejection.
+#[derive(Deserialize)]
+struct ManifestVersionHeader {
+    version: u64,
+}
+
 /// Loads `managed-skills.json` if present, returning an empty v1 manifest when missing or unreadable.
+/// Used strictly by read-only discovery so higher-version manifests are never overwritten.
 pub(crate) fn load_managed_skills_manifest(path: &Path) -> ManagedSkillsManifest {
     match read_bounded_regular_file(path, MAX_MANAGED_SKILLS_MANIFEST_BYTES) {
         Ok(bytes) => match serde_json::from_slice::<ManagedSkillsManifest>(&bytes) {
@@ -150,6 +157,53 @@ pub(crate) fn load_managed_skills_manifest(path: &Path) -> ManagedSkillsManifest
             ManagedSkillsManifest::default()
         }
         Err(_) => ManagedSkillsManifest::default(),
+    }
+}
+
+/// Loads `managed-skills.json` before a mutating skill operation, strictly rejecting any higher
+/// schema version (`version > MANAGED_SKILLS_MANIFEST_VERSION`) without overwriting the file (ADR 0003).
+pub(crate) fn load_managed_skills_manifest_for_write(
+    path: &Path,
+) -> Result<ManagedSkillsManifest, ExtensionsError> {
+    let bytes = match read_bounded_regular_file(path, MAX_MANAGED_SKILLS_MANIFEST_BYTES) {
+        Ok(bytes) => bytes,
+        Err(BoundedFileReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ManagedSkillsManifest::default());
+        }
+        Err(BoundedFileReadError::NotRegularFile) => {
+            return Err(ExtensionsError::SkillUnsafePath(
+                "Managed skills manifest must be a regular non-symlink file".into(),
+            ));
+        }
+        Err(BoundedFileReadError::TooLarge) => {
+            return Err(ExtensionsError::InvalidConfig(
+                "Managed skills manifest exceeds the 2 MiB size limit".into(),
+            ));
+        }
+        Err(BoundedFileReadError::Io(err)) => {
+            return Err(ExtensionsError::InvalidConfig(format!(
+                "Cannot read managed skills manifest: {err}"
+            )));
+        }
+    };
+
+    if let Ok(header) = serde_json::from_slice::<ManifestVersionHeader>(&bytes)
+        && header.version > u64::from(MANAGED_SKILLS_MANIFEST_VERSION)
+    {
+        return Err(ExtensionsError::InvalidConfig(format!(
+            "Managed skills manifest version {} is newer than supported version {}; upgrade Pamu before modifying managed skills",
+            header.version, MANAGED_SKILLS_MANIFEST_VERSION
+        )));
+    }
+
+    match serde_json::from_slice::<ManagedSkillsManifest>(&bytes) {
+        Ok(mut manifest) if manifest.version == MANAGED_SKILLS_MANIFEST_VERSION => {
+            if manifest.records.len() > MAX_MANAGED_SKILL_RECORDS {
+                manifest.records.truncate(MAX_MANAGED_SKILL_RECORDS);
+            }
+            Ok(manifest)
+        }
+        _ => Ok(ManagedSkillsManifest::default()),
     }
 }
 

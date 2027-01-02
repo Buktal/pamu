@@ -133,6 +133,7 @@ Var PamuShouldCleanData
     Delete "$PROFILE\.pamu\data\settings.json"
     Delete "$PROFILE\.pamu\data\settings.json.backup-*"
     Delete "$PROFILE\.pamu\data\settings.json.corrupt-*"
+    Delete "$PROFILE\.pamu\data\managed-skills.json"
     !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\backups"
     !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\attachments"
     !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\cache"
