@@ -181,6 +181,14 @@ export const threadsLocale = defineLocaleBundle({
       approvalReasonLabel: "说明",
       approvalDetailsShow: "查看原始参数",
       approvalOpenExternalLink: "打开链接",
+      urlElicitationCardTitle: "需要外部确认",
+      urlElicitationStepBeforeOpen:
+        "第 1 步：核对目标域名并打开链接；第 2 步：完成后返回确认。",
+      urlElicitationStepAfterOpen:
+        "链接已打开，完成浏览器中的操作后可按 1 或点击确认继续。",
+      urlElicitationAlreadyCompletedHint: "若已在浏览器中完成，可直接点击确认",
+      urlElicitationConfirmAction: "确认继续",
+      urlElicitationDeclineAction: "拒绝",
       approvalRedactedFieldsNotice: "已脱敏隐藏 {{count}} 个敏感入参字段",
       approvalAlwaysAllowRule: "在此工作区始终允许",
       approvalNeverAllowRule: "在此工作区永不允许",
@@ -569,6 +577,15 @@ export const threadsLocale = defineLocaleBundle({
       approvalReasonLabel: "Reason",
       approvalDetailsShow: "Show raw details",
       approvalOpenExternalLink: "Open link",
+      urlElicitationCardTitle: "External confirmation required",
+      urlElicitationStepBeforeOpen:
+        "Step 1: Verify the destination and open the link. Step 2: Return here to confirm.",
+      urlElicitationStepAfterOpen:
+        "Link opened. After finishing in your browser, press 1 or click Confirm to continue.",
+      urlElicitationAlreadyCompletedHint:
+        "Already done in browser? Click to confirm directly",
+      urlElicitationConfirmAction: "Confirm",
+      urlElicitationDeclineAction: "Decline",
       approvalRedactedFieldsNotice: "{{count}} sensitive input field(s) hidden",
       approvalAlwaysAllowRule: "Always allow in workspace",
       approvalNeverAllowRule: "Never allow in workspace",

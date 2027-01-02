@@ -3,7 +3,7 @@
  * duplicate-click guards, stale-error detection, and Escape-to-stop gating.
  */
 import { describe, expect, test } from "bun:test";
-import type { Question } from "@pamu/contracts";
+import type { InteractionReply, Question } from "@pamu/contracts";
 import { CommandFailure } from "@/agent/errors";
 import {
   areAllQuestionsAnswered,
@@ -26,6 +26,10 @@ import {
   validateQuestionDraft,
 } from "@/features/threads/interactions/interactionModel";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import {
+  isUrlElicitationConfirmOption,
+  summarizeUrlElicitationRequest,
+} from "@/features/threads/interactions/urlElicitationModel";
 import {
   isTurnNotActiveError,
   shouldEscapeTriggerStop,
@@ -550,6 +554,562 @@ describe("InteractionDock compact layout", () => {
     expect(html).toContain('data-testid="approval-open-url-button"');
     expect(html).toContain('data-testid="approval-redacted-fields-notice"');
     expect(html).toContain("2");
+  });
+
+  test("renders 3-line URL elicitation message, parsed host, and full URL without expanding raw details", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { InteractionDock } = await import(
+      "@/features/threads/interactions/InteractionDock"
+    );
+
+    const prevLang = i18n.language;
+    await i18n.changeLanguage("en-US");
+    try {
+      const url = "https://github.com/login/device?user_code=ABCD-1234";
+      const req = {
+        id: "req-elicit-multiline-1",
+        turnId: "turn-2",
+        kind: "approval" as const,
+        title: "MCP confirmation (github)",
+        detail: [
+          "Line 1: Sign in to your GitHub account.",
+          "Line 2: Enter verification code ABCD-1234.",
+          "Line 3: Return here and confirm access.",
+          url,
+        ].join("\n"),
+        url,
+        redactedFieldCount: 0,
+        options: [
+          {
+            id: "accept",
+            label: "Allow",
+            description: null,
+            kind: "allowOnce" as const,
+          },
+          {
+            id: "decline",
+            label: "Decline",
+            description: null,
+            kind: "denyOnce" as const,
+          },
+        ],
+      };
+
+      const html = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(InteractionDock, {
+            threadId: "thread-elicit-multiline",
+            requests: [req],
+            snapshotHydrated: true,
+          }),
+        ),
+      );
+
+      expect(html).toContain("External confirmation required");
+      expect(html).toContain("github");
+      expect(html).toContain("Line 1: Sign in to your GitHub account.");
+      expect(html).toContain("Line 2: Enter verification code ABCD-1234.");
+      expect(html).toContain("Line 3: Return here and confirm access.");
+      expect(html).toContain('data-testid="url-elicitation-host"');
+      expect(html).toContain("https://github.com");
+      expect(html).toContain('data-testid="url-elicitation-url"');
+      expect(html).toContain(url.replace("&", "&amp;"));
+      expect(html).toContain('data-testid="approval-open-url-button"');
+      expect(html).not.toContain("Tool approval required");
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+
+  test("localizes URL elicitation header and action labels in Chinese locale", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { InteractionDock } = await import(
+      "@/features/threads/interactions/InteractionDock"
+    );
+
+    const prevLang = i18n.language;
+    await i18n.changeLanguage("zh-CN");
+    try {
+      const req = {
+        id: "req-elicit-zh-1",
+        turnId: "turn-3",
+        kind: "approval" as const,
+        title: "MCP confirmation (linear)",
+        detail: "请在浏览器中完成授权\nhttps://linear.app/oauth/authorize",
+        url: "https://linear.app/oauth/authorize",
+        redactedFieldCount: 0,
+        options: [
+          {
+            id: "accept",
+            label: "Allow",
+            description: null,
+            kind: "allowOnce" as const,
+          },
+          {
+            id: "decline",
+            label: "Decline",
+            description: null,
+            kind: "denyOnce" as const,
+          },
+        ],
+      };
+
+      const html = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(InteractionDock, {
+            threadId: "thread-elicit-zh",
+            requests: [req],
+            snapshotHydrated: true,
+          }),
+        ),
+      );
+
+      expect(html).toContain("需要外部确认");
+      expect(html).toContain("linear");
+      expect(html).toContain("打开链接");
+      expect(html).toContain("确认继续");
+      expect(html).toContain("拒绝");
+      expect(html).not.toContain("需要工具审批");
+      expect(html).not.toContain("Tool approval required");
+      expect(html).not.toContain(">Allow<");
+      expect(html).not.toContain(">Decline<");
+    } finally {
+      await i18n.changeLanguage(prevLang);
+    }
+  });
+});
+
+describe("URL elicitation summary and two-step key-1 guard", () => {
+  test("preserves multi-line messages while stripping only a trailing duplicate URL line", () => {
+    const url = "https://auth.example.com:8443/device?code=99";
+    const summary = summarizeUrlElicitationRequest(
+      `Step 1\nStep 2\nStep 3\n${url}`,
+      url,
+    );
+    expect(summary.host).toBe("auth.example.com:8443");
+    expect(summary.origin).toBe("https://auth.example.com:8443");
+    expect(summary.url).toBe(url);
+    expect(summary.message).toBe("Step 1\nStep 2\nStep 3");
+
+    const urlOnly = summarizeUrlElicitationRequest(url, url);
+    expect(urlOnly.message).toBeNull();
+    expect(urlOnly.rawDetail).toBe(url);
+
+    expect(
+      isUrlElicitationConfirmOption({
+        id: "accept",
+        label: "Allow",
+        description: null,
+        kind: "allowOnce",
+      }),
+    ).toBe(true);
+    expect(
+      isUrlElicitationConfirmOption({
+        id: "decline",
+        label: "Decline",
+        description: null,
+        kind: "denyOnce",
+      }),
+    ).toBe(false);
+  });
+
+  test("blocks key 1 before opening the URL, unlocks key 1 after opening, and keeps Escape and direct click working", async () => {
+    const { act, createElement } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { ApprovalInteractionCard } = await import(
+      "@/features/threads/interactions/ApprovalInteractionCard"
+    );
+    const { installTestTransports } = await import(
+      "#test/support/transportHarness"
+    );
+
+    interface MiniElement {
+      nodeType: number;
+      tagName: string;
+      nodeName: string;
+      ownerDocument: MiniDocument;
+      parentNode: MiniElement | null;
+      childNodes: MiniElement[];
+      attrs: Map<string, string>;
+      textContent: string;
+      style: Record<string, string>;
+      firstChild: MiniElement | null;
+      lastChild: MiniElement | null;
+      focusedCount: number;
+      setAttribute: (name: string, value: string) => void;
+      removeAttribute: (name: string) => void;
+      getAttribute: (name: string) => string | null;
+      appendChild: (child: MiniElement) => MiniElement;
+      removeChild: (child: MiniElement) => MiniElement;
+      insertBefore: (
+        child: MiniElement,
+        ref: MiniElement | null,
+      ) => MiniElement;
+      addEventListener: () => void;
+      removeEventListener: () => void;
+      focus: () => void;
+      closest: (selector: string) => MiniElement | null;
+    }
+
+    interface MiniDocument {
+      nodeType: number;
+      defaultView: null;
+      body: MiniElement;
+      activeElement: MiniElement | null;
+      createElement: (tag: string) => MiniElement;
+      createElementNS: (_ns: string, tag: string) => MiniElement;
+      createTextNode: (text: string) => MiniElement;
+      addEventListener: () => void;
+      removeEventListener: () => void;
+    }
+
+    const FakeHTMLElement = class {};
+
+    const createMiniEl = (tag: string, doc: MiniDocument): MiniElement => {
+      const el: MiniElement = Object.assign(
+        Object.create(FakeHTMLElement.prototype) as MiniElement,
+        {
+          nodeType: tag === "#text" ? 3 : 1,
+          tagName: tag.toUpperCase(),
+          nodeName: tag.toUpperCase(),
+          ownerDocument: doc,
+          parentNode: null as MiniElement | null,
+          childNodes: [] as MiniElement[],
+          attrs: new Map<string, string>(),
+          textContent: "",
+          style: {},
+          get firstChild() {
+            return this.childNodes[0] ?? null;
+          },
+          get lastChild() {
+            return this.childNodes[this.childNodes.length - 1] ?? null;
+          },
+          focusedCount: 0,
+          setAttribute(name: string, value: string) {
+            this.attrs.set(name, String(value));
+          },
+          removeAttribute(name: string) {
+            this.attrs.delete(name);
+          },
+          getAttribute(name: string) {
+            return this.attrs.get(name) ?? null;
+          },
+          appendChild(child: MiniElement) {
+            child.parentNode = this;
+            this.childNodes.push(child);
+            return child;
+          },
+          removeChild(child: MiniElement) {
+            const idx = this.childNodes.indexOf(child);
+            if (idx >= 0) this.childNodes.splice(idx, 1);
+            child.parentNode = null;
+            return child;
+          },
+          insertBefore(child: MiniElement, ref: MiniElement | null) {
+            child.parentNode = this;
+            const idx = ref ? this.childNodes.indexOf(ref) : -1;
+            if (idx >= 0) {
+              this.childNodes.splice(idx, 0, child);
+            } else {
+              this.childNodes.push(child);
+            }
+            return child;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+          focus() {
+            this.focusedCount += 1;
+            doc.activeElement = this;
+          },
+          closest(selector: string) {
+            let cursor: MiniElement | null = this;
+            while (cursor) {
+              if (
+                selector === '[data-approval-options="true"]' &&
+                cursor.getAttribute("data-approval-options") === "true"
+              ) {
+                return cursor;
+              }
+              cursor = cursor.parentNode;
+            }
+            return null;
+          },
+        },
+      );
+      return el;
+    };
+
+    const findElement = (
+      rootNode: MiniElement,
+      predicate: (node: MiniElement) => boolean,
+    ): MiniElement | null => {
+      if (predicate(rootNode)) return rootNode;
+      for (const child of rootNode.childNodes) {
+        const hit = findElement(child, predicate);
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    const getReactProps = (node: MiniElement): Record<string, unknown> => {
+      const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+      if (!key) return {};
+      return (
+        ((node as unknown as Record<string, unknown>)[key] as Record<
+          string,
+          unknown
+        >) ?? {}
+      );
+    };
+
+    const miniDoc: MiniDocument = {
+      nodeType: 9,
+      defaultView: null,
+      body: null as unknown as MiniElement,
+      activeElement: null,
+      createElement(tag: string) {
+        return createMiniEl(tag, miniDoc);
+      },
+      createElementNS(_ns: string, tag: string) {
+        return createMiniEl(tag, miniDoc);
+      },
+      createTextNode(text: string) {
+        const node = createMiniEl("#text", miniDoc);
+        node.textContent = text;
+        return node;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    miniDoc.body = createMiniEl("body", miniDoc);
+    const container = createMiniEl("div", miniDoc);
+    miniDoc.body.appendChild(container);
+
+    const originalDocumentDesc = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document",
+    );
+    const originalWindowDesc = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    const originalHTMLElementDesc = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "HTMLElement",
+    );
+    const originalActEnv = (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT;
+    const openedUrls: string[] = [];
+    const replies: InteractionReply[] = [];
+    const restoreTransports = installTestTransports({
+      shell: {
+        openExternalUrl: async (url: string) => {
+          openedUrls.push(url);
+        },
+      },
+    });
+
+    Object.defineProperty(globalThis, "HTMLElement", {
+      value: FakeHTMLElement,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: miniDoc,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        document: miniDoc,
+        event: undefined,
+        HTMLElement: FakeHTMLElement,
+        HTMLIFrameElement: class {},
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const root = createRoot(container as unknown as HTMLElement);
+    try {
+      const req = {
+        id: "req-elicit-guard-1",
+        turnId: "turn-4",
+        kind: "approval" as const,
+        title: "MCP confirmation (github)",
+        detail: "Verify login\nhttps://github.com/login/device",
+        url: "https://github.com/login/device",
+        redactedFieldCount: 0,
+        options: [
+          {
+            id: "accept",
+            label: "Allow",
+            description: null,
+            kind: "allowOnce" as const,
+          },
+          {
+            id: "decline",
+            label: "Decline",
+            description: null,
+            kind: "denyOnce" as const,
+          },
+        ],
+      };
+
+      await act(async () => {
+        root.render(
+          createElement(
+            I18nextProvider,
+            { i18n },
+            createElement(ApprovalInteractionCard, {
+              request: req,
+              queueCount: 1,
+              submitting: false,
+              errorMessage: null,
+              onRespond: (reply) => {
+                replies.push(reply);
+              },
+            }),
+          ),
+        );
+      });
+
+      const section = findElement(container, (el) => el.tagName === "SECTION");
+      const openButton = findElement(
+        container,
+        (el) => el.getAttribute("data-testid") === "approval-open-url-button",
+      );
+      const acceptButton = findElement(
+        container,
+        (el) => el.getAttribute("data-option-id") === "accept",
+      );
+      expect(section).not.toBeNull();
+      expect(openButton).not.toBeNull();
+      expect(acceptButton).not.toBeNull();
+      expect(section?.getAttribute("data-url-elicitation-opened")).toBe(
+        "false",
+      );
+
+      // Key "1" before opening the URL must NOT submit "accept".
+      const sectionKeyDownBefore = getReactProps(section as MiniElement)
+        .onKeyDown as (event: unknown) => void;
+      await act(async () => {
+        sectionKeyDownBefore({
+          key: "1",
+          shiftKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          target: section,
+          nativeEvent: { isComposing: false, keyCode: 49 },
+          preventDefault() {},
+          stopPropagation() {},
+        });
+      });
+      expect(replies).toEqual([]);
+      expect(openButton?.focusedCount).toBeGreaterThanOrEqual(1);
+
+      // Escape before opening must still dismiss immediately.
+      await act(async () => {
+        sectionKeyDownBefore({
+          key: "Escape",
+          shiftKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          target: section,
+          nativeEvent: { isComposing: false, keyCode: 27 },
+          preventDefault() {},
+          stopPropagation() {},
+        });
+      });
+      expect(replies).toEqual([{ type: "dismiss" }]);
+      replies.length = 0;
+
+      // Direct click on confirm before opening still submits verbatim optionId "accept".
+      const acceptClickBefore = getReactProps(acceptButton as MiniElement)
+        .onClick as () => void;
+      await act(async () => {
+        acceptClickBefore();
+      });
+      expect(replies).toEqual([{ type: "choose", optionId: "accept" }]);
+      replies.length = 0;
+
+      // Activating approval-open-url-button opens the URL, updates post-open state, and unlocks key "1".
+      const openClick = getReactProps(openButton as MiniElement)
+        .onClick as () => void;
+      await act(async () => {
+        openClick();
+      });
+      expect(openedUrls).toEqual(["https://github.com/login/device"]);
+      expect(section?.getAttribute("data-url-elicitation-opened")).toBe("true");
+
+      const sectionKeyDownAfter = getReactProps(section as MiniElement)
+        .onKeyDown as (event: unknown) => void;
+      await act(async () => {
+        sectionKeyDownAfter({
+          key: "1",
+          shiftKey: false,
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          target: section,
+          nativeEvent: { isComposing: false, keyCode: 49 },
+          preventDefault() {},
+          stopPropagation() {},
+        });
+      });
+      expect(replies).toEqual([{ type: "choose", optionId: "accept" }]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      restoreTransports();
+      if (originalDocumentDesc === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", originalDocumentDesc);
+      }
+      if (originalWindowDesc === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", originalWindowDesc);
+      }
+      if (originalHTMLElementDesc === undefined) {
+        Reflect.deleteProperty(globalThis, "HTMLElement");
+      } else {
+        Object.defineProperty(
+          globalThis,
+          "HTMLElement",
+          originalHTMLElementDesc,
+        );
+      }
+      if (originalActEnv === undefined) {
+        Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+      } else {
+        (
+          globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+        ).IS_REACT_ACT_ENVIRONMENT = originalActEnv;
+      }
+    }
   });
 });
 
