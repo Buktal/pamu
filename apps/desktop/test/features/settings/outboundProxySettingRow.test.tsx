@@ -234,6 +234,7 @@ describe("OutboundProxySettingRow controller & credential URL parsing", () => {
           noProxy: null,
           username: null,
           passwordSecretRef: null,
+          customCaCertPath: null,
         },
       },
     });

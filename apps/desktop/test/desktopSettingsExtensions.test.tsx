@@ -146,6 +146,7 @@ describe("desktop settings extensions", () => {
         noProxy: "localhost",
         username: "corp-user",
         passwordSecretRef: "sec_proxy_existing",
+        customCaCertPath: null,
       },
     };
     const keptSecret = applySettingsPatch(seededProxy, {
@@ -157,6 +158,7 @@ describe("desktop settings extensions", () => {
       noProxy: null,
       username: null,
       passwordSecretRef: "sec_proxy_existing",
+      customCaCertPath: null,
     });
     const clearedNull = applySettingsPatch(seededProxy, {
       outboundProxy: {
