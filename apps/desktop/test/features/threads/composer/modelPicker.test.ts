@@ -36,6 +36,11 @@ import {
   matchesDefaultModelOption,
   resolveEffectiveReasoningEffort,
 } from "@/features/threads/composer-catalog/modelCatalogUtils";
+import {
+  findHighUsageQuotaWindow,
+  QUOTA_HIGH_USAGE_THRESHOLD_PERCENT,
+  selectPrimarySwitcherQuotaWindows,
+} from "@/features/threads/composer-catalog/quotaSwitcherModel";
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
 import { appQueryClient } from "@/lib/queryClient";
@@ -631,5 +636,249 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     );
     expect(html).toContain("data-agent-avatar");
     expect(html).toContain("Work Claude");
+  });
+
+  test("quotaSwitcherModel selects primary windows and enforces exact >= 90% high-usage threshold", () => {
+    expect(QUOTA_HIGH_USAGE_THRESHOLD_PERCENT).toBe(90);
+    expect(selectPrimarySwitcherQuotaWindows([])).toEqual([]);
+    expect(findHighUsageQuotaWindow([])).toBeNull();
+
+    const selected = selectPrimarySwitcherQuotaWindows([
+      {
+        windowId: "seven_day_sonnet",
+        label: "7d Sonnet",
+        usedPercent: 95,
+        resetAtMs: 2_000_000,
+      },
+      {
+        windowId: "five_hour",
+        label: "5h",
+        usedPercent: 38,
+        resetAtMs: 1_500_000,
+      },
+      {
+        windowId: "seven_day",
+        label: "7d",
+        usedPercent: 72,
+        resetAtMs: 2_500_000,
+      },
+    ]);
+    expect(selected.map((slot) => slot.windowId)).toEqual([
+      "five_hour",
+      "seven_day",
+    ]);
+
+    // Below 90% primary threshold -> no high-usage hint even if a non-primary sub-window is >= 90%.
+    expect(
+      findHighUsageQuotaWindow([
+        {
+          windowId: "five_hour",
+          label: "5h",
+          usedPercent: 89.4,
+          resetAtMs: 1_500_000,
+        },
+        {
+          windowId: "seven_day_sonnet",
+          label: "7d Sonnet",
+          usedPercent: 96,
+          resetAtMs: 2_500_000,
+        },
+      ]),
+    ).toBeNull();
+
+    // At exactly 90% on a primary window -> triggers high-usage hint.
+    const high = findHighUsageQuotaWindow([
+      {
+        windowId: "primary",
+        label: "5h",
+        usedPercent: 90,
+        resetAtMs: 1_500_000,
+      },
+      {
+        windowId: "secondary",
+        label: "7d",
+        usedPercent: 45,
+        resetAtMs: 2_500_000,
+      },
+    ]);
+    expect(high).toEqual({
+      window: {
+        windowId: "primary",
+        label: "5h",
+        usedPercent: 90,
+        resetAtMs: 1_500_000,
+      },
+      usedPercent: 90,
+      remainingPercent: 10,
+    });
+  });
+
+  test("ModelPickerInstanceList & ModelPickerContent show compact cached quota only when present and non-blocking >=90% switch hint", async () => {
+    const fixedNowMs = 1_760_000_000_000;
+    const resetIn2h15m = fixedNowMs + (2 * 60 + 15) * 60 * 1_000;
+
+    await i18n.changeLanguage("zh-CN");
+    const healthyListHtml = renderToStaticMarkup(
+      createElement(ModelPickerInstanceList, {
+        nowMs: fixedNowMs,
+        onBack: () => {},
+        switcher: {
+          currentInstanceId: "codex-a",
+          onSelectInstance: () => {},
+          options: [
+            {
+              instanceId: "codex-a",
+              displayName: "Codex A",
+              provider: "codex",
+              quotaWindows: [
+                {
+                  windowId: "primary",
+                  label: "5h",
+                  usedPercent: 38,
+                  resetAtMs: resetIn2h15m,
+                },
+              ],
+            },
+            {
+              instanceId: "claude-empty",
+              displayName: "Claude Plain",
+              provider: "claude",
+            },
+          ],
+        },
+      }),
+    );
+    // Cached quota renders compact remaining % + hairline bar + reset countdown ONLY for codex-a.
+    expect(
+      healthyListHtml.match(/data-testid="provider-switch-quota"/g),
+    ).toHaveLength(1);
+    expect(healthyListHtml).toContain("5h");
+    expect(healthyListHtml).toContain("剩 62%");
+    expect(healthyListHtml).toContain("2h 15m");
+    expect(healthyListHtml).toContain('data-slot="progress"');
+    // Healthy <90% instance must emit zero warning hint noise.
+    expect(healthyListHtml).not.toContain(
+      'data-testid="model-picker-high-quota-hint"',
+    );
+
+    // >=90% active instance surfaces a subtle non-blocking hint in both models view and trigger.
+    const highQuotaSwitcher = {
+      currentInstanceId: "codex-hot",
+      onSelectInstance: () => {},
+      options: [
+        {
+          instanceId: "codex-hot",
+          displayName: "Codex Hot",
+          provider: "codex",
+          quotaWindows: [
+            {
+              windowId: "primary",
+              label: "5h",
+              usedPercent: 92,
+              resetAtMs: resetIn2h15m,
+            },
+          ],
+        },
+        {
+          instanceId: "codex-backup",
+          displayName: "Codex Backup",
+          provider: "codex",
+          quotaWindows: [
+            {
+              windowId: "primary",
+              label: "5h",
+              usedPercent: 15,
+              resetAtMs: resetIn2h15m,
+            },
+          ],
+        },
+      ],
+    };
+
+    const zhHighHtml = renderToStaticMarkup(
+      createElement(ModelPickerContent, {
+        providerLabel: "Codex Hot",
+        nowMs: fixedNowMs,
+        snapshot: {
+          models: [...SAMPLE_MODELS],
+          slashCommands: [],
+          fetchedAt: 1_500,
+          stale: false,
+          error: null,
+        },
+        isLoading: false,
+        isRefreshing: false,
+        modelId: null,
+        reasoningEffort: null,
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+        providerSwitcher: highQuotaSwitcher,
+      }),
+    );
+    expect(zhHighHtml).toContain('data-testid="model-picker-high-quota-hint"');
+    expect(zhHighHtml).toContain("92%");
+    expect(zhHighHtml).toContain("账号");
+
+    await i18n.changeLanguage("en-US");
+    const enHighListHtml = renderToStaticMarkup(
+      createElement(ModelPickerInstanceList, {
+        nowMs: fixedNowMs,
+        onBack: () => {},
+        switcher: highQuotaSwitcher,
+      }),
+    );
+    expect(enHighListHtml).toContain(
+      'data-testid="model-picker-high-quota-hint"',
+    );
+    expect(enHighListHtml).toContain("8% left");
+    expect(enHighListHtml).toContain("85% left");
+    expect(enHighListHtml).toContain("92%");
+
+    const highTriggerHtml = renderToStaticMarkup(
+      createElement(ModelPickerPopover, {
+        providerSettings: {
+          provider: "codex",
+          instanceId: "codex-hot",
+          executablePath: null,
+          serverUrl: null,
+        },
+        providerLabel: "Codex Hot",
+        workspacePath: "/repo",
+        modelId: null,
+        reasoningEffort: null,
+        onChange: () => {},
+        providerSwitcher: highQuotaSwitcher,
+      }),
+    );
+    expect(highTriggerHtml).toContain(
+      'data-testid="model-picker-high-quota-dot"',
+    );
+
+    const healthyTriggerHtml = renderToStaticMarkup(
+      createElement(ModelPickerPopover, {
+        providerSettings: {
+          provider: "codex",
+          instanceId: "codex-backup",
+          executablePath: null,
+          serverUrl: null,
+        },
+        providerLabel: "Codex Backup",
+        workspacePath: "/repo",
+        modelId: null,
+        reasoningEffort: null,
+        onChange: () => {},
+        providerSwitcher: {
+          ...highQuotaSwitcher,
+          currentInstanceId: "codex-backup",
+        },
+      }),
+    );
+    expect(healthyTriggerHtml).not.toContain(
+      'data-testid="model-picker-high-quota-dot"',
+    );
+
+    await i18n.changeLanguage("zh-CN");
   });
 });

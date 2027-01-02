@@ -301,6 +301,55 @@ if (process.argv.includes("--version")) {
   for await (const line of lines) {
     const message = JSON.parse(line);
     if (message.type === "control_request") {
+      if (message.request?.subtype === "get_usage") {
+        const usageMode = process.env.PAMU_CLAUDE_USAGE_MODE ?? "rate_limits";
+        if (usageMode === "unsupported") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "error",
+              request_id: message.request_id,
+              error: "Unsupported control request: get_usage",
+            },
+          });
+        } else if (usageMode === "unavailable") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: message.request_id,
+              response: {
+                subscription_type: null,
+                rate_limits_available: false,
+                rate_limits: null,
+              },
+            },
+          });
+        } else if (usageMode !== "hang") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: message.request_id,
+              response: {
+                subscription_type: "max",
+                rate_limits_available: true,
+                rate_limits: {
+                  five_hour: {
+                    utilization: 27,
+                    resets_at: "2030-01-01T05:00:00.000Z",
+                  },
+                  seven_day: {
+                    utilization: 54,
+                    resets_at: "2030-01-07T00:00:00.000Z",
+                  },
+                },
+              },
+            },
+          });
+        }
+        continue;
+      }
       if (message.request?.subtype === "set_model") {
         hotSwitchedModel = message.request.model ?? null;
       }

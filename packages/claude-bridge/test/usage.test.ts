@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { createBridgeSessionState } from "@/session/context";
+import {
+  collectUsageFromQuery,
+  parseClaudeUsageControlResponse,
+} from "@/standalone/usage";
 import type { BridgeEvent } from "@/state";
 import { parseClaudeMessageUsage } from "@/turn/compaction";
 import {
@@ -472,5 +476,111 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
       .map((ev) => ev.text);
     expect(textDeltas).toEqual(["Real answer", "Part A", "Part B", "!"]);
     expect(turn.lastAssistantModel).toBe("claude-opus-4-6");
+  });
+});
+
+describe("Claude standalone get_usage control request & capability fallback", () => {
+  test("parses official get_usage response rate_limits on 0-100 scale and ignores extra_usage", () => {
+    const windows = parseClaudeUsageControlResponse({
+      subscription_type: "max",
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: {
+          utilization: 1,
+          utilization_precise: 1.2,
+          resets_at: "2030-01-01T05:00:00.000Z",
+        },
+        seven_day: {
+          utilization: 68,
+          resets_at: "2030-01-07T00:00:00.000Z",
+        },
+        seven_day_sonnet: {
+          utilization: null,
+          utilization_precise: 92.5,
+          resets_at: "2030-01-07T00:00:00.000Z",
+        },
+        seven_day_oauth_apps: {
+          utilization: 50,
+          resets_at: "2030-01-07T00:00:00.000Z",
+        },
+        extra_usage: {
+          is_enabled: true,
+          monthly_limit: 50,
+          used_credits: 10,
+          utilization: 20,
+        },
+      },
+    });
+
+    expect(windows).toEqual([
+      {
+        windowId: "five_hour",
+        label: "5h",
+        usedPercent: 1,
+        resetAtMs: Date.parse("2030-01-01T05:00:00.000Z"),
+      },
+      {
+        windowId: "seven_day",
+        label: "7d",
+        usedPercent: 68,
+        resetAtMs: Date.parse("2030-01-07T00:00:00.000Z"),
+      },
+      {
+        windowId: "seven_day_sonnet",
+        label: "7d Sonnet",
+        usedPercent: 92.5,
+        resetAtMs: Date.parse("2030-01-07T00:00:00.000Z"),
+      },
+    ]);
+
+    expect(
+      parseClaudeUsageControlResponse({
+        rate_limits_available: false,
+        rate_limits: {
+          five_hour: { utilization: 99, resets_at: "2030-01-01T05:00:00.000Z" },
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  test("probes experimental SDK method with skipBehaviors and degrades gracefully when missing or throwing", async () => {
+    const receivedOpts: unknown[] = [];
+    const okHandle = {
+      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(
+        opts?: unknown,
+      ) {
+        receivedOpts.push(opts);
+        return {
+          rate_limits_available: true,
+          rate_limits: {
+            five_hour: {
+              utilization: 44,
+              resets_at: "2030-01-01T05:00:00.000Z",
+            },
+          },
+        };
+      },
+    };
+    const windows = await collectUsageFromQuery(okHandle);
+    expect(receivedOpts).toEqual([{ skipBehaviors: true }]);
+    expect(windows).toEqual([
+      {
+        windowId: "five_hour",
+        label: "5h",
+        usedPercent: 44,
+        resetAtMs: Date.parse("2030-01-01T05:00:00.000Z"),
+      },
+    ]);
+
+    // Missing experimental method (renamed/removed in future SDK) degrades cleanly to [].
+    expect(await collectUsageFromQuery({})).toEqual([]);
+
+    // Throwing experimental method (older CLI rejecting `get_usage`) degrades cleanly to [].
+    const failingHandle = {
+      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
+        throw new Error("Unsupported control request: get_usage");
+      },
+    };
+    expect(await collectUsageFromQuery(failingHandle)).toEqual([]);
   });
 });

@@ -188,6 +188,7 @@
 | `MAX_BYPASS_CACHE_ENTRIES` / `BYPASS_CACHE_TTL_MS`（`claude-bridge/src/policy.ts`）                                     | `32` 条 / `15 s`                                              |
 | `MAX_NODE_VERSION_CACHE_ENTRIES`（`adapters/claude/src/runner.rs`）                                                     | `16` 条                                                       |
 | `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT`                          | `25 s` / `20 s` / `30 s`                                      |
+| `CLAUDE_USAGE_PROBE_TIMEOUT` / `STANDALONE_USAGE_TIMEOUT_MS`（Claude 按需配额探活）                                     | `12 s` / `10 s`                                               |
 | `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                                               | `30 s` / `4` 个                                               |
 | `MAX_PROBE_TIMEOUT_SECS`（全部探测 / 握手超时环境变量夹紧上限）                                                         | `180 s`                                                       |
 | 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server & login                                          | `15 s` / `15 s` / `20 s` / `20 s` & `15 s`                    |
