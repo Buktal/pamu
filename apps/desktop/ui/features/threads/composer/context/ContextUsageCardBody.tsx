@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
 import { Progress } from "@/components/ui/progress";
+import { useRelativeTimeNow } from "@/lib/clock";
 import {
   type ComposerCompactionState,
   type ContextUsageRingModel,
@@ -58,10 +59,11 @@ function barToneIndicatorClass(tone: ContextUsageRingModel["tone"]): string {
 function formatQuotaResetStamp(
   resetAtMs: number | null,
   locale: string,
+  nowMs: number,
 ): string | null {
   if (resetAtMs === null || !Number.isFinite(resetAtMs)) return null;
   const target = new Date(resetAtMs);
-  const now = new Date();
+  const now = new Date(nowMs);
   const sameDay =
     target.getFullYear() === now.getFullYear() &&
     target.getMonth() === now.getMonth() &&
@@ -83,6 +85,7 @@ function ContextQuotaWindowsSection({
   windows: readonly QuotaWindowSlot[];
 }) {
   const { t, i18n } = useTranslation();
+  const nowMs = useRelativeTimeNow();
   const colsClass =
     windows.length >= 3
       ? "grid-cols-3"
@@ -107,6 +110,7 @@ function ContextQuotaWindowsSection({
           const resetStamp = formatQuotaResetStamp(
             slot.resetAtMs,
             i18n.language,
+            nowMs,
           );
           const barToneClass = quotaRemainingIndicatorClass(remaining);
           return (

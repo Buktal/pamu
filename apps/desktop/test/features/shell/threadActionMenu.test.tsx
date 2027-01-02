@@ -426,4 +426,81 @@ describe("ThreadActionMenuItems & TitleBar integration", () => {
     expect(html).toContain('data-testid="thread-menu-create-branch"');
     expect(html).toContain('data-testid="thread-menu-copy-external-session"');
   });
+
+  test("renders carry-uncommitted-changes fork option in submenu strictly when execution root is dirty", async () => {
+    const cleanHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ThreadActionMenuItems
+          primitives={SSR_MENU_PRIMITIVES}
+          thread={makeThread()}
+          liveStatus="idle"
+          platform="windows"
+          isGitRepo
+          canCarryUncommittedChanges={false}
+          onFork={async () => {}}
+          onRevealDirectory={() => {}}
+          onCopyDirectoryPath={() => {}}
+          onCopyLogPath={() => {}}
+          onCopyThreadId={() => {}}
+          onReportBug={() => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(cleanHtml).toContain('data-testid="sidebar-fork-new-worktree"');
+    expect(cleanHtml).not.toContain(
+      'data-testid="sidebar-fork-new-worktree-carry"',
+    );
+
+    const dirtyZhHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ThreadActionMenuItems
+          primitives={SSR_MENU_PRIMITIVES}
+          thread={makeThread()}
+          liveStatus="idle"
+          platform="windows"
+          isGitRepo
+          canCarryUncommittedChanges
+          onFork={async () => {}}
+          onRevealDirectory={() => {}}
+          onCopyDirectoryPath={() => {}}
+          onCopyLogPath={() => {}}
+          onCopyThreadId={() => {}}
+          onReportBug={() => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(dirtyZhHtml).toContain(
+      'data-testid="sidebar-fork-new-worktree-carry"',
+    );
+    expect(dirtyZhHtml).toContain("在新工作副本中分叉（携带未提交改动）");
+
+    await i18n.changeLanguage("en-US");
+    const dirtyEnHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ThreadActionMenuItems
+          primitives={SSR_MENU_PRIMITIVES}
+          thread={makeThread()}
+          liveStatus="idle"
+          platform="windows"
+          isGitRepo
+          canCarryUncommittedChanges
+          onFork={async () => {}}
+          onRevealDirectory={() => {}}
+          onCopyDirectoryPath={() => {}}
+          onCopyLogPath={() => {}}
+          onCopyThreadId={() => {}}
+          onReportBug={() => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(dirtyEnHtml).toContain(
+      'data-testid="sidebar-fork-new-worktree-carry"',
+    );
+    expect(dirtyEnHtml).toContain(
+      "Fork into a new worktree copy (carry uncommitted changes)",
+    );
+  });
 });

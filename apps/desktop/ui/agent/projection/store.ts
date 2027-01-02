@@ -90,6 +90,10 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   subscribeMetadataChanges: (
     listener: (threadId: string) => void,
   ) => () => void;
+  subscribeCheckpointPruned: (
+    listener: (threadId: string, turnId: string) => void,
+  ) => () => void;
+  subscribeThreadDeleted: (listener: (threadId: string) => void) => () => void;
   reset: () => void;
 }
 
@@ -473,6 +477,44 @@ function createEmptyProjectionSlice() {
   };
 }
 
+// Builds lifecycle observer registration and reset actions for one projection session.
+function createProjectionObserverActions(
+  session: ProjectionStoreSession,
+  resetAnchorSequences: () => void,
+  set: ProjectionStoreSet,
+) {
+  return {
+    subscribeMetadataChanges: (listener: (threadId: string) => void) => {
+      session.metadataListeners.add(listener);
+      return () => {
+        session.metadataListeners.delete(listener);
+      };
+    },
+    subscribeCheckpointPruned: (
+      listener: (threadId: string, turnId: string) => void,
+    ) => {
+      session.checkpointPrunedListeners.add(listener);
+      return () => {
+        session.checkpointPrunedListeners.delete(listener);
+      };
+    },
+    subscribeThreadDeleted: (listener: (threadId: string) => void) => {
+      session.threadDeletedListeners.add(listener);
+      return () => {
+        session.threadDeletedListeners.delete(listener);
+      };
+    },
+    reset: () => {
+      releaseAllSlots(session);
+      resetAnchorSequences();
+      session.metadataListeners.clear();
+      session.checkpointPrunedListeners.clear();
+      session.threadDeletedListeners.clear();
+      set(createEmptyProjectionSlice(), false);
+    },
+  };
+}
+
 // Assembles the Zustand state slice and actions bound to one projection store session.
 function buildProjectionStoreState(params: {
   session: ProjectionStoreSession;
@@ -577,18 +619,7 @@ function buildProjectionStoreState(params: {
     ...historyActions,
     loadTurnItemDetail: (threadId, turnId, itemId) =>
       loadCachedTurnItemDetail(streamCtx, threadId, turnId, itemId),
-    subscribeMetadataChanges: (listener) => {
-      session.metadataListeners.add(listener);
-      return () => {
-        session.metadataListeners.delete(listener);
-      };
-    },
-    reset: () => {
-      releaseAllSlots(session);
-      resetAnchorSequences();
-      session.metadataListeners.clear();
-      set(createEmptyProjectionSlice(), false);
-    },
+    ...createProjectionObserverActions(session, resetAnchorSequences, set),
   };
 }
 

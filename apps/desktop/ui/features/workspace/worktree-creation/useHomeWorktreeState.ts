@@ -4,9 +4,11 @@
  */
 
 import type {
+  Thread,
   TurnAttachmentMeta,
   Workspace,
   WorkspaceReference,
+  WorktreeCreationRecord,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -17,6 +19,7 @@ import {
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
+  executePullRequestWorktreeLaunch,
   type FailedWorktreeTurnHandoffParams,
   requestCancelWorktreeCreation,
   requestStopWorktreeSetup,
@@ -35,6 +38,7 @@ export interface StartNewWorktreeCreationRequest {
   workspace: Workspace;
   startRef: string | null;
   branchName: string | null;
+  prReference?: string | null;
   promptText: string;
   richDraft: ComposerRichDraftPayload | null;
   hasDraft: boolean;
@@ -86,6 +90,7 @@ function createInitialPendingCreation(
     workspace: request.workspace,
     startRef: request.startRef,
     branchName: request.branchName,
+    prReference: request.prReference ?? null,
     promptText: request.promptText,
     richDraft: request.richDraft,
     hasDraft: request.hasDraft,
@@ -239,11 +244,9 @@ async function executeCreationAttempt(
   params.setCreationActionBusy(true);
   params.setPendingCreation(createInitialPendingCreation(operationId, request));
 
-  const outcome = await executeNewWorktreeThreadLaunch({
+  const sharedLaunchCallbacks = {
     operationId,
     workspace: request.workspace,
-    startRef: request.startRef,
-    branchName: request.branchName,
     promptText: request.promptText,
     richDraft: request.richDraft,
     hasDraft: request.hasDraft,
@@ -251,19 +254,19 @@ async function executeCreationAttempt(
     attachments: request.attachments,
     references: request.references,
     skipWaitSignal,
-    onProgress: (record) => {
+    onProgress: (record: WorktreeCreationRecord) => {
       if (!params.mountedRef.current) return;
       params.setPendingCreation((prev) =>
         prev ? applyCreationProgressRecord(prev, record) : prev,
       );
     },
-    onPhaseChange: (phase) => {
+    onPhaseChange: (phase: "running_setup" | "starting_session") => {
       if (!params.mountedRef.current) return;
       params.setPendingCreation((prev) =>
         prev && prev.operationId === operationId ? { ...prev, phase } : prev,
       );
     },
-    onSetupStarted: (terminalId) => {
+    onSetupStarted: (terminalId: string) => {
       if (!params.mountedRef.current) return;
       params.setPendingCreation((prev) =>
         prev && prev.operationId === operationId
@@ -278,7 +281,7 @@ async function executeCreationAttempt(
     onThreadCreatedAndCleared: () => {
       params.onClearSubmittedHomeDraft(request.workspace.id);
     },
-    onFirstTurnSucceeded: (_thread, hasAttachments) => {
+    onFirstTurnSucceeded: (_thread: Thread, hasAttachments: boolean) => {
       if (hasAttachments) {
         params.onClearSubmittedHomeAttachments(request.workspace.id);
       }
@@ -287,7 +290,18 @@ async function executeCreationAttempt(
       }
     },
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,
-  });
+  };
+
+  const outcome = request.prReference
+    ? await executePullRequestWorktreeLaunch({
+        ...sharedLaunchCallbacks,
+        prReference: request.prReference,
+      })
+    : await executeNewWorktreeThreadLaunch({
+        ...sharedLaunchCallbacks,
+        startRef: request.startRef,
+        branchName: request.branchName,
+      });
 
   if (!params.mountedRef.current) return;
   params.skipSetupWaitResolveRef.current = null;
@@ -395,6 +409,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
       workspace: pendingCreation.workspace,
       startRef: pendingCreation.startRef,
       branchName: pendingCreation.branchName,
+      prReference: pendingCreation.prReference ?? null,
       promptText: pendingCreation.promptText,
       richDraft: pendingCreation.richDraft,
       hasDraft: pendingCreation.hasDraft,

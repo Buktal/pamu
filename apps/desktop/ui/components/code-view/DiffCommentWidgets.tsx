@@ -1,9 +1,9 @@
 /**
- * Inline diff review comment editor and saved comment card rendered inside `@pierre/diffs`
- * annotation slots beneath the anchored line or range.
+ * Inline comment editor and saved comment card rendered inside `@pierre/diffs`
+ * annotation slots beneath the anchored line or range across plain files and diffs.
  */
-import type { DiffLineAnnotation } from "@pierre/diffs";
-import { Pencil, Trash2 } from "lucide-react";
+import type { LineAnnotation } from "@pierre/diffs";
+import { ListPlus, Pencil, Quote, SendHorizontal, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -30,8 +30,12 @@ export interface DiffLineCommentEditorProps {
   range: DiffLineRange;
   initialBody?: string;
   isEditing?: boolean;
+  canSendNow?: boolean;
   onSave: (body: string) => boolean;
   onCancel: () => void;
+  onQuoteSelection?: () => boolean;
+  onAddToDraft?: (body: string) => boolean | Promise<boolean>;
+  onSendNow?: (body: string) => boolean | Promise<boolean>;
 }
 
 export interface DiffLineCommentCardProps {
@@ -40,27 +44,48 @@ export interface DiffLineCommentCardProps {
   onDelete: (commentId: string) => void;
 }
 
-// Formats a compact side indicator pill label for additions or deletions.
-function sideLabelKey(
+// Resolves semantic badge tone for file, addition, or deletion line ranges.
+function resolveRangeBadgeTone(
   side: DiffCommentSide,
-): "diffComments.sideAdditions" | "diffComments.sideDeletions" {
-  return side === "deletions"
-    ? "diffComments.sideDeletions"
-    : "diffComments.sideAdditions";
+): "neutral" | "success" | "destructive" {
+  if (side === "file") return "neutral";
+  return side === "deletions" ? "destructive" : "success";
 }
 
-// Renders the inline comment composer anchored beneath a selected diff line or line range.
+// Formats the concise range badge label (`L10-L14` for plain files, prefixed side label for diffs).
+function formatRangeBadgeText(
+  side: DiffCommentSide,
+  rangeLabel: string,
+  t: (
+    key: "diffComments.sideAdditions" | "diffComments.sideDeletions",
+  ) => string,
+): string {
+  if (side === "file") return rangeLabel;
+  const sideLabel = t(
+    side === "deletions"
+      ? "diffComments.sideDeletions"
+      : "diffComments.sideAdditions",
+  );
+  return `${sideLabel} ${rangeLabel}`;
+}
+
+// Renders the inline comment composer supporting empty-body Quote, Save, Add to draft, and Send now.
 export function DiffLineCommentEditor({
   filePath,
   range,
   initialBody = "",
   isEditing = false,
+  canSendNow = true,
   onSave,
   onCancel,
+  onQuoteSelection,
+  onAddToDraft,
+  onSendNow,
 }: DiffLineCommentEditorProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [draft, setDraft] = useState(initialBody);
+  const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imeGuardRef = useRef(createImeCompositionGuard());
 
@@ -81,8 +106,16 @@ export function DiffLineCommentEditor({
   const canSave = draft.trim().length > 0;
 
   const handleSubmit = () => {
-    if (!canSave) return;
+    if (!canSave || busy) return;
     onSave(draft);
+  };
+
+  const handleDirectAction = (
+    action: ((body: string) => boolean | Promise<boolean>) | undefined,
+  ) => {
+    if (!canSave || !action || busy) return;
+    setBusy(true);
+    void Promise.resolve(action(draft)).finally(() => setBusy(false));
   };
 
   return (
@@ -98,10 +131,10 @@ export function DiffLineCommentEditor({
               : t("diffComments.addCommentTitle")}
           </span>
           <StatusBadge
-            tone={range.side === "deletions" ? "destructive" : "success"}
+            tone={resolveRangeBadgeTone(range.side)}
             className="font-mono font-normal tabular-nums"
           >
-            {t(sideLabelKey(range.side))} {rangeLabel}
+            {formatRangeBadgeText(range.side, rangeLabel, t)}
           </StatusBadge>
         </div>
       </div>
@@ -137,22 +170,65 @@ export function DiffLineCommentEditor({
         className="min-h-18 resize-y text-sm"
       />
 
-      <div className="mt-2 flex items-center justify-end gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
         <Button
           type="button"
           variant="ghost"
           size="sm"
           data-testid="diff-comment-cancel"
+          disabled={busy}
           onClick={onCancel}
         >
           {t("diffComments.cancel")}
         </Button>
+        {!isEditing && !canSave && onQuoteSelection && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="diff-comment-quote"
+            disabled={busy}
+            onClick={() => onQuoteSelection()}
+            className="gap-1"
+          >
+            <Quote className="size-3" />
+            <span>{t("diffComments.quoteSelection")}</span>
+          </Button>
+        )}
+        {!isEditing && canSave && onAddToDraft && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="diff-comment-add-to-draft"
+            disabled={busy}
+            onClick={() => handleDirectAction(onAddToDraft)}
+            className="gap-1"
+          >
+            <ListPlus className="size-3.5" />
+            <span>{t("diffComments.addToDraft")}</span>
+          </Button>
+        )}
+        {!isEditing && canSave && canSendNow && onSendNow && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="diff-comment-send-now"
+            disabled={busy}
+            onClick={() => handleDirectAction(onSendNow)}
+            className="gap-1"
+          >
+            <SendHorizontal className="size-3" />
+            <span>{t("diffComments.sendNow")}</span>
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
           size="sm"
           data-testid="diff-comment-save"
-          disabled={!canSave}
+          disabled={!canSave || busy}
           onClick={handleSubmit}
         >
           {t("diffComments.save")}
@@ -162,7 +238,7 @@ export function DiffLineCommentEditor({
   );
 }
 
-// Renders one saved inline diff review comment card with Edit, Delete, and optional Outdated badge.
+// Renders one saved inline code/diff comment card with Edit, Delete, and optional Outdated badge.
 export function DiffLineCommentCard({
   comment,
   onEdit,
@@ -184,10 +260,10 @@ export function DiffLineCommentCard({
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
           <StatusBadge
-            tone={comment.side === "deletions" ? "destructive" : "success"}
+            tone={resolveRangeBadgeTone(comment.side)}
             className="font-mono font-normal tabular-nums"
           >
-            {t(sideLabelKey(comment.side))} {rangeLabel}
+            {formatRangeBadgeText(comment.side, rangeLabel, t)}
           </StatusBadge>
           {comment.outdated && (
             <StatusBadge
@@ -233,14 +309,18 @@ export function DiffLineCommentCard({
   );
 }
 
-// Dispatches a `@pierre/diffs` diff annotation payload to either the inline editor or saved comment card.
+// Dispatches a `@pierre/diffs` file or diff annotation payload to either the inline editor or saved card.
 export function renderDiffCommentAnnotation(
-  annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
+  annotation: Pick<LineAnnotation<CodeViewDiffAnnotation>, "metadata">,
   handlers: {
     onSave: (body: string) => boolean;
     onCancel: () => void;
     onEdit: (comment: DiffLineComment) => void;
     onDelete: (commentId: string) => void;
+    onQuoteSelection?: () => boolean;
+    onAddToDraft?: (body: string) => boolean | Promise<boolean>;
+    onSendNow?: (body: string) => boolean | Promise<boolean>;
+    canSendNow?: boolean;
   },
 ): ReactNode {
   const meta = annotation.metadata;
@@ -253,8 +333,12 @@ export function renderDiffCommentAnnotation(
         range={meta.range}
         initialBody={meta.initialBody}
         isEditing={meta.editingCommentId !== null}
+        canSendNow={handlers.canSendNow}
         onSave={handlers.onSave}
         onCancel={handlers.onCancel}
+        onQuoteSelection={handlers.onQuoteSelection}
+        onAddToDraft={handlers.onAddToDraft}
+        onSendNow={handlers.onSendNow}
       />
     );
   }

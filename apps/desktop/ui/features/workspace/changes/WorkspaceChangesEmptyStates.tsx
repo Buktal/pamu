@@ -2,12 +2,18 @@
  * Empty, error, unavailable, clean-tree, and empty-scope states for `WorkspaceChangesPane`.
  */
 
-import type { GitDiffScope, GitUnavailableReason } from "@pamu/contracts";
+import type {
+  GitBranchDiffUnavailableReason,
+  GitUnavailableReason,
+} from "@pamu/contracts";
 import {
   AlertCircle,
   CheckCircle2,
+  FlaskConicalOff,
   FolderGit2,
   FolderOpen,
+  GitBranch,
+  GitCompareArrows,
   RefreshCw,
   Terminal,
 } from "lucide-react";
@@ -151,10 +157,10 @@ export function ChangesEmptyScopeState({
   stagedCount,
   onSwitchSource,
 }: {
-  activeSource: GitDiffScope;
+  activeSource: "unstaged" | "staged";
   unstagedCount: number;
   stagedCount: number;
-  onSwitchSource: (next: GitDiffScope) => void;
+  onSwitchSource: (next: "unstaged" | "staged") => void;
 }) {
   const { t } = useTranslation();
   const isStagedSource = activeSource === "staged";
@@ -177,6 +183,146 @@ export function ChangesEmptyScopeState({
         >
           {isStagedSource ? t("git.switchToUnstaged") : t("git.switchToStaged")}
         </Button>
+      }
+    />
+  );
+}
+
+// Renders the empty state when every changed file in the active scope is hidden by the test-file filter.
+export function ChangesAllTestsHiddenState({
+  hiddenCount,
+  onShowTestFiles,
+}: {
+  hiddenCount: number;
+  onShowTestFiles: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState
+      compact
+      data-testid="workspace-changes-all-tests-hidden"
+      icon={<FlaskConicalOff className="size-4" />}
+      title={t("git.allTestsHiddenTitle")}
+      description={t("git.allTestsHiddenDescription", { count: hiddenCount })}
+      action={
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="git-changes-show-tests-button"
+          onClick={onShowTestFiles}
+        >
+          {t("git.showHiddenTestFilesAction")}
+        </Button>
+      }
+    />
+  );
+}
+
+// Renders the loading indicator while computing cumulative Branch vs Base file changes.
+export function ChangesBranchDiffLoadingState() {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="workspace-branch-diff-loading"
+      className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <AppSpinner className="size-4" />
+      <span>{t("git.branchDiffLoading")}</span>
+    </div>
+  );
+}
+
+// Renders the recoverable error state when loading Branch vs Base changes fails.
+export function ChangesBranchDiffErrorState({
+  error,
+  onRetry,
+}: {
+  error: string;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState
+      compact
+      data-testid="workspace-branch-diff-error"
+      icon={
+        <AlertCircle className="size-4 text-destructive-surface-foreground" />
+      }
+      title={t("git.branchDiffErrorTitle")}
+      description={error}
+      action={
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          <RefreshCw />
+          <span>{t("files.retry")}</span>
+        </Button>
+      }
+    />
+  );
+}
+
+// Renders structured empty states when Branch vs Base cannot resolve a commit range (detached HEAD, no base, unborn, or orphan).
+export function ChangesBranchDiffUnavailableState({
+  reason,
+}: {
+  reason: GitBranchDiffUnavailableReason | null;
+}) {
+  const { t } = useTranslation();
+  const titleKey =
+    reason === "no_commits"
+      ? "git.branchDiffNoCommitsTitle"
+      : reason === "detached_head"
+        ? "git.branchDiffDetachedTitle"
+        : reason === "no_merge_base"
+          ? "git.branchDiffNoMergeBaseTitle"
+          : "git.branchDiffNoBaseTitle";
+  const descriptionKey =
+    reason === "no_commits"
+      ? "git.branchDiffNoCommitsDescription"
+      : reason === "detached_head"
+        ? "git.branchDiffDetachedDescription"
+        : reason === "no_merge_base"
+          ? "git.branchDiffNoMergeBaseDescription"
+          : "git.branchDiffNoBaseDescription";
+  return (
+    <EmptyState
+      compact
+      data-testid={`workspace-branch-diff-unavailable-${reason ?? "unknown"}`}
+      icon={
+        reason === "detached_head" ? (
+          <GitBranch className="size-4" />
+        ) : (
+          <GitCompareArrows className="size-4" />
+        )
+      }
+      title={t(titleKey)}
+      description={t(descriptionKey)}
+    />
+  );
+}
+
+// Renders the clean empty state when HEAD has zero committed differences against its resolved base ref.
+export function ChangesBranchDiffEmptyState({
+  currentBranch,
+  baseRef,
+}: {
+  currentBranch: string | null;
+  baseRef: string | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <EmptyState
+      compact
+      data-testid="workspace-branch-diff-empty"
+      icon={<CheckCircle2 className="size-4 text-success" />}
+      title={t("git.branchDiffEmptyTitle")}
+      description={
+        currentBranch && baseRef
+          ? t("git.branchDiffEmptyDescription", {
+              branch: currentBranch,
+              base: baseRef,
+            })
+          : t("git.branchDiffEmptyDescriptionFallback")
       }
     />
   );

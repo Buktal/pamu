@@ -1441,3 +1441,752 @@ async fn isolates_same_name_skills_across_providers_and_verifies_skill_roots() {
     );
     runtime.shutdown().await;
 }
+
+/// Writes a `.zip` archive from `(entry_name, bytes, is_symlink)` tuples.
+fn write_test_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
+    use std::io::Write as _;
+    let file = fs::File::create(path).unwrap();
+    let mut writer = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for &(name, data, is_symlink) in entries {
+        if is_symlink {
+            writer
+                .add_symlink(name, std::str::from_utf8(data).unwrap(), opts)
+                .unwrap();
+        } else {
+            writer.start_file(name, opts).unwrap();
+            writer.write_all(data).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+/// Verifies local folder and `.zip` (flat + single-wrapper) imports into canonical global and
+/// workspace `.agents/skills` roots, and enforces all pre-write security and capacity bounds.
+#[test]
+fn local_skill_import_enforces_bounds_and_installs_into_canonical_agents_skills() {
+    use pamu_agent_runtime::{
+        ExtensionsError, MAX_SKILL_ARCHIVE_BYTES, MAX_SKILL_DIRECTORY_DEPTH, MAX_SKILL_FILES,
+        MAX_SKILL_UNPACKED_BYTES,
+        extensions::{
+            ProviderConfigRoots, SkillManageScope, SkillMutationStatus,
+            import_local_skill_with_roots,
+        },
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    // 1. Valid local folder import into global `~/.agents/skills`.
+    let folder_src = tmp.path().join("src-folder-skill");
+    fs::create_dir_all(folder_src.join("references")).unwrap();
+    fs::write(
+        folder_src.join("SKILL.md"),
+        "---\nname: folder-skill\ndescription: Imported from local folder\n---\n# Guide\n",
+    )
+    .unwrap();
+    fs::write(folder_src.join("references/notes.md"), "details").unwrap();
+
+    let imported_folder = import_local_skill_with_roots(
+        &folder_src,
+        SkillManageScope::UserGlobal,
+        None,
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap();
+    assert_eq!(imported_folder.status, SkillMutationStatus::Applied);
+    assert_eq!(imported_folder.skill_slug, "folder-skill");
+    assert!(home.join(".agents/skills/folder-skill/SKILL.md").is_file());
+    assert!(
+        home.join(".agents/skills/folder-skill/references/notes.md")
+            .is_file()
+    );
+
+    // 2. Valid wrapped-folder `.zip` import into workspace `<ws>/.agents/skills`.
+    let wrapped_zip = tmp.path().join("wrapped.zip");
+    write_test_zip(
+        &wrapped_zip,
+        &[
+            (
+                "my-zip-skill/SKILL.md",
+                b"---\nname: zip-skill\ndescription: Imported from zip\n---\nBody\n",
+                false,
+            ),
+            ("my-zip-skill/scripts/run.txt", b"echo hi\n", false),
+        ],
+    );
+    let imported_zip = import_local_skill_with_roots(
+        &wrapped_zip,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap();
+    assert_eq!(imported_zip.status, SkillMutationStatus::Applied);
+    assert_eq!(imported_zip.skill_slug, "zip-skill");
+    assert!(ws.join(".agents/skills/zip-skill/SKILL.md").is_file());
+    assert!(
+        ws.join(".agents/skills/zip-skill/scripts/run.txt")
+            .is_file()
+    );
+
+    // 3. Reject missing SKILL.md without touching `.agents/skills`.
+    let clean_ws = tmp.path().join("clean-ws");
+    fs::create_dir_all(&clean_ws).unwrap();
+    let no_skill_dir = tmp.path().join("no-skill-md");
+    fs::create_dir_all(&no_skill_dir).unwrap();
+    fs::write(no_skill_dir.join("README.md"), "# No skill").unwrap();
+    let err = import_local_skill_with_roots(
+        &no_skill_dir,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillPackageInvalid(_)));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 4. Reject `.zip` with `..` path traversal before disk writes.
+    let traversal_zip = tmp.path().join("traversal.zip");
+    write_test_zip(
+        &traversal_zip,
+        &[
+            ("SKILL.md", b"---\nname: evil\n---\n", false),
+            ("../escape.txt", b"pwn", false),
+        ],
+    );
+    let err = import_local_skill_with_roots(
+        &traversal_zip,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 5. Reject `.zip` with embedded Unix symlink entry.
+    let symlink_zip = tmp.path().join("symlink.zip");
+    write_test_zip(
+        &symlink_zip,
+        &[
+            ("SKILL.md", b"---\nname: evil-link\n---\n", false),
+            ("link.txt", b"/etc/passwd", true),
+        ],
+    );
+    let err = import_local_skill_with_roots(
+        &symlink_zip,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 6. Reject local folder containing escaping symlink/junction before disk writes.
+    let outside_secret = tmp.path().join("outside-secret-dir");
+    fs::create_dir_all(&outside_secret).unwrap();
+    fs::write(outside_secret.join("secret.txt"), "top-secret").unwrap();
+    let escaping_folder = tmp.path().join("escaping-folder");
+    fs::create_dir_all(&escaping_folder).unwrap();
+    fs::write(
+        escaping_folder.join("SKILL.md"),
+        "---\nname: escaping\ndescription: has escaping junction\n---\n",
+    )
+    .unwrap();
+    create_dir_link(&escaping_folder.join("escape-dir"), &outside_secret);
+    let err = import_local_skill_with_roots(
+        &escaping_folder,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillUnsafePath(_)));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 7. Reject > 500 files (`MAX_SKILL_FILES`).
+    let too_many_dir = tmp.path().join("too-many-files");
+    fs::create_dir_all(&too_many_dir).unwrap();
+    fs::write(too_many_dir.join("SKILL.md"), "---\nname: many\n---\n").unwrap();
+    for idx in 0..MAX_SKILL_FILES {
+        fs::write(too_many_dir.join(format!("f-{idx:03}.txt")), "x").unwrap();
+    }
+    let err = import_local_skill_with_roots(
+        &too_many_dir,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillTooManyFiles));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 8. Reject directory depth > 8 (`MAX_SKILL_DIRECTORY_DEPTH`).
+    let deep_dir = tmp.path().join("too-deep");
+    let mut nested = deep_dir.clone();
+    for level in 1..=(MAX_SKILL_DIRECTORY_DEPTH + 1) {
+        nested = nested.join(format!("d{level}"));
+    }
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(deep_dir.join("SKILL.md"), "---\nname: deep\n---\n").unwrap();
+    fs::write(nested.join("leaf.txt"), "too deep").unwrap();
+    let err = import_local_skill_with_roots(
+        &deep_dir,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillDepthExceeded));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 9. Reject `.zip` exceeding 32 MiB archive cap (`MAX_SKILL_ARCHIVE_BYTES`) via sparse file.
+    let huge_zip = tmp.path().join("huge.zip");
+    {
+        let file = fs::File::create(&huge_zip).unwrap();
+        file.set_len(MAX_SKILL_ARCHIVE_BYTES + 1).unwrap();
+    }
+    let err = import_local_skill_with_roots(
+        &huge_zip,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillArchiveTooLarge));
+    assert!(!clean_ws.join(".agents/skills").exists());
+
+    // 10. Reject `.zip` bomb whose unpacked bytes exceed 64 MiB (`MAX_SKILL_UNPACKED_BYTES`).
+    let bomb_zip = tmp.path().join("bomb.zip");
+    {
+        use std::io::Write as _;
+        let file = fs::File::create(&bomb_zip).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("SKILL.md", opts).unwrap();
+        writer.write_all(b"---\nname: bomb\n---\n").unwrap();
+        writer.start_file("payload.bin", opts).unwrap();
+        let chunk = vec![0u8; 1024 * 1024];
+        let chunks = (MAX_SKILL_UNPACKED_BYTES / (1024 * 1024)) as usize + 1;
+        for _ in 0..chunks {
+            writer.write_all(&chunk).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    assert!(fs::metadata(&bomb_zip).unwrap().len() < MAX_SKILL_ARCHIVE_BYTES);
+    let err = import_local_skill_with_roots(
+        &bomb_zip,
+        SkillManageScope::Workspace,
+        Some(&clean_ws),
+        &roots,
+        &manifest,
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(err, ExtensionsError::SkillUnpackedTooLarge));
+    assert!(!clean_ws.join(".agents/skills").exists());
+}
+
+/// Verifies the explicit per-CLI sync matrix skips native `.agents/skills` CLIs, links Claude,
+/// performs real directory copy on Windows for Antigravity, and keeps Pamu's own discovery free
+/// of duplicate entries or false shadowing warnings.
+#[test]
+fn cross_cli_sync_matrix_skips_native_tools_copies_antigravity_on_windows_and_avoids_duplicate_discovery()
+ {
+    use pamu_agent_runtime::extensions::{
+        HostPlatform, ProviderConfigRoots, SkillManageScope, SkillMutationStatus, SkillSyncMethod,
+        discover_skills_with_roots_and_manifest, import_local_skill_for_platform,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    let src = tmp.path().join("deploy-src");
+    fs::create_dir_all(src.join("assets")).unwrap();
+    fs::write(
+        src.join("SKILL.md"),
+        "---\nname: deploy\ndescription: Canonical deploy skill\n---\n# Deploy\n",
+    )
+    .unwrap();
+    fs::write(src.join("assets/checklist.txt"), "1. test\n2. ship\n").unwrap();
+
+    // Import using Windows sync strategy (forces real copy for Antigravity; symlink/junction for Claude).
+    let res = import_local_skill_for_platform(
+        &src,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(res.status, SkillMutationStatus::Applied);
+    assert_eq!(res.skill_slug, "deploy");
+
+    // Native `.agents/skills` CLIs MUST be skipped with zero extra directories created.
+    for native_id in ["codex", "opencode", "pi", "acp"] {
+        let outcome = res
+            .synced_targets
+            .iter()
+            .find(|t| t.provider_id == native_id)
+            .expect("native provider outcome present");
+        assert_eq!(outcome.method, SkillSyncMethod::Native);
+        assert!(outcome.display_path.is_none());
+    }
+    assert!(!ws.join(".codex/skills").exists());
+    assert!(!ws.join(".opencode/skills").exists());
+    assert!(!ws.join(".pi/skills").exists());
+
+    // Claude target is linked; Antigravity target on Windows is a REAL directory copy (not a link).
+    let claude_outcome = res
+        .synced_targets
+        .iter()
+        .find(|t| t.provider_id == "claude")
+        .unwrap();
+    assert!(matches!(
+        claude_outcome.method,
+        SkillSyncMethod::Symlink | SkillSyncMethod::Junction
+    ));
+    let claude_target = ws.join(".claude/skills/deploy");
+    assert!(claude_target.join("SKILL.md").is_file());
+
+    let agy_outcome = res
+        .synced_targets
+        .iter()
+        .find(|t| t.provider_id == "antigravity")
+        .unwrap();
+    assert_eq!(agy_outcome.method, SkillSyncMethod::Copy);
+    let agy_target = ws.join(".gemini/antigravity/skills/deploy");
+    let agy_meta = fs::symlink_metadata(&agy_target).unwrap();
+    assert!(agy_meta.is_dir());
+    assert!(
+        !pamu_platform::paths::is_symlink_or_name_surrogate(&agy_target, &agy_meta).unwrap(),
+        "Windows Antigravity target must be a real directory copy, not a reparse point"
+    );
+    assert!(agy_target.join("assets/checklist.txt").is_file());
+
+    // Discovery MUST emit exactly ONE entry for `deploy` across all active_provider perspectives,
+    // retaining full `recognized_by` (including `antigravity` & `claude`) and zero shadowing warnings.
+    let ws_id = Uuid::new_v4();
+    for provider in [None, Some("antigravity"), Some("claude"), Some("codex")] {
+        let discovered = discover_skills_with_roots_and_manifest(
+            Some(ws_id),
+            Some(&ws),
+            &roots,
+            &[],
+            provider,
+            Some(&manifest),
+        );
+        let deploy_entries: Vec<_> = discovered
+            .skills
+            .iter()
+            .filter(|s| s.name == "deploy")
+            .collect();
+        assert_eq!(
+            deploy_entries.len(),
+            1,
+            "expected single deduplicated entry for provider={provider:?}, got {deploy_entries:?}"
+        );
+        let entry = deploy_entries[0];
+        assert_eq!(entry.source_label, ".agents/skills");
+        assert_eq!(entry.canonical_slug.as_deref(), Some("deploy"));
+        assert!(entry.managed_by_pamu);
+        assert!(entry.sync_conflicts.is_empty());
+        assert!(!entry.shadowed_by_workspace);
+        assert!(!entry.shadows_user_global);
+        assert!(entry.recognized_by.iter().any(|p| p == "antigravity"));
+        assert!(entry.recognized_by.iter().any(|p| p == "claude"));
+        assert!(entry.recognized_by.iter().any(|p| p == "codex"));
+    }
+
+    // Also import global `deploy` with Windows real copy: discovery must emit exactly 2 entries
+    // (1 workspace shadowing 1 global), zero self-duplication.
+    let global_res = import_local_skill_for_platform(
+        &src,
+        SkillManageScope::UserGlobal,
+        None,
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(global_res.status, SkillMutationStatus::Applied);
+    let both = discover_skills_with_roots_and_manifest(
+        Some(ws_id),
+        Some(&ws),
+        &roots,
+        &[],
+        Some("antigravity"),
+        Some(&manifest),
+    );
+    let all_deploy: Vec<_> = both.skills.iter().filter(|s| s.name == "deploy").collect();
+    assert_eq!(all_deploy.len(), 2);
+    assert!(
+        all_deploy
+            .iter()
+            .any(|s| s.scope == SkillScope::Workspace && s.shadows_user_global)
+    );
+    assert!(
+        all_deploy
+            .iter()
+            .any(|s| s.scope == SkillScope::UserGlobal && s.shadowed_by_workspace)
+    );
+}
+
+/// Verifies content-hash ownership guards refuse silent overwrite/deletion of unmanaged or
+/// user-modified skills until explicitly confirmed, and uninstall cleans managed targets while
+/// moving canonical SSOT directories to OS Trash via `trash` (and works end-to-end via `AgentRuntime`).
+#[tokio::test]
+async fn content_hash_guard_prevents_silent_overwrite_and_uninstall_cleans_targets_to_os_trash() {
+    use pamu_agent_runtime::extensions::{
+        HostPlatform, ImportLocalSkillRequest, ProviderConfigRoots, SkillConflictReason,
+        SkillManageScope, SkillMutationStatus, SyncSkillRequest, UninstallSkillRequest,
+        discover_skills_with_roots_and_manifest, import_local_skill_for_platform,
+        sync_canonical_skill_for_platform, uninstall_canonical_skill_for_platform,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("workspace");
+    let manifest = tmp.path().join("managed-skills.json");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let roots = ProviderConfigRoots::from_home(Some(&home));
+
+    // 1. Pre-existing unmanaged skill in `.agents/skills/guarded`: refused until overwrite confirmed.
+    let unmanaged_ssot = ws.join(".agents/skills/guarded");
+    fs::create_dir_all(&unmanaged_ssot).unwrap();
+    fs::write(
+        unmanaged_ssot.join("SKILL.md"),
+        "---\nname: guarded\ndescription: Hand-written original\n---\nKEEP\n",
+    )
+    .unwrap();
+
+    let incoming_v1 = tmp.path().join("incoming-v1");
+    fs::create_dir_all(&incoming_v1).unwrap();
+    fs::write(
+        incoming_v1.join("SKILL.md"),
+        "---\nname: guarded\ndescription: Imported v1\n---\nV1\n",
+    )
+    .unwrap();
+
+    let conflict = import_local_skill_for_platform(
+        &incoming_v1,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(conflict.status, SkillMutationStatus::Conflict);
+    assert!(
+        conflict
+            .conflicts
+            .iter()
+            .any(|c| c.provider_id.is_none() && c.reason == SkillConflictReason::UnmanagedExisting)
+    );
+    assert!(
+        fs::read_to_string(unmanaged_ssot.join("SKILL.md"))
+            .unwrap()
+            .contains("KEEP"),
+        "conflict must NOT silently overwrite unmanaged skill"
+    );
+
+    // Explicit overwrite succeeds and deploys managed targets.
+    let applied_v1 = import_local_skill_for_platform(
+        &incoming_v1,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(applied_v1.status, SkillMutationStatus::Applied);
+    assert!(
+        fs::read_to_string(unmanaged_ssot.join("SKILL.md"))
+            .unwrap()
+            .contains("V1")
+    );
+
+    // 2. User manually edits SSOT -> re-import v2 without overwrite MUST return LocallyModified conflict.
+    fs::write(
+        unmanaged_ssot.join("SKILL.md"),
+        "---\nname: guarded\ndescription: User manual edit\n---\nUSER_EDIT\n",
+    )
+    .unwrap();
+    let incoming_v2 = tmp.path().join("incoming-v2");
+    fs::create_dir_all(&incoming_v2).unwrap();
+    fs::write(
+        incoming_v2.join("SKILL.md"),
+        "---\nname: guarded\ndescription: Imported v2\n---\nV2\n",
+    )
+    .unwrap();
+    let edited_conflict = import_local_skill_for_platform(
+        &incoming_v2,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(edited_conflict.status, SkillMutationStatus::Conflict);
+    assert!(
+        edited_conflict
+            .conflicts
+            .iter()
+            .any(|c| c.provider_id.is_none() && c.reason == SkillConflictReason::LocallyModified)
+    );
+    assert!(
+        fs::read_to_string(unmanaged_ssot.join("SKILL.md"))
+            .unwrap()
+            .contains("USER_EDIT")
+    );
+
+    // Confirm overwrite -> v2 installed cleanly.
+    let applied_v2 = import_local_skill_for_platform(
+        &incoming_v2,
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(applied_v2.status, SkillMutationStatus::Applied);
+
+    // 3. User manually edits the Windows Antigravity real copy -> sync & uninstall MUST report conflict.
+    let agy_copy = ws.join(".gemini/antigravity/skills/guarded");
+    fs::write(
+        agy_copy.join("SKILL.md"),
+        "---\nname: guarded\ndescription: Custom Antigravity edit\n---\nAGY_CUSTOM\n",
+    )
+    .unwrap();
+
+    let sync_conflict = sync_canonical_skill_for_platform(
+        "guarded",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(sync_conflict.status, SkillMutationStatus::Conflict);
+    assert!(sync_conflict.conflicts.iter().any(|c| {
+        c.provider_id.as_deref() == Some("antigravity")
+            && c.reason == SkillConflictReason::LocallyModified
+    }));
+    assert!(
+        fs::read_to_string(agy_copy.join("SKILL.md"))
+            .unwrap()
+            .contains("AGY_CUSTOM")
+    );
+
+    // Discovery surfaces the edited Antigravity override AND conflict metadata when manifest is active.
+    let disc = discover_skills_with_roots_and_manifest(
+        Some(Uuid::new_v4()),
+        Some(&ws),
+        &roots,
+        &[],
+        Some("antigravity"),
+        Some(&manifest),
+    );
+    assert!(
+        disc.skills
+            .iter()
+            .any(|s| s.source_label == ".gemini/antigravity/skills" && s.name == "guarded")
+    );
+
+    // Uninstall without force MUST refuse and leave files intact.
+    let uninstall_conflict = uninstall_canonical_skill_for_platform(
+        "guarded",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        false,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(uninstall_conflict.status, SkillMutationStatus::Conflict);
+    assert!(unmanaged_ssot.exists());
+    assert!(agy_copy.exists());
+
+    // Replace Claude's symlink with an unrelated external folder to verify uninstall NEVER deletes
+    // unmanaged external directories while still cleaning managed targets and trashing SSOT.
+    let claude_path = ws.join(".claude/skills/guarded");
+    if cfg!(windows) {
+        let _ = fs::remove_dir(&claude_path).or_else(|_| fs::remove_file(&claude_path));
+    } else {
+        let _ = fs::remove_file(&claude_path);
+    }
+    fs::create_dir_all(&claude_path).unwrap();
+    fs::write(claude_path.join("SKILL.md"), "EXTERNAL_CLAUDE_KEEP").unwrap();
+
+    let uninstalled = uninstall_canonical_skill_for_platform(
+        "guarded",
+        SkillManageScope::Workspace,
+        Some(&ws),
+        &roots,
+        &manifest,
+        true,
+        HostPlatform::Windows,
+    )
+    .unwrap();
+    assert_eq!(uninstalled.status, SkillMutationStatus::Applied);
+    assert!(!unmanaged_ssot.exists(), "SSOT should be moved to OS Trash");
+    assert!(
+        !agy_copy.exists(),
+        "Confirmed managed Antigravity copy should be cleaned"
+    );
+    assert!(
+        claude_path.join("SKILL.md").is_file(),
+        "Unmanaged external Claude folder must never be deleted on uninstall"
+    );
+    assert!(
+        uninstalled
+            .skipped_targets
+            .iter()
+            .any(|p| p.contains(".claude/skills/guarded"))
+    );
+
+    // 4. End-to-end AgentRuntime async flow verifying cache invalidation on import/sync/uninstall.
+    let rt_ws = tmp.path().join("rt-workspace");
+    fs::create_dir_all(&rt_ws).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        tmp.path().join("agent.sqlite3"),
+        [
+            Arc::new(PromptCaptureAdapter::new(Arc::new(Mutex::new(Vec::new()))))
+                as Arc<dyn ProviderAdapter>,
+        ],
+    )
+    .build()
+    .unwrap();
+    let registered = runtime.register_workspace(rt_ws.clone()).await.unwrap();
+
+    let before = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: false,
+        })
+        .await
+        .unwrap();
+    assert!(!before.skills.iter().any(|s| s.name == "guarded"));
+
+    let rt_import = runtime
+        .import_local_skill(ImportLocalSkillRequest {
+            source_path: incoming_v2.to_string_lossy().into_owned(),
+            scope: SkillManageScope::Workspace,
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            overwrite_conflicts: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rt_import.status, SkillMutationStatus::Applied);
+
+    // Even with `force_refresh: false`, cache was invalidated so the new skill appears immediately.
+    let after_import = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: false,
+        })
+        .await
+        .unwrap();
+    let found = after_import
+        .skills
+        .iter()
+        .find(|s| s.name == "guarded" && s.scope == SkillScope::Workspace)
+        .expect("imported skill visible immediately");
+    assert_eq!(found.canonical_slug.as_deref(), Some("guarded"));
+    assert!(found.managed_by_pamu);
+    assert!(found.sync_conflicts.is_empty());
+
+    let rt_sync = runtime
+        .sync_skill(SyncSkillRequest {
+            scope: SkillManageScope::Workspace,
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            skill_slug: "guarded".into(),
+            overwrite_conflicts: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rt_sync.status, SkillMutationStatus::Applied);
+
+    let rt_uninstall = runtime
+        .uninstall_skill(UninstallSkillRequest {
+            scope: SkillManageScope::Workspace,
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            skill_slug: "guarded".into(),
+            force: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rt_uninstall.status, SkillMutationStatus::Applied);
+    assert!(!rt_ws.join(".agents/skills/guarded").exists());
+
+    let after_uninstall = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: false,
+        })
+        .await
+        .unwrap();
+    assert!(
+        !after_uninstall
+            .skills
+            .iter()
+            .any(|s| s.name == "guarded" && s.scope == SkillScope::Workspace)
+    );
+    runtime.shutdown().await;
+}

@@ -2,6 +2,7 @@
 //! and RAII local IPC connection accounting shared across desktop host subsystems.
 
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -10,21 +11,32 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, StorageFailureKind, diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
-    host_contracts::NotificationClickedEvent,
+    CommandFailureCode, StorageFailureKind,
+    diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
+    host_contracts::{
+        DeepLinkRoute, MAX_PENDING_DEEP_LINKS, NotificationClickedEvent, PendingDeepLinkEvent,
+        WorkspaceLaunchRequestedEvent,
+    },
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
     host_store::secrets::SecretStoreError,
-    lifecycle::native_failure::{FailureNotice, StartupStorageFailure},
+    lifecycle::{
+        cli::DesktopLaunchMode,
+        native_failure::{FailureNotice, StartupStorageFailure},
+    },
 };
 
 pub(super) const WAITING: u8 = 0;
 pub(in crate::lifecycle) const READY: u8 = 1;
 pub(super) const FALLBACK: u8 = 2;
 pub(super) const FAILED: u8 = 3;
+
+const LAUNCH_MODE_FOREGROUND: u8 = 0;
+const LAUNCH_MODE_AUTOSTART: u8 = 1;
+const LAUNCH_MODE_BACKGROUND_MCP: u8 = 2;
 
 /// Category of a controlled startup or credential-vault error exposed to local callers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,12 +252,38 @@ impl LocalIpcConnectionTracker {
     }
 }
 
+/// Synchronized delivery state guaranteeing exact-once handoff of cold/warm CLI workspace launches
+/// (`pamu .` / `<dir>`) between startup buffering and frontend event subscription.
+#[derive(Default)]
+struct WorkspaceLaunchDeliveryState {
+    listener_ready: bool,
+    pending: Option<WorkspaceLaunchRequestedEvent>,
+}
+
+/// Bounded monotonic `peek`/`ack` pending queue for validated OS `pamu://` deep links.
+/// Prevents cold-start loss under React StrictMode double-effects and caps memory to
+/// `MAX_PENDING_DEEP_LINKS` (dropping oldest on overflow).
+struct PendingDeepLinkQueue {
+    next_seq: u64,
+    items: VecDeque<PendingDeepLinkEvent>,
+}
+
+impl Default for PendingDeepLinkQueue {
+    /// Initializes an empty monotonic deep-link queue starting sequence numbers at `1`.
+    fn default() -> Self {
+        Self {
+            next_seq: 1,
+            items: VecDeque::new(),
+        }
+    }
+}
+
 /// Shares reversible UI health, two-phase launch state, controlled startup/vault errors,
 /// fullscreen hide intent, and headless activity counters between the host and WebView commands.
 #[derive(Default)]
 pub struct Startup {
     phase: AtomicU8,
-    background_launch: AtomicBool,
+    launch_mode: AtomicU8,
     foreground_activated: AtomicBool,
     services_installed: AtomicBool,
     main_window_created: AtomicBool,
@@ -259,18 +297,35 @@ pub struct Startup {
     activity: Arc<HeadlessActivityCounters>,
     deferred_native_failure: Mutex<Option<DeferredNativeFailure>>,
     pending_notification_click: Mutex<Option<NotificationClickedEvent>>,
+    workspace_launch: Mutex<WorkspaceLaunchDeliveryState>,
+    deep_links: Mutex<PendingDeepLinkQueue>,
 }
 
 impl Startup {
-    /// Records whether this process launched with `--background` before storage assembly begins.
-    pub fn configure_launch_mode(&self, background: bool) {
-        self.background_launch.store(background, Ordering::Release);
+    /// Records the desktop process launch mode (`Foreground`, `Autostart`, or `BackgroundMcp`)
+    /// before asynchronous storage assembly begins.
+    pub fn configure_launch_mode(&self, mode: DesktopLaunchMode) {
+        let encoded = match mode {
+            DesktopLaunchMode::Foreground => LAUNCH_MODE_FOREGROUND,
+            DesktopLaunchMode::Autostart => LAUNCH_MODE_AUTOSTART,
+            DesktopLaunchMode::BackgroundMcp => LAUNCH_MODE_BACKGROUND_MCP,
+        };
+        self.launch_mode.store(encoded, Ordering::Release);
         self.activity.idle_notify.notify_waiters();
     }
 
-    /// Reports whether this process was initially started with `--background`.
-    pub fn is_background_launch(&self) -> bool {
-        self.background_launch.load(Ordering::Acquire)
+    /// Returns the desktop process launch mode configured at startup.
+    pub fn launch_mode(&self) -> DesktopLaunchMode {
+        match self.launch_mode.load(Ordering::Acquire) {
+            LAUNCH_MODE_AUTOSTART => DesktopLaunchMode::Autostart,
+            LAUNCH_MODE_BACKGROUND_MCP => DesktopLaunchMode::BackgroundMcp,
+            _ => DesktopLaunchMode::Foreground,
+        }
+    }
+
+    /// Reports whether this process was initially started via MCP `--background`.
+    pub fn is_background_mcp_launch(&self) -> bool {
+        self.launch_mode() == DesktopLaunchMode::BackgroundMcp
     }
 
     /// Marks asynchronous host service assembly complete (`install_host_services`).
@@ -288,14 +343,14 @@ impl Startup {
         self.pending_activation.store(true, Ordering::Release);
     }
 
+    /// Reports whether a foreground activation request is currently queued.
+    pub fn has_pending_activation(&self) -> bool {
+        self.pending_activation.load(Ordering::Acquire)
+    }
+
     /// Atomically consumes a coalesced foreground activation request.
     pub fn take_pending_activation(&self) -> bool {
         self.pending_activation.swap(false, Ordering::AcqRel)
-    }
-
-    /// Reports whether initial startup should create the primary window right after service install.
-    pub fn should_create_initial_window(&self) -> bool {
-        !self.is_background_launch() || self.pending_activation.load(Ordering::Acquire)
     }
 
     /// Claims one-time creation of the primary desktop window (`ensure_main_window`).
@@ -323,9 +378,9 @@ impl Startup {
         self.activity.idle_notify.notify_waiters();
     }
 
-    /// Reports whether blocking OS modal dialogs must be suppressed (headless `--background` mode).
+    /// Reports whether blocking OS modal dialogs must be suppressed (headless `--background` MCP mode).
     pub fn should_suppress_native_dialogs(&self) -> bool {
-        self.is_background_launch()
+        self.is_background_mcp_launch()
             && !self.has_opened_main_window()
             && !self.foreground_activated.load(Ordering::Acquire)
     }
@@ -478,6 +533,81 @@ impl Startup {
             .lock()
             .expect("pending notification lock poisoned")
             .take()
+    }
+
+    /// Buffers a cold-start CLI workspace launch and promotes foreground activation so silent mode is bypassed.
+    pub fn queue_cold_workspace_launch(&self, path: String) {
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        guard.pending = Some(WorkspaceLaunchRequestedEvent { path });
+        drop(guard);
+        self.request_pending_activation();
+    }
+
+    /// Routes a warm-start CLI workspace launch: returns `Some(event)` to emit immediately when the
+    /// frontend listener is already attached and the main window exists, or buffers it until ready.
+    pub fn route_workspace_launch(
+        &self,
+        path: String,
+        main_window_present: bool,
+    ) -> Option<WorkspaceLaunchRequestedEvent> {
+        let event = WorkspaceLaunchRequestedEvent { path };
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        if guard.listener_ready && main_window_present {
+            return Some(event);
+        }
+        guard.pending = Some(event);
+        None
+    }
+
+    /// Marks the frontend workspace-launch listener ready and atomically returns any buffered launch.
+    pub fn mark_workspace_launch_ready_and_take(&self) -> Option<WorkspaceLaunchRequestedEvent> {
+        let mut guard = self
+            .workspace_launch
+            .lock()
+            .expect("workspace launch lock poisoned");
+        guard.listener_ready = true;
+        guard.pending.take()
+    }
+
+    /// Enqueues a validated deep link into the bounded monotonic queue (dropping oldest on overflow)
+    /// and promotes foreground activation so cold-start deep links always bypass silent tray/autostart.
+    pub fn enqueue_deep_link(&self, route: DeepLinkRoute) -> PendingDeepLinkEvent {
+        let mut guard = self.deep_links.lock().expect("deep link lock poisoned");
+        let seq = guard.next_seq;
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        while guard.items.len() >= MAX_PENDING_DEEP_LINKS {
+            guard.items.pop_front();
+        }
+        let event = PendingDeepLinkEvent { seq, route };
+        guard.items.push_back(event.clone());
+        drop(guard);
+        self.request_pending_activation();
+        event
+    }
+
+    /// Non-destructively peeks the oldest unacknowledged pending deep link (StrictMode-safe).
+    pub fn peek_pending_deep_link(&self) -> Option<PendingDeepLinkEvent> {
+        self.deep_links
+            .lock()
+            .expect("deep link lock poisoned")
+            .items
+            .front()
+            .cloned()
+    }
+
+    /// Monotonically acknowledges all pending deep links with `item.seq <= seq` and returns the next head.
+    pub fn ack_pending_deep_link(&self, seq: u64) -> Option<PendingDeepLinkEvent> {
+        let mut guard = self.deep_links.lock().expect("deep link lock poisoned");
+        while guard.items.front().is_some_and(|item| item.seq <= seq) {
+            guard.items.pop_front();
+        }
+        guard.items.front().cloned()
     }
 
     /// Returns the raw startup phase value (`WAITING`, `READY`, `FALLBACK`, `FAILED`).

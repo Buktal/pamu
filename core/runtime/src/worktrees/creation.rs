@@ -346,6 +346,8 @@ pub(crate) enum WorktreeAddMode<'a> {
     CreateBranch {
         branch_name: &'a str,
         start_commit: &'a str,
+        no_checkout: bool,
+        hooks_dir: Option<&'a Path>,
     },
     CheckoutExistingBranch {
         branch_name: &'a str,
@@ -378,30 +380,31 @@ fn build_worktree_add_command(binary: &Path, spec: &WorktreeAddSpec<'_>) -> Comm
             "safe.bareRepository=explicit",
             "-c",
             "core.longpaths=true",
-            "worktree",
-            "add",
         ]);
     match spec.mode {
         WorktreeAddMode::CreateBranch {
             branch_name,
             start_commit,
+            no_checkout,
+            hooks_dir,
         } => {
+            if let Some(hooks_dir) = hooks_dir {
+                command
+                    .arg("-c")
+                    .arg(format!("core.hooksPath={}", hooks_dir.to_string_lossy()));
+            }
+            command.args(["worktree", "add", "--no-track"]);
+            if no_checkout {
+                command.arg("--no-checkout");
+            }
             command
-                .args([
-                    "--no-track",
-                    "--lock",
-                    "--reason",
-                    &lock_reason,
-                    "-b",
-                    branch_name,
-                    "--",
-                ])
+                .args(["--lock", "--reason", &lock_reason, "-b", branch_name, "--"])
                 .arg(spec.worktree_path)
                 .arg(start_commit);
         }
         WorktreeAddMode::CheckoutExistingBranch { branch_name } => {
             command
-                .args(["--lock", "--reason", &lock_reason, "--"])
+                .args(["worktree", "add", "--lock", "--reason", &lock_reason, "--"])
                 .arg(spec.worktree_path)
                 .arg(branch_name);
         }

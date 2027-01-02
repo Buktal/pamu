@@ -22,12 +22,14 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getDefaultProviderCapabilities } from "@/features/providers";
 import {
   evaluateSidebarThreadForkAvailability,
   evaluateTurnForkAvailability,
   executeForkThread,
+  ForkDestinationMenuItems,
   ForkNoticeDivider,
   type ForkNoticeTurnItem,
   isEarlierTurnInBinding,
@@ -471,6 +473,7 @@ describe("executeForkThread command seam", () => {
       sourceThreadId: parent.id,
       upToTurnId: "turn-1",
       target: "new_worktree",
+      carryUncommittedChanges: false,
     });
 
     // Sidebar cache remains flat with child prepended alongside parent.
@@ -481,6 +484,48 @@ describe("executeForkThread command seam", () => {
     const nav = useNavigationStore.getState();
     expect(nav.activeThreadId).toBe("th-child");
     expect(nav.activeWorkspaceId).toBe("ws-1");
+  });
+
+  test("forwards carryUncommittedChanges: true when requested on new_worktree fork", async () => {
+    const queryClient = new QueryClient();
+    const parent = makeThread();
+    const child = makeThread({
+      id: "th-child-carry",
+      worktreePath: "/repo/.worktrees/pamu-carry",
+      worktreeBranch: "pamu/carry-1",
+    });
+    const captured: ForkThreadRequest[] = [];
+    installTestTransports({
+      agent: {
+        forkThread: async (request): Promise<ForkThreadResult> => {
+          captured.push(request);
+          return {
+            thread: child,
+            sourceThreadId: parent.id,
+            sourceTurnId: null,
+            sourceTurnOrdinal: null,
+            createdWorktree: true,
+            worktreeBootstrap: null,
+          };
+        },
+      },
+    });
+
+    await executeForkThread(
+      {
+        sourceThreadId: parent.id,
+        target: "new_worktree",
+        carryUncommittedChanges: true,
+      },
+      queryClient,
+    );
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toMatchObject({
+      sourceThreadId: parent.id,
+      target: "new_worktree",
+      carryUncommittedChanges: true,
+    });
   });
 
   test("surfaces failure via appToast without mutating active thread selection", async () => {
@@ -620,5 +665,58 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-1");
     expect(useNavigationStore.getState().searchOpen).toBe(false);
     expect(useNavigationStore.getState().primedSearch).toBeNull();
+  });
+
+  test("ForkDestinationMenuItems shows carry-uncommitted-changes option only when dirty in zh-CN and en-US", async () => {
+    const cleanHtml = await renderInLocale(
+      "zh-CN",
+      createElement(
+        DropdownMenu,
+        { open: true },
+        createElement(ForkDestinationMenuItems, {
+          hasUncommittedChanges: false,
+          onSelect: () => {},
+        }),
+      ),
+    );
+    expect(cleanHtml).toContain('data-testid="fork-target-current-root"');
+    expect(cleanHtml).toContain('data-testid="fork-target-new-worktree"');
+    expect(cleanHtml).not.toContain(
+      'data-testid="fork-target-new-worktree-carry"',
+    );
+
+    const dirtyZhHtml = await renderInLocale(
+      "zh-CN",
+      createElement(
+        DropdownMenu,
+        { open: true },
+        createElement(ForkDestinationMenuItems, {
+          hasUncommittedChanges: true,
+          onSelect: () => {},
+        }),
+      ),
+    );
+    expect(dirtyZhHtml).toContain(
+      'data-testid="fork-target-new-worktree-carry"',
+    );
+    expect(dirtyZhHtml).toContain("在新工作副本中分叉（携带未提交改动）");
+
+    const dirtyEnHtml = await renderInLocale(
+      "en-US",
+      createElement(
+        DropdownMenu,
+        { open: true },
+        createElement(ForkDestinationMenuItems, {
+          hasUncommittedChanges: true,
+          onSelect: () => {},
+        }),
+      ),
+    );
+    expect(dirtyEnHtml).toContain(
+      'data-testid="fork-target-new-worktree-carry"',
+    );
+    expect(dirtyEnHtml).toContain(
+      "Fork into a new worktree copy (carry uncommitted changes)",
+    );
   });
 });

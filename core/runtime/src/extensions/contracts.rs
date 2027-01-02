@@ -109,7 +109,179 @@ const fn default_user_invocable() -> bool {
     true
 }
 
-/// Read-only metadata for one discovered skill (`SKILL.md` or provider-native).
+/// Target scope for canonical `.agents/skills` import, cross-CLI sync, and uninstall mutations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillManageScope {
+    UserGlobal,
+    Workspace,
+}
+
+/// Outcome status of a managed skill import, sync, or uninstall operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillMutationStatus {
+    Applied,
+    Conflict,
+}
+
+/// Reason why a canonical skill directory or CLI sync target refused silent overwrite or removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillConflictReason {
+    UnmanagedExisting,
+    LocallyModified,
+}
+
+/// Structured ownership or local-edit conflict entry surfaced for explicit user confirmation.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillConflictEntry {
+    pub provider_id: Option<String>,
+    pub display_path: String,
+    pub reason: SkillConflictReason,
+}
+
+/// Platform transport used to expose a canonical `.agents/skills/<slug>` entry to a CLI provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillSyncMethod {
+    Native,
+    Symlink,
+    Junction,
+    Copy,
+}
+
+/// Per-CLI sync outcome reported after importing or syncing a canonical `.agents/skills` entry.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSyncTargetOutcome {
+    pub provider_id: String,
+    pub method: SkillSyncMethod,
+    pub display_path: Option<String>,
+}
+
+/// Request payload for `agent_import_local_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLocalSkillRequest {
+    pub source_path: String,
+    pub scope: SkillManageScope,
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub overwrite_conflicts: bool,
+}
+
+/// Result returned by `agent_import_local_skill` and `agent_sync_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportLocalSkillResult {
+    pub status: SkillMutationStatus,
+    pub skill_slug: String,
+    pub skill_name: String,
+    pub scope: SkillManageScope,
+    pub canonical_path: String,
+    pub synced_targets: Vec<SkillSyncTargetOutcome>,
+    pub conflicts: Vec<SkillConflictEntry>,
+}
+
+/// Request payload for `agent_sync_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSkillRequest {
+    pub scope: SkillManageScope,
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    pub skill_slug: String,
+    #[serde(default)]
+    pub overwrite_conflicts: bool,
+}
+
+/// Request payload for `agent_uninstall_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallSkillRequest {
+    pub scope: SkillManageScope,
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    pub skill_slug: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Result returned by `agent_uninstall_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UninstallSkillResult {
+    pub status: SkillMutationStatus,
+    pub skill_slug: String,
+    pub scope: SkillManageScope,
+    pub trashed_path: Option<String>,
+    pub removed_targets: Vec<String>,
+    pub skipped_targets: Vec<String>,
+    pub conflicts: Vec<SkillConflictEntry>,
+}
+
+/// Request payload for `agent_search_remote_skills`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRemoteSkillsRequest {
+    pub query: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// One validated skill entry returned from the public skills directory (`skills.sh`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillCatalogItem {
+    pub id: String,
+    pub skill_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub source: String,
+    pub subpath: Option<String>,
+    pub installs: Option<u64>,
+    pub url: Option<String>,
+}
+
+/// Bounded response returned by `agent_search_remote_skills`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRemoteSkillsResult {
+    pub query: String,
+    pub items: Vec<RemoteSkillCatalogItem>,
+    pub truncated: bool,
+}
+
+/// Request payload for `agent_install_remote_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRemoteSkillRequest {
+    pub source: String,
+    #[serde(default)]
+    pub git_ref: Option<String>,
+    #[serde(default)]
+    pub subpath: Option<String>,
+    #[serde(default)]
+    pub skill_id: Option<String>,
+    pub scope: SkillManageScope,
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub overwrite_conflicts: bool,
+}
+
+/// Metadata for one discovered skill (`SKILL.md` or provider-native).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillEntry {
@@ -131,6 +303,12 @@ pub struct SkillEntry {
     #[serde(default)]
     pub user_invocation_only: bool,
     pub recognized_by: Vec<String>,
+    #[serde(default)]
+    pub canonical_slug: Option<String>,
+    #[serde(default)]
+    pub managed_by_pamu: bool,
+    #[serde(default)]
+    pub sync_conflicts: Vec<SkillConflictEntry>,
 }
 
 /// Origin scanner domain for a workspace extensions discovery diagnostic.

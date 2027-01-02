@@ -44,6 +44,7 @@ mod diagnostics_bundle_tests {
             }),
             hidden_models: Vec::new(),
             favorite_models: Vec::new(),
+            cost_multiplier_bps: None,
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -75,6 +76,7 @@ mod diagnostics_bundle_tests {
             }),
             hidden_models: Vec::new(),
             favorite_models: Vec::new(),
+            cost_multiplier_bps: None,
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -91,9 +93,16 @@ mod diagnostics_bundle_tests {
     fn settings_snapshot_includes_all_v1_fields_without_secret_refs() {
         let settings = DesktopSettings {
             close_to_tray: true,
+            launch_at_login: true,
+            start_minimized_to_tray: true,
             ui_zoom_percent: 120,
             ui_font_size: 16,
+            ui_font_family: Some("Inter".to_string()),
             code_font_size: 15,
+            code_font_family: Some("Fira Code".to_string()),
+            code_word_wrap: true,
+            terminal_font_size: 14,
+            terminal_font_family: Some("MesloLGS NF".to_string()),
             preferred_external_editor: Some("code".to_string()),
             worktrees_directory: Some(r"D:\PamuWorktrees".to_string()),
             previous_worktrees_directories: vec![r"D:\OldWorktrees".to_string()],
@@ -103,6 +112,7 @@ mod diagnostics_bundle_tests {
                 no_proxy: Some("localhost".to_string()),
                 username: None,
                 password_secret_ref: None,
+                custom_ca_cert_path: None,
             },
             disabled_user_skills: vec!["demo-skill".to_string()],
             ..DesktopSettings::default()
@@ -111,9 +121,16 @@ mod diagnostics_bundle_tests {
         let snap = build_settings_snapshot(&settings);
         assert_eq!(snap.version, 1);
         assert!(snap.close_to_tray);
+        assert!(snap.launch_at_login);
+        assert!(snap.start_minimized_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
         assert_eq!(snap.ui_font_size, 16);
+        assert_eq!(snap.ui_font_family.as_deref(), Some("Inter"));
         assert_eq!(snap.code_font_size, 15);
+        assert_eq!(snap.code_font_family.as_deref(), Some("Fira Code"));
+        assert!(snap.code_word_wrap);
+        assert_eq!(snap.terminal_font_size, 14);
+        assert_eq!(snap.terminal_font_family.as_deref(), Some("MesloLGS NF"));
         assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));
         assert_eq!(
             snap.worktrees_directory.as_deref(),
@@ -229,6 +246,7 @@ mod diagnostics_bundle_tests {
             }),
             hidden_models: Vec::new(),
             favorite_models: Vec::new(),
+            cost_multiplier_bps: None,
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -289,6 +307,46 @@ mod nsis_hooks_tests {
         assert!(hooks.contains("$PROFILE\\.pamu\\data\\providers"));
         assert!(hooks.contains("$PROFILE\\.pamu\\data\\antigravity-tmp"));
         assert!(hooks.contains("$LOCALAPPDATA\\pamu-webview"));
+        // Non-upgrade full uninstall must unconditionally clean Pamu-owned Windows login autostart
+        // values (matching `productName` / `AUTOSTART_APP_NAME`) without wiping other apps' Run keys.
+        let post_uninstall = hooks
+            .split("!macro NSIS_HOOK_POSTUNINSTALL")
+            .nth(1)
+            .expect("NSIS_HOOK_POSTUNINSTALL body");
+        let run_cleanup = r#"DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}""#;
+        let startup_approved_cleanup = r#"DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}""#;
+        assert!(post_uninstall.contains(run_cleanup));
+        assert!(post_uninstall.contains(startup_approved_cleanup));
+        let run_pos = post_uninstall.find(run_cleanup).unwrap();
+        let data_cleanup_pos = post_uninstall.find("$PamuShouldCleanData = 1").unwrap();
+        assert!(
+            run_pos < data_cleanup_pos,
+            "autostart registry cleanup must execute on every non-upgrade full uninstall, not only when DeleteAppData is checked"
+        );
+        let managed_skills_cleanup = r#"Delete "$PROFILE\.pamu\data\managed-skills.json""#;
+        let managed_skills_pos = post_uninstall
+            .find(managed_skills_cleanup)
+            .expect("NSIS_HOOK_POSTUNINSTALL must clean managed-skills.json on data cleanup");
+        assert!(
+            managed_skills_pos > data_cleanup_pos,
+            "managed-skills.json deletion must be guarded by $PamuShouldCleanData = 1"
+        );
+        assert!(
+            !hooks.contains(r#"DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Run""#)
+        );
+        assert!(
+            !hooks
+                .contains(r#"DeleteRegKey SHCTX "Software\Microsoft\Windows\CurrentVersion\Run""#)
+        );
+        let expected_product_name = if cfg!(debug_assertions) {
+            let dev_conf_raw = fs::read_to_string(crate_dir.join("tauri.dev.conf.json")).unwrap();
+            let dev_conf: serde_json::Value = serde_json::from_str(&dev_conf_raw).unwrap();
+            dev_conf["productName"].as_str().unwrap().to_string()
+        } else {
+            base_conf["productName"].as_str().unwrap().to_string()
+        };
+        assert_eq!(crate::AUTOSTART_APP_NAME, expected_product_name);
+        assert_eq!(base_conf["productName"], "Pamu");
         assert!(!hooks.contains("$APPDATA\\pamu"));
         assert!(!hooks.contains("win.buktal.pamu"));
         assert!(!hooks.contains("Delete \"$LOCALAPPDATA\\Pamu"));
@@ -303,6 +361,44 @@ mod nsis_hooks_tests {
         // Must NEVER touch external CLI directories.
         assert!(!hooks.contains("\\.claude"));
         assert!(!hooks.contains("\\.codex"));
+    }
+
+    /// Verifies Windows NSIS full uninstall (`$UpdateMode <> 1`) cleans ONLY Pamu's own recorded
+    /// user `PATH` entry matching `$INSTDIR`, preserving `REG_SZ`/`REG_EXPAND_SZ`, unrelated entries,
+    /// zero `.cmd` wrappers, and broadcasting `WM_SETTINGCHANGE`.
+    #[test]
+    fn windows_nsis_hooks_clean_owned_user_path_on_full_uninstall() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let hooks = fs::read_to_string(crate_dir.join("windows/hooks.nsi")).unwrap();
+        let post_uninstall = hooks
+            .split("!macro NSIS_HOOK_POSTUNINSTALL")
+            .nth(1)
+            .expect("NSIS_HOOK_POSTUNINSTALL body");
+
+        let path_cleanup_pos = post_uninstall
+            .find("!insertmacro PAMU_CLEAN_OWNED_USER_PATH")
+            .expect("NSIS_HOOK_POSTUNINSTALL must invoke PAMU_CLEAN_OWNED_USER_PATH");
+        let update_guard_pos = post_uninstall
+            .find("${If} $UpdateMode <> 1")
+            .expect("NSIS_HOOK_POSTUNINSTALL must guard with $UpdateMode <> 1");
+        let data_cleanup_pos = post_uninstall
+            .find("$PamuShouldCleanData = 1")
+            .expect("NSIS_HOOK_POSTUNINSTALL must guard app data cleanup");
+        assert!(
+            update_guard_pos < path_cleanup_pos && path_cleanup_pos < data_cleanup_pos,
+            "owned user PATH cleanup must run on every non-upgrade full uninstall, not only when DeleteAppData is checked"
+        );
+
+        assert!(hooks.contains("!macro PAMU_CLEAN_OWNED_USER_PATH"));
+        assert!(hooks.contains(pamu_platform::cli_path::WINDOWS_CLI_PATH_OWNER_VALUE));
+        assert!(hooks.contains("DoNotExpandEnvironmentNames"));
+        assert!(hooks.contains("GetValueKind('Path')"));
+        assert!(hooks.contains("SendMessageTimeoutW"));
+        assert!(hooks.contains(r#"w "Environment""#));
+        assert!(!hooks.contains("pamu.cmd"));
+        assert!(!hooks.contains("pamu.bat"));
+        assert!(!hooks.contains(r#"DeleteRegKey HKCU "Environment""#));
+        assert!(!hooks.contains(r#"DeleteRegValue HKCU "Environment" "Path""#));
     }
 }
 
@@ -587,6 +683,8 @@ mod security_and_ipc_permissions_tests {
             "capabilities/default.json drifted from least-privilege allowlist"
         );
         for forbidden_prefix in [
+            "autostart:",
+            "deep-link:",
             "shell:",
             "fs:",
             "opener:",
@@ -640,6 +738,31 @@ mod security_and_ipc_permissions_tests {
                 "external URL must be rejected: {rejected:?}"
             );
         }
+    }
+
+    /// Verifies `tauri.conf.json` (release `pamu`) and `tauri.dev.conf.json` (dev `pamu-dev`)
+    /// isolate OS deep-link schemes and debug builds skip runtime OS handler registration.
+    #[test]
+    fn tauri_deep_link_configs_isolate_release_and_dev_schemes() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let release_conf: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(crate_dir.join("tauri.conf.json")).unwrap())
+                .unwrap();
+        let dev_conf: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(crate_dir.join("tauri.dev.conf.json")).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            release_conf["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!(["pamu"])
+        );
+        assert_eq!(
+            dev_conf["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!(["pamu-dev"])
+        );
+        assert!(!crate::should_register_runtime_deep_link_scheme(true));
+        assert!(crate::should_register_runtime_deep_link_scheme(false));
     }
 }
 
@@ -763,7 +886,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 226, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 244, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -830,8 +953,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            226,
-            "expected exact 226 production #[tauri::command] handlers under src/commands/"
+            244,
+            "expected exact 244 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [

@@ -4,6 +4,12 @@
 
 export { CustomModelInlineEditor } from "./CustomModelInlineEditor";
 export {
+  compileCustomModelPricingDraft,
+  createCustomModelPricingDraft,
+  formatNanodollarsToUsdPerMillion,
+  parseUsdPerMillionToNanodollars,
+} from "./customModelPricing";
+export {
   AUTO_FOLD_MODEL_THRESHOLD,
   buildDeletedModelPatch,
   buildEditedModelPatch,

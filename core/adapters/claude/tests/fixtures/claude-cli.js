@@ -301,6 +301,55 @@ if (process.argv.includes("--version")) {
   for await (const line of lines) {
     const message = JSON.parse(line);
     if (message.type === "control_request") {
+      if (message.request?.subtype === "get_usage") {
+        const usageMode = process.env.PAMU_CLAUDE_USAGE_MODE ?? "rate_limits";
+        if (usageMode === "unsupported") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "error",
+              request_id: message.request_id,
+              error: "Unsupported control request: get_usage",
+            },
+          });
+        } else if (usageMode === "unavailable") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: message.request_id,
+              response: {
+                subscription_type: null,
+                rate_limits_available: false,
+                rate_limits: null,
+              },
+            },
+          });
+        } else if (usageMode !== "hang") {
+          send({
+            type: "control_response",
+            response: {
+              subtype: "success",
+              request_id: message.request_id,
+              response: {
+                subscription_type: "max",
+                rate_limits_available: true,
+                rate_limits: {
+                  five_hour: {
+                    utilization: 27,
+                    resets_at: "2030-01-01T05:00:00.000Z",
+                  },
+                  seven_day: {
+                    utilization: 54,
+                    resets_at: "2030-01-07T00:00:00.000Z",
+                  },
+                },
+              },
+            },
+          });
+        }
+        continue;
+      }
       if (message.request?.subtype === "set_model") {
         hotSwitchedModel = message.request.model ?? null;
       }
@@ -362,6 +411,11 @@ if (process.argv.includes("--version")) {
             leakedClaudeCode: process.env.CLAUDECODE ?? null,
             leakedSessionId: process.env.CLAUDE_CODE_SESSION_ID ?? null,
             leakedElectron: process.env.ELECTRON_RUN_AS_NODE ?? null,
+            anthropicModel: process.env.ANTHROPIC_MODEL ?? null,
+            anthropicHaikuModel: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? null,
+            anthropicSonnetModel: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? null,
+            anthropicOpusModel: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? null,
+            claudeSubagentModel: process.env.CLAUDE_CODE_SUBAGENT_MODEL ?? null,
           }),
         );
       } else if (

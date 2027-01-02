@@ -20,15 +20,17 @@ pub fn agent_providers(
 }
 
 /// Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side.
+/// Triggers zero-token quota window refresh only when `refresh_quota` is explicitly `Some(true)`.
 #[tauri::command]
 pub async fn agent_probe_instance(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     instance_id: String,
+    refresh_quota: Option<bool>,
 ) -> HostResult<ProviderStatus> {
     host.require_services()?
         .runtime
-        .probe_instance(&instance_id)
+        .probe_instance(&instance_id, refresh_quota.unwrap_or(false))
         .await
         .map_err(HostCommandError::from)
 }

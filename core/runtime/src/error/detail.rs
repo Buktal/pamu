@@ -159,10 +159,15 @@ impl PullRequestError {
             Self::UnsupportedHost
             | Self::GhNotInstalled
             | Self::GhUnauthenticated
+            | Self::GlabNotInstalled
+            | Self::GlabUnauthenticated
             | Self::PermissionDenied
             | Self::BranchNotPushed
             | Self::HeadEqualsBase
-            | Self::EmptyTitle => None,
+            | Self::EmptyTitle
+            | Self::InvalidReference
+            | Self::NotFound
+            | Self::RepositoryMismatch => None,
         }
     }
 }
@@ -171,13 +176,25 @@ impl ExtensionsError {
     /// Returns optional dynamic diagnostic detail for this extensions/MCP failure.
     pub fn detail(&self) -> Option<String> {
         match self {
-            Self::NotFound(detail) | Self::InvalidConfig(detail) | Self::ProbeFailed(detail) => {
-                non_empty(detail)
-            }
+            Self::NotFound(detail)
+            | Self::InvalidConfig(detail)
+            | Self::ProbeFailed(detail)
+            | Self::SkillNotFound(detail)
+            | Self::SkillPackageInvalid(detail)
+            | Self::SkillUnsafePath(detail)
+            | Self::SkillTrashFailed(detail)
+            | Self::SkillRegistryUnavailable(detail)
+            | Self::SkillRemoteSourceInvalid(detail)
+            | Self::SkillRemoteTargetBlocked(detail)
+            | Self::SkillRemoteDownloadFailed(detail) => non_empty(detail),
             Self::ExternalMcpLimitReached
             | Self::Disabled
             | Self::ProbeTimeout
-            | Self::NotReady => None,
+            | Self::NotReady
+            | Self::SkillArchiveTooLarge
+            | Self::SkillUnpackedTooLarge
+            | Self::SkillTooManyFiles
+            | Self::SkillDepthExceeded => None,
         }
     }
 }
@@ -211,6 +228,8 @@ impl SessionOpsError {
             | Self::ForkUnsupported
             | Self::ForkAtTurnUnsupported
             | Self::ForkActiveTurnBlocked
+            | Self::ForkGitOperationInProgress
+            | Self::ForkDirtySubmodulesBlocked
             | Self::ForkSourceInstanceUnavailable
             | Self::ForkSourceBindingMissing
             | Self::NativeSessionListUnsupported

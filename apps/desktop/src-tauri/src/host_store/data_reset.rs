@@ -86,9 +86,11 @@ pub fn reset_credentials_vault_with_hook(
             .reset_vault()
             .map_err(CredentialsVaultResetError::SecretStore)?;
         // Drop any cached plaintext proxy credentials from the shared HTTP pool immediately.
-        let _ = pamu_platform::http::configure_outbound_proxy_with_credentials(
+        let cache_dir = settings.data_directory().join("cache");
+        let _ = pamu_platform::http::configure_outbound_proxy_with_credentials_and_cache_dir(
             updated.outbound_proxy.into(),
             None,
+            Some(&cache_dir),
         );
         teardown_hook.on_vault_reset();
         let mut effects = HostConfigEffects::default()

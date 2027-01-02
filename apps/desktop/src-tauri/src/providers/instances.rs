@@ -5,14 +5,15 @@
 //! rollback of newly minted `sec_*` entries if settings persistence fails, and zero plaintext
 //! secret exposure in settings or IPC responses.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
-    CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderConfig,
-    ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ResolvedProviderInstance,
-    ResolvedProviderLaunch, ResolvedRuntimeContext, UpdateProviderInstanceInput,
-    compute_config_fingerprint, is_valid_instance_id, validate_provider_instance_config,
+    CreateProviderInstanceInput, InstancePricingPolicy, InstanceResolveError,
+    MAX_PROVIDER_INSTANCES, ProviderConfig, ProviderInstanceConfig, ProviderInstanceResolver,
+    ProviderLaunchSpec, ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
+    validate_provider_instance_config,
 };
 
 use super::instance_patches::{
@@ -201,6 +202,32 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
                 enabled: inst.enabled,
             })
             .collect()
+    }
+
+    /// Resolves secret-free pricing overrides and loopback endpoint status without reading OS secrets.
+    fn resolve_pricing_policy(&self, instance_id: &str) -> Option<InstancePricingPolicy> {
+        self.settings.with_current(|settings| {
+            settings
+                .provider_instances
+                .get(instance_id)
+                .map(InstancePricingPolicy::from_instance_config)
+        })
+    }
+
+    /// Lists secret-free pricing policies across all configured instances without reading OS secrets.
+    fn list_pricing_policies(&self) -> HashMap<String, InstancePricingPolicy> {
+        self.settings.with_current(|settings| {
+            settings
+                .provider_instances
+                .iter()
+                .map(|(id, inst)| {
+                    (
+                        id.clone(),
+                        InstancePricingPolicy::from_instance_config(inst),
+                    )
+                })
+                .collect()
+        })
     }
 }
 
@@ -393,6 +420,7 @@ pub fn create_instance(
                     .into_iter()
                     .map(|id| id.trim().to_string())
                     .collect(),
+                cost_multiplier_bps: input.cost_multiplier_bps,
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,
@@ -462,6 +490,9 @@ pub fn update_instance(
                     .into_iter()
                     .map(|id| id.trim().to_string())
                     .collect();
+            }
+            if let Some(multiplier) = input.cost_multiplier_bps {
+                updated.cost_multiplier_bps = multiplier;
             }
             if let Some(incoming_config) = input.config {
                 if incoming_config.provider_kind() != existing.provider_kind {

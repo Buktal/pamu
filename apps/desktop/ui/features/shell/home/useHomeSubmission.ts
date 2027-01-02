@@ -90,6 +90,112 @@ export interface ExecuteHomeNewWorktreeSubmissionParams {
   validateReferences?: typeof annotateReferencesBeforeSubmit;
 }
 
+// Collects draft snapshot, staged attachments, validated `@` references, and selection quotes for a launch.
+async function collectHomeLaunchDraftPayload(params: {
+  activeWorkspace: Workspace;
+  hasDraft: boolean;
+  draft: string;
+  richDraft: ComposerRichDraftPayload | null;
+  editorHandle: ComposerEditorHandle | null;
+  validateReferences: typeof annotateReferencesBeforeSubmit;
+}) {
+  const snapshot = readComposerSubmissionSnapshot({
+    editorHandle: params.editorHandle,
+    fallbackText: params.draft,
+    fallbackRichDraft: params.richDraft,
+  });
+  const readyAttachments = toTurnAttachmentMetas(
+    useComposerAttachmentStore.getState().scopes[
+      homeAttachmentScope(params.activeWorkspace.id)
+    ] ?? [],
+  );
+  let validatedReferences = snapshot.references;
+  if (params.hasDraft && snapshot.references.length > 0) {
+    const refCheck = await params.validateReferences({
+      workspaceId: params.activeWorkspace.id,
+      worktreePath: null,
+      references: snapshot.references,
+      applyValidations: (validations) =>
+        params.editorHandle?.applyReferenceValidations(validations) ?? 0,
+    });
+    validatedReferences = refCheck.references;
+  }
+  const pendingQuotes =
+    useSelectionQuoteStore.getState().quotesByScope[
+      homeQuoteScope(params.activeWorkspace.id)
+    ] ?? [];
+  const promptWithQuotes = serializePromptWithQuotes(
+    snapshot.prompt,
+    pendingQuotes,
+  );
+  return {
+    promptText: params.hasDraft ? promptWithQuotes : "",
+    richDraft: params.hasDraft ? snapshot.richDraft : null,
+    attachments: params.hasDraft ? readyAttachments : [],
+    references: params.hasDraft ? validatedReferences : [],
+  };
+}
+
+// Guards a PR / MR checkout Home submission across async `@` reference checks; Rust validates the reference.
+export async function executeHomePrCheckoutSubmission(params: {
+  activeWorkspace: Workspace;
+  hasDraft: boolean;
+  draft: string;
+  richDraft: ComposerRichDraftPayload | null;
+  instanceId: string;
+  permissionMode: PermissionMode;
+  modelId: string | null;
+  reasoningEffort: string | null;
+  prReference: string;
+  guard: TurnSubmitGuard;
+  editorHandle: ComposerEditorHandle | null;
+  onStartNewWorktreeCreation: (
+    request: StartNewWorktreeCreationRequest,
+  ) => void;
+  setComposerError: (error: string | null) => void;
+  setIsSubmitting: (submitting: boolean) => void;
+  messages: { prReferenceRequired: string };
+  validateReferences?: typeof annotateReferencesBeforeSubmit;
+}): Promise<boolean> {
+  if (!params.guard.tryEnterPreparation()) return false;
+  params.setIsSubmitting(true);
+  try {
+    const trimmedReference = params.prReference.trim();
+    if (trimmedReference.length === 0) {
+      params.setComposerError(params.messages.prReferenceRequired);
+      return false;
+    }
+    params.setComposerError(null);
+    const payload = await collectHomeLaunchDraftPayload({
+      activeWorkspace: params.activeWorkspace,
+      hasDraft: params.hasDraft,
+      draft: params.draft,
+      richDraft: params.richDraft,
+      editorHandle: params.editorHandle,
+      validateReferences:
+        params.validateReferences ?? annotateReferencesBeforeSubmit,
+    });
+    params.onStartNewWorktreeCreation({
+      workspace: params.activeWorkspace,
+      startRef: null,
+      branchName: null,
+      prReference: trimmedReference,
+      ...payload,
+      hasDraft: params.hasDraft,
+      execution: {
+        instanceId: params.instanceId,
+        permissionMode: params.permissionMode,
+        modelId: params.modelId,
+        reasoningEffort: params.reasoningEffort,
+      },
+    });
+    return true;
+  } finally {
+    params.guard.leavePreparation();
+    params.setIsSubmitting(false);
+  }
+}
+
 // Guards and validates a new-worktree Home submission across async `@` reference checks.
 export async function executeHomeNewWorktreeSubmission(
   params: ExecuteHomeNewWorktreeSubmissionParams,
@@ -130,47 +236,21 @@ export async function executeHomeNewWorktreeSubmission(
     }
 
     setComposerError(null);
-    const snapshot = readComposerSubmissionSnapshot({
+    const payload = await collectHomeLaunchDraftPayload({
+      activeWorkspace,
+      hasDraft,
+      draft,
+      richDraft,
       editorHandle,
-      fallbackText: draft,
-      fallbackRichDraft: richDraft,
+      validateReferences,
     });
-    const readyAttachments = toTurnAttachmentMetas(
-      useComposerAttachmentStore.getState().scopes[
-        homeAttachmentScope(activeWorkspace.id)
-      ] ?? [],
-    );
-
-    let validatedReferences = snapshot.references;
-    if (hasDraft && snapshot.references.length > 0) {
-      const refCheck = await validateReferences({
-        workspaceId: activeWorkspace.id,
-        worktreePath: null,
-        references: snapshot.references,
-        applyValidations: (validations) =>
-          editorHandle?.applyReferenceValidations(validations) ?? 0,
-      });
-      validatedReferences = refCheck.references;
-    }
-
-    const pendingQuotes =
-      useSelectionQuoteStore.getState().quotesByScope[
-        homeQuoteScope(activeWorkspace.id)
-      ] ?? [];
-    const promptWithQuotes = serializePromptWithQuotes(
-      snapshot.prompt,
-      pendingQuotes,
-    );
 
     onStartNewWorktreeCreation({
       workspace: activeWorkspace,
       startRef: worktreeSelection.startRef,
       branchName: validatedBranch.branchName,
-      promptText: hasDraft ? promptWithQuotes : "",
-      richDraft: hasDraft ? snapshot.richDraft : null,
+      ...payload,
       hasDraft,
-      attachments: hasDraft ? readyAttachments : [],
-      references: hasDraft ? validatedReferences : [],
       execution: {
         instanceId,
         permissionMode,
@@ -354,6 +434,29 @@ async function executeHomeSubmission(
   }
   if (!activeWorkspace.available || (needsSetup && hasDraft)) {
     setNoticeVisible(true);
+    return;
+  }
+
+  if (worktreeSelection.enabled && worktreeSelection.mode === "pr") {
+    await executeHomePrCheckoutSubmission({
+      activeWorkspace,
+      hasDraft,
+      draft,
+      richDraft,
+      instanceId,
+      permissionMode,
+      modelId,
+      reasoningEffort,
+      prReference: worktreeSelection.prReference,
+      guard: submitGuardRef.current,
+      editorHandle: composerEditorRef.current,
+      onStartNewWorktreeCreation,
+      setComposerError,
+      setIsSubmitting,
+      messages: {
+        prReferenceRequired: t("worktreeFlow.prReferenceRequiredError"),
+      },
+    });
     return;
   }
 

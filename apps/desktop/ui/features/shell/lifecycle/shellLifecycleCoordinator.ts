@@ -28,6 +28,7 @@ import {
   normalizeWorktreePath,
 } from "@/lib/executionRoot";
 import {
+  useDiffCommentStore,
   useDraftStore,
   useLayoutStore,
   useSelectionQuoteStore,
@@ -95,6 +96,23 @@ function cleanupClearedThread(threadId: string): void {
 
   useProviderSwitchStore.getState().cancelSwitch(threadId);
   useThreadActivityStore.getState().clearThreadActivity(threadId);
+}
+
+// Cleans terminal slices and persisted inline comments when a workspace or worktree disappears.
+function handleExecutionRootRemoved(removed: {
+  workspaceId: string;
+  worktreePath: string | null;
+}): void {
+  const terminal = useTerminalStore.getState();
+  const worktreePath = normalizeWorktreePath(removed.worktreePath);
+  if (worktreePath) {
+    const rootKey = buildExecutionRootKey(removed.workspaceId, worktreePath);
+    terminal.pruneExecutionRoot(rootKey);
+    useDiffCommentStore.getState().clearExecutionRootComments(rootKey);
+    return;
+  }
+  terminal.pruneWorkspaceRoots(removed.workspaceId);
+  useDiffCommentStore.getState().clearWorkspaceComments(removed.workspaceId);
 }
 
 // Wires all cross-store desktop lifecycle subscriptions and returns a single idempotent disposer.
@@ -191,15 +209,7 @@ export function bootShellLifecycle(): () => void {
 
       const removed = state.lastExecutionRootRemoved;
       if (removed && removed !== prev.lastExecutionRootRemoved) {
-        const terminal = useTerminalStore.getState();
-        const worktreePath = normalizeWorktreePath(removed.worktreePath);
-        if (worktreePath) {
-          terminal.pruneExecutionRoot(
-            buildExecutionRootKey(removed.workspaceId, worktreePath),
-          );
-        } else {
-          terminal.pruneWorkspaceRoots(removed.workspaceId);
-        }
+        handleExecutionRootRemoved(removed);
       }
 
       const checkpoint = state.lastCheckpointMutation;
@@ -219,6 +229,18 @@ export function bootShellLifecycle(): () => void {
       ) {
         cleanupClearedThread(state.lastClearedThread.threadId);
       }
+    }),
+
+    threadProjectionStore
+      .getState()
+      .subscribeCheckpointPruned((threadId, turnId) => {
+        useDiffCommentStore
+          .getState()
+          .clearCheckpointComments(threadId, turnId);
+      }),
+
+    threadProjectionStore.getState().subscribeThreadDeleted((threadId) => {
+      useDiffCommentStore.getState().clearThreadCheckpointComments(threadId);
     }),
   ];
 

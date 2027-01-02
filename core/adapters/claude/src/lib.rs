@@ -130,17 +130,14 @@ impl ProviderAdapter for ClaudeAdapter {
         env::effective_config_dir(launch)
     }
 
-    /// Reads optional local `.claude.json` cached quota windows on explicit user refresh (zero polling).
+    /// Refreshes Claude quota windows on explicit user request via official `get_usage` probe
+    /// with graceful fallback to local `.claude.json` cache (zero tokens, zero background polling).
     fn refresh_quota_windows(
         &self,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || probe::read_cached_quota_windows(&launch))
-                .await
-                .ok()
-                .flatten()
-        })
+        let bridge = self.bridge.clone();
+        Box::pin(async move { probe::refresh_quota_windows(&bridge, launch).await })
     }
 
     fn connect(

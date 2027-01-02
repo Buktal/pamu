@@ -11,6 +11,11 @@ export const providerSwitchLocale = defineLocaleBundle({
       switchProviderBack: "返回模型列表",
       switchBlockedActiveTurn: "请等待当前回复或待处理确认结束后再切换",
       switchInstanceRepairCta: "切换智能体继续",
+      quotaRemainingCompact: "剩 {{percent}}%",
+      quotaResetCompact: "{{countdown}} 后重置",
+      highQuotaSwitchHint:
+        "当前账号 {{window}} 额度已用 {{percent}}%，可切换其他账号",
+      highQuotaSoloHint: "当前账号 {{window}} 额度已用 {{percent}}%",
       stripTargetPending: "下一条消息将切换至 {{target}}",
       stripSameIdentityHint: "直接继续当前对话",
       stripDeltaResumeHint: "恢复原对话并同步 {{count}} 次新回复",
@@ -53,6 +58,11 @@ export const providerSwitchLocale = defineLocaleBundle({
       switchBlockedActiveTurn:
         "Finish the active reply or pending prompt before switching",
       switchInstanceRepairCta: "Switch agent to continue",
+      quotaRemainingCompact: "{{percent}}% left",
+      quotaResetCompact: "Resets in {{countdown}}",
+      highQuotaSwitchHint:
+        "{{window}} quota at {{percent}}% — consider switching account",
+      highQuotaSoloHint: "{{window}} quota at {{percent}}%",
       stripTargetPending: "Next message will switch to {{target}}",
       stripSameIdentityHint: "Continues current chat seamlessly",
       stripDeltaResumeHint: "Resumes earlier chat and syncs {{count}} new",

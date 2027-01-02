@@ -202,6 +202,7 @@ fn parse_model_entry(entry: &Value) -> Option<ModelInfo> {
         display_name,
         description,
         supports_vision,
+        supports_tools: None,
         effort_levels,
         default_effort,
         context_window,

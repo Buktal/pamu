@@ -13,6 +13,7 @@ export {
 } from "./dialogStore";
 export {
   countDiffCommentsByFile,
+  DIFF_COMMENTS_STORAGE_KEY,
   type DiffCommentMutationFailureReason,
   filterDiffCommentsForFile,
   selectRootDiffComments,
@@ -87,6 +88,7 @@ export {
 } from "./navigationStore";
 export {
   ARCHIVED_THREADS_QUERY_KEY,
+  CLI_PATH_STATUS_QUERY_KEY,
   EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
   LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
   LOCAL_MCP_STATE_QUERY_KEY,
@@ -152,10 +154,12 @@ export {
   SETTINGS_SECTION_KEYWORDS,
 } from "./settingsSectionCatalog";
 export {
+  countUnreadAttentionThreads,
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
   type ThreadLiveStatus,
   type ThreadNotificationKind,
+  type ThreadUnreadOutcome,
   useThreadActivityStore,
 } from "./threadActivityStore";
 export {
@@ -179,7 +183,10 @@ export {
   type UseProviderCatalogQueryResult,
   useProviderCatalogQuery,
 } from "./useProviderCatalogQuery";
-export { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
+export {
+  useProviderRuntimeQuota,
+  useProviderRuntimeQuotaMap,
+} from "./useProviderRuntimeQuota";
 export {
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,

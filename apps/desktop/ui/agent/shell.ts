@@ -7,19 +7,25 @@ import {
   type BrowserMoreMenuItem,
   type BrowserPreviewEventPayload,
   type BrowserViewportBounds,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
+  HOST_WAKE_EVENT,
+  type HostWakeEvent,
   commands as ipcCommands,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   type NotificationClickedEvent,
+  type PendingDeepLinkEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
   THREADS_AUTO_ARCHIVED_EVENT,
   type ThreadActivityEvent,
   type ThreadsAutoArchivedEvent,
   UPDATER_STATE_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
+  type WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
@@ -67,6 +73,18 @@ export const pickTerminalShell = bindCommand("pickTerminalShell", () =>
 export const getWorktreesDirectoryInfo = bindCommand(
   "getWorktreesDirectoryInfo",
   () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
+);
+
+export const getCliPathStatus = bindCommand("getCliPathStatus", () =>
+  unwrapCommand(() => ipcCommands.shellGetCliPathStatus()),
+);
+
+export const installCliPath = bindCommand("installCliPath", () =>
+  unwrapCommand(() => ipcCommands.shellInstallCliPath()),
+);
+
+export const uninstallCliPath = bindCommand("uninstallCliPath", () =>
+  unwrapCommand(() => ipcCommands.shellUninstallCliPath()),
 );
 
 // Local MCP Service
@@ -134,6 +152,12 @@ export const setDefaultProviderInstance = bindCommand(
     ),
 );
 
+export const testProviderConnection = bindCommand(
+  "testProviderConnection",
+  (input) =>
+    unwrapCommand(() => ipcCommands.shellTestProviderConnection(input)),
+);
+
 export const subscribeProviderAuthChanged = bindCommand(
   "subscribeProviderAuthChanged",
   (onEvent) => listenEvent(PROVIDER_AUTH_CHANGED_EVENT, onEvent),
@@ -148,6 +172,14 @@ export const pickProviderExecutable = bindCommand(
 export const pickWorkspaceDirectory = bindCommand(
   "pickWorkspaceDirectory",
   () => unwrapCommand(() => ipcCommands.shellPickWorkspaceDirectory()),
+);
+
+export const pickSkillArchive = bindCommand("pickSkillArchive", () =>
+  unwrapCommand(() => ipcCommands.shellPickSkillArchive()),
+);
+
+export const pickCaCertificate = bindCommand("pickCaCertificate", () =>
+  unwrapCommand(() => ipcCommands.shellPickCaCertificate()),
 );
 
 export const pickAttachments = bindCommand("pickAttachments", () =>
@@ -291,6 +323,22 @@ export const requestUnfocusedAttention = bindCommand(
     ),
 );
 
+export const setUnreadBadge = bindCommand("setUnreadBadge", (count: number) =>
+  unwrapVoidCommand(() => ipcCommands.shellSetUnreadBadge(count)),
+);
+
+export const setWindowTitle = bindCommand(
+  "setWindowTitle",
+  (title: string | null) =>
+    unwrapVoidCommand(() => ipcCommands.shellSetWindowTitle(title)),
+);
+
+export const subscribeHostWake = bindCommand(
+  "subscribeHostWake",
+  (onEvent: (event: HostWakeEvent) => void) =>
+    listenEvent(HOST_WAKE_EVENT, onEvent),
+);
+
 export const subscribeThreadActivity = bindCommand(
   "subscribeThreadActivity",
   (onEvent: (event: ThreadActivityEvent) => void) =>
@@ -307,6 +355,33 @@ export const subscribeNotificationClicked = bindCommand(
   "subscribeNotificationClicked",
   (onClick: (event: NotificationClickedEvent) => void) =>
     listenEvent(NOTIFICATION_CLICKED_EVENT, onClick),
+);
+
+export const takePendingWorkspaceLaunch = bindCommand(
+  "takePendingWorkspaceLaunch",
+  () => unwrapCommand(() => ipcCommands.shellTakePendingWorkspaceLaunch()),
+);
+
+export const subscribeWorkspaceLaunchRequested = bindCommand(
+  "subscribeWorkspaceLaunchRequested",
+  (onEvent: (event: WorkspaceLaunchRequestedEvent) => void) =>
+    listenEvent(WORKSPACE_LAUNCH_REQUESTED_EVENT, onEvent),
+);
+
+export const peekPendingDeepLink = bindCommand("peekPendingDeepLink", () =>
+  unwrapCommand(() => ipcCommands.shellPeekPendingDeepLink()),
+);
+
+export const ackPendingDeepLink = bindCommand(
+  "ackPendingDeepLink",
+  (seq: number) =>
+    unwrapCommand(() => ipcCommands.shellAckPendingDeepLink(seq)),
+);
+
+export const subscribeDeepLinkReceived = bindCommand(
+  "subscribeDeepLinkReceived",
+  (onEvent: (event: PendingDeepLinkEvent) => void) =>
+    listenEvent(DEEP_LINK_RECEIVED_EVENT, onEvent),
 );
 
 export const subscribeWindowMaximized = bindCommand(

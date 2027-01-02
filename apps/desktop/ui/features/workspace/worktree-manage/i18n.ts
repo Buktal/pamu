@@ -48,6 +48,15 @@ export const worktreeManageLocale = defineLocaleBundle({
       autoRunSetupDescription:
         "在此工作区新建、分叉或重建工作副本时，自动执行 .pamu/worktree-setup.json。",
       autoRunToggleError: "更新自动运行 Setup 设置失败，请重试。",
+      prCheckoutLabel: "从 PR / MR 检出至新工作副本",
+      prCheckoutDescription:
+        "输入 #123、!45 或完整 GitHub PR / GitLab MR 链接，拉取检出并自动创建关联对话。",
+      prCheckoutPlaceholder: "#123、!45 或 PR / MR 链接",
+      prCheckoutAction: "检出",
+      prCheckoutCancel: "取消",
+      prCheckoutCancelling: "正在取消…",
+      prCheckoutFailed:
+        "检出 PR / MR 失败，请检查编号、网络或 CLI 登录状态后重试。",
       removedWithBranchDeletedNotice:
         "已移除工作副本并删除已合并分支「{{branch}}」。",
       branchRetainedCheckedOut:
@@ -219,6 +228,15 @@ export const worktreeManageLocale = defineLocaleBundle({
         "Automatically run .pamu/worktree-setup.json when creating, forking, or rebuilding worktrees in this workspace.",
       autoRunToggleError:
         "Failed to update the auto-run setup setting. Please retry.",
+      prCheckoutLabel: "Checkout PR / MR into new worktree",
+      prCheckoutDescription:
+        "Paste #123, !45, or a GitHub PR / GitLab MR URL to fetch, isolate, and open a linked chat.",
+      prCheckoutPlaceholder: "#123, !45, or PR / MR URL",
+      prCheckoutAction: "Checkout",
+      prCheckoutCancel: "Cancel",
+      prCheckoutCancelling: "Cancelling…",
+      prCheckoutFailed:
+        "Failed to check out PR / MR. Check the reference, remote access, or CLI login and retry.",
       removedWithBranchDeletedNotice:
         'Removed worktree and deleted merged branch "{{branch}}".',
       branchRetainedCheckedOut:

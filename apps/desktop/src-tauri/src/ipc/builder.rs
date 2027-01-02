@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 226 Tauri commands and 16 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 244 Tauri commands and 19 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 226 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 244 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -23,6 +23,9 @@ pub fn ipc_builder() -> Builder<Wry> {
         .commands(collect_commands![
             // Lifecycle
             commands::lifecycle::shell_main_window_ready,
+            commands::lifecycle::shell_take_pending_workspace_launch,
+            commands::lifecycle::shell_peek_pending_deep_link,
+            commands::lifecycle::shell_ack_pending_deep_link,
             commands::lifecycle::shell_report_ui_failure,
             commands::lifecycle::shell_request_exit,
             commands::lifecycle::shell_cancel_exit,
@@ -41,6 +44,9 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::data_recovery::shell_reset_local_data,
             commands::data_recovery::shell_reset_credentials_vault,
             // Shell & settings
+            commands::shell::cli_path_ops::shell_get_cli_path_status,
+            commands::shell::cli_path_ops::shell_install_cli_path,
+            commands::shell::cli_path_ops::shell_uninstall_cli_path,
             commands::shell::settings_ops::shell_get_settings,
             commands::shell::settings_ops::shell_update_settings,
             commands::shell::settings_ops::shell_set_shortcut_recording,
@@ -53,6 +59,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::shell::system_ops::shell_reveal_workspace_path,
             commands::shell::system_ops::shell_open_in_external_editor,
             commands::shell::system_ops::shell_request_unfocused_attention,
+            commands::shell::window_attention::shell_set_unread_badge,
+            commands::shell::window_attention::shell_set_window_title,
             // Right-pane built-in browser preview & element picker
             commands::shell::browser_ops::shell_browser_navigate,
             commands::shell::browser_ops::shell_browser_sync_bounds,
@@ -68,12 +76,15 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::dialogs::shell_pick_terminal_shell,
             commands::dialogs::shell_pick_provider_executable,
             commands::dialogs::shell_pick_workspace_directory,
+            commands::dialogs::shell_pick_skill_archive,
+            commands::dialogs::shell_pick_ca_certificate,
             commands::dialogs::shell_pick_attachments,
             // Provider instances, Antigravity auth & marketplace
             commands::providers::instances::shell_create_provider_instance,
             commands::providers::instances::shell_update_provider_instance,
             commands::providers::instances::shell_delete_provider_instance,
             commands::providers::instances::shell_set_default_provider_instance,
+            commands::providers::instances::shell_test_provider_connection,
             commands::providers::antigravity_auth::shell_antigravity_start_login,
             commands::providers::antigravity_auth::shell_antigravity_cancel_login,
             commands::providers::antigravity_auth::shell_antigravity_logout,
@@ -98,6 +109,11 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::extensions::agent_get_workspace_extensions,
             commands::extensions::agent_set_workspace_extension_override,
             commands::extensions::agent_probe_external_mcp,
+            commands::extensions::agent_import_local_skill,
+            commands::extensions::agent_sync_skill,
+            commands::extensions::agent_uninstall_skill,
+            commands::extensions::agent_search_remote_skills,
+            commands::extensions::agent_install_remote_skill,
             // Local MCP Service
             commands::local_mcp::shell_get_local_mcp_state,
             commands::local_mcp::shell_update_local_mcp_settings,
@@ -126,6 +142,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::workspace_files::agent_delete_workspace_entry_permanently,
             // Local Git & remote push
             commands::git::agent_git_status,
+            commands::git::agent_git_branch_diff_files,
             commands::git::agent_git_diff,
             commands::git::agent_git_stage_files,
             commands::git::agent_git_unstage_files,
@@ -158,6 +175,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::pull_requests::agent_pr_list_linked_threads,
             commands::pull_requests::agent_pr_list_review_threads,
             commands::pull_requests::agent_pr_get_check_log,
+            commands::pull_requests::agent_pr_checkout_worktree,
             // Managed worktrees
             commands::worktrees::agent_list_managed_worktrees,
             commands::worktrees::agent_list_worktree_start_refs,

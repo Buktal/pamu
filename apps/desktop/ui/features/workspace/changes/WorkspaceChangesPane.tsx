@@ -6,7 +6,7 @@
 
 import type { GitChangeEntry } from "@pamu/contracts";
 import { AlertCircle, Send, Trash2, Undo2 } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -25,17 +25,22 @@ import {
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { workspaceGitStore } from "@/features/workspace/git";
 import { isCompletableGitOperation } from "@/features/workspace/git-workflow/gitWorkflowModel";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
-  countDiffCommentsByFile,
-  selectRootDiffComments,
-  useDiffCommentStore,
-} from "@/state";
+  buildBranchDiffCommentScopeKey,
+  type DiffLineComment,
+} from "@/lib/diff-comments";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
+import {
+  BranchDiffListSection,
+  HiddenTestFilesBar,
+} from "./BranchDiffListSection";
 import { GitChangeList } from "./GitChangeList";
 import { GitCommitHistoryList } from "./GitCommitHistoryList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
 import { useWorkspaceChangesPane } from "./useWorkspaceChangesPane";
 import {
+  ChangesAllTestsHiddenState,
   ChangesCleanTreeState,
   ChangesEmptyScopeState,
   ChangesErrorState,
@@ -48,7 +53,12 @@ import { WorkspaceChangesToolbar } from "./WorkspaceChangesToolbar";
 export interface WorkspaceChangesPaneProps {
   executionRoot: ExecutionRootContext | null;
   submittingDiffReview?: boolean;
-  onSubmitDiffReview?: () => void;
+  canSendDiffReviewNow?: boolean;
+  onSubmitDiffReview?: (commentScopeKey?: string) => void;
+  onAddDiffReviewToDraft?: (commentScopeKey?: string) => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
 }
 
 // Renders horizontal split, vertical stack, or list-only layout based on pane width and selection.
@@ -252,8 +262,8 @@ function ChangesConflictBanner({
   );
 }
 
-// Renders either the commit history list or the working-tree staged/unstaged file list.
-function ChangesListSection({
+// Renders the working-tree (unstaged/staged) change list with test-file filtering and empty states.
+function WorkingTreeListSection({
   vm,
   totalChangeCount,
   commentCountByPath,
@@ -262,36 +272,13 @@ function ChangesListSection({
   totalChangeCount: number;
   commentCountByPath: Readonly<Record<string, number>>;
 }) {
-  if (vm.historyMode) {
-    return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <GitCommitHistoryList
-          commits={vm.history.commits}
-          hasMore={vm.history.hasMore}
-          loading={vm.history.loading}
-          loadingMore={vm.history.loadingMore}
-          error={vm.history.error}
-          loadMoreError={vm.history.loadMoreError}
-          expandedOid={vm.history.expandedOid}
-          filesByOid={vm.history.filesByOid}
-          filesLoadingOid={vm.history.filesLoadingOid}
-          filesErrorByOid={vm.history.filesErrorByOid}
-          selectedFile={vm.history.selectedFile}
-          onToggleCommit={vm.history.toggleCommit}
-          onSelectFile={vm.history.selectCommitFile}
-          onLoadMore={vm.history.loadMore}
-          onRetry={vm.history.refresh}
-        />
-      </div>
-    );
-  }
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {totalChangeCount === 0 ? (
         <ChangesCleanTreeState
           currentBranch={vm.status?.summary.currentBranch ?? null}
         />
-      ) : vm.visibleEntries.length === 0 ? (
+      ) : vm.rawWorkingEntries.length === 0 ? (
         <ChangesEmptyScopeState
           activeSource={vm.activeSource}
           unstagedCount={vm.unstagedEntries.length}
@@ -300,41 +287,193 @@ function ChangesListSection({
             void workspaceGitStore.getState().setActiveSource(next)
           }
         />
-      ) : (
-        <GitChangeList
-          scope={vm.activeSource}
-          entries={vm.visibleEntries}
-          selectedPath={vm.selectedPath}
-          mutating={vm.mutating}
-          commentCountByPath={commentCountByPath}
-          onSelectEntry={vm.handleSelectEntry}
-          onToggleStageEntry={vm.handleToggleStageEntry}
-          onDiscardEntry={vm.handleDiscardEntry}
-          onRevealInTree={vm.handleRevealInTree}
-          onRevealInFileManager={vm.handleRevealInFileManager}
-          onCopyRelativePath={vm.handleCopyRelativePath}
-          onCopyAbsolutePath={vm.handleCopyAbsolutePath}
+      ) : vm.visibleEntries.length === 0 && vm.hiddenTestCount > 0 ? (
+        <ChangesAllTestsHiddenState
+          hiddenCount={vm.hiddenTestCount}
+          onShowTestFiles={vm.handleShowTestFiles}
         />
+      ) : (
+        <>
+          <HiddenTestFilesBar
+            hiddenCount={vm.hiddenTestCount}
+            onShowTestFiles={vm.handleShowTestFiles}
+          />
+          <GitChangeList
+            scope={vm.activeSource}
+            entries={vm.visibleEntries}
+            selectedPath={vm.selectedPath}
+            mutating={vm.mutating}
+            commentCountByPath={commentCountByPath}
+            onSelectEntry={vm.handleSelectEntry}
+            onToggleStageEntry={vm.handleToggleStageEntry}
+            onDiscardEntry={vm.handleDiscardEntry}
+            onRevealInTree={vm.handleRevealInTree}
+            onRevealInFileManager={vm.handleRevealInFileManager}
+            onCopyRelativePath={vm.handleCopyRelativePath}
+            onCopyAbsolutePath={vm.handleCopyAbsolutePath}
+          />
+        </>
       )}
     </div>
   );
 }
 
+// Routes the active diff viewer pane across History (pure read-only), Branch vs Base (read-only + inline comments), and Working Tree modes.
+function ChangesDiffSection({
+  executionRoot,
+  vm,
+  submittingDiffReview,
+  canSendDiffReviewNow,
+  onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
+}: {
+  executionRoot: ExecutionRootContext;
+  vm: ReturnType<typeof useWorkspaceChangesPane>;
+  submittingDiffReview: boolean;
+  canSendDiffReviewNow: boolean;
+  onSubmitDiffReview?: (commentScopeKey?: string) => void;
+  onAddDiffReviewToDraft?: (commentScopeKey?: string) => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
+}) {
+  if (vm.historyMode) {
+    return (
+      <GitDiffViewerPane
+        rootKey={executionRoot.rootKey}
+        entry={vm.history.selectedEntry}
+        scope="staged"
+        diff={vm.history.activeDiff}
+        loading={vm.history.diffLoading}
+        error={vm.history.diffError}
+        diffStyle={vm.diffStyle}
+        wrapLines={vm.wrapLines}
+        mutating={false}
+        readOnly
+        commitShortOid={vm.history.selectedFile?.shortOid ?? null}
+        onDiffStyleChange={(next) =>
+          workspaceGitStore.getState().setDiffStyle(next)
+        }
+        onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
+        onToggleStageEntry={vm.handleToggleStageEntry}
+        onOpenExternal={vm.handleOpenExternal}
+        onRevealInFileManager={vm.handleRevealInFileManager}
+        onRetryDiff={vm.history.retryDiff}
+        onCloseDiff={
+          !vm.isWideLayout && vm.history.selectedEntry
+            ? vm.history.clearSelection
+            : undefined
+        }
+      />
+    );
+  }
+  if (vm.branchVsBaseMode) {
+    const branchDiffScopeKey = buildBranchDiffCommentScopeKey(
+      executionRoot.rootKey,
+    );
+    return (
+      <GitDiffViewerPane
+        rootKey={branchDiffScopeKey}
+        entry={vm.branchDiff.selectedEntry}
+        scope="branch_vs_base"
+        diff={vm.branchDiff.activeDiff}
+        loading={vm.branchDiff.diffLoading}
+        error={vm.branchDiff.diffError}
+        diffStyle={vm.diffStyle}
+        wrapLines={vm.wrapLines}
+        mutating={false}
+        readOnly
+        allowLineComments
+        baseRef={vm.branchDiff.result?.baseRef ?? null}
+        submittingDiffReview={submittingDiffReview}
+        canSendDiffReviewNow={canSendDiffReviewNow}
+        onSubmitDiffReview={
+          onSubmitDiffReview
+            ? () => onSubmitDiffReview(branchDiffScopeKey)
+            : undefined
+        }
+        onAddDiffReviewToDraft={
+          onAddDiffReviewToDraft
+            ? () => onAddDiffReviewToDraft(branchDiffScopeKey)
+            : undefined
+        }
+        onQuoteLineSelection={onQuoteLineSelection}
+        onAddSingleCommentToDraft={onAddSingleCommentToDraft}
+        onSendSingleCommentNow={onSendSingleCommentNow}
+        onDiffStyleChange={(next) =>
+          workspaceGitStore.getState().setDiffStyle(next)
+        }
+        onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
+        onToggleStageEntry={vm.handleToggleStageEntry}
+        onOpenExternal={vm.handleOpenExternal}
+        onRevealInFileManager={vm.handleRevealInFileManager}
+        onRetryDiff={vm.branchDiff.retryDiff}
+        onCloseDiff={
+          !vm.isWideLayout && vm.branchDiff.selectedEntry
+            ? vm.branchDiff.clearSelection
+            : undefined
+        }
+      />
+    );
+  }
+  return (
+    <GitDiffViewerPane
+      rootKey={executionRoot.rootKey}
+      entry={vm.selectedEntry}
+      scope={vm.activeSource}
+      diff={vm.activeDiff}
+      loading={vm.diffLoading}
+      error={vm.diffError}
+      diffStyle={vm.diffStyle}
+      wrapLines={vm.wrapLines}
+      mutating={vm.mutating}
+      submittingDiffReview={submittingDiffReview}
+      canSendDiffReviewNow={canSendDiffReviewNow}
+      onSubmitDiffReview={
+        onSubmitDiffReview
+          ? () => onSubmitDiffReview(executionRoot.rootKey)
+          : undefined
+      }
+      onAddDiffReviewToDraft={
+        onAddDiffReviewToDraft
+          ? () => onAddDiffReviewToDraft(executionRoot.rootKey)
+          : undefined
+      }
+      onQuoteLineSelection={onQuoteLineSelection}
+      onAddSingleCommentToDraft={onAddSingleCommentToDraft}
+      onSendSingleCommentNow={onSendSingleCommentNow}
+      onDiffStyleChange={(next) =>
+        workspaceGitStore.getState().setDiffStyle(next)
+      }
+      onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
+      onToggleStageEntry={vm.handleToggleStageEntry}
+      onOpenExternal={vm.handleOpenExternal}
+      onRevealInFileManager={vm.handleRevealInFileManager}
+      onRetryDiff={vm.handleRetryDiff}
+      onCloseDiff={
+        !vm.isWideLayout && vm.selectedEntry
+          ? () => void workspaceGitStore.getState().selectChange(null)
+          : undefined
+      }
+    />
+  );
+}
 // Mounts the local Git changes list and unified `<CodeView>` diff workbench inside the right sibling sheet.
 export function WorkspaceChangesPane({
   executionRoot,
   submittingDiffReview = false,
+  canSendDiffReviewNow = true,
   onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
 }: WorkspaceChangesPaneProps) {
   const { t } = useTranslation();
   const vm = useWorkspaceChangesPane(executionRoot);
-  const rootComments = useDiffCommentStore((state) =>
-    selectRootDiffComments(state, executionRoot?.rootKey ?? null),
-  );
-  const commentCountByPath = useMemo(
-    () => countDiffCommentsByFile(rootComments),
-    [rootComments],
-  );
 
   if (!executionRoot) return <ChangesNoWorkspaceState />;
   if (vm.loading && !vm.status) return <ChangesLoadingState />;
@@ -360,69 +499,70 @@ export function WorkspaceChangesPane({
     (vm.status?.summary.conflictedCount ?? 0) === 0;
   const displayedMutationError = vm.mutationError;
 
-  const listSection = (
-    <ChangesListSection
+  const listSection = vm.historyMode ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <GitCommitHistoryList
+        commits={vm.history.commits}
+        hasMore={vm.history.hasMore}
+        loading={vm.history.loading}
+        loadingMore={vm.history.loadingMore}
+        error={vm.history.error}
+        loadMoreError={vm.history.loadMoreError}
+        expandedOid={vm.history.expandedOid}
+        filesByOid={vm.history.filesByOid}
+        filesLoadingOid={vm.history.filesLoadingOid}
+        filesErrorByOid={vm.history.filesErrorByOid}
+        selectedFile={vm.history.selectedFile}
+        onToggleCommit={vm.history.toggleCommit}
+        onSelectFile={vm.history.selectCommitFile}
+        onLoadMore={vm.history.loadMore}
+        onRetry={vm.history.refresh}
+      />
+    </div>
+  ) : vm.branchVsBaseMode ? (
+    <BranchDiffListSection
+      branchDiff={vm.branchDiff}
+      fallbackCurrentBranch={vm.status?.summary.currentBranch ?? null}
+      commentCountByPath={vm.branchCommentCountByPath}
+      onShowTestFiles={vm.handleShowTestFiles}
+      onToggleStageEntry={vm.handleToggleStageEntry}
+      onRevealInTree={vm.handleRevealInTree}
+      onRevealInFileManager={vm.handleRevealInFileManager}
+      onCopyRelativePath={vm.handleCopyRelativePath}
+      onCopyAbsolutePath={vm.handleCopyAbsolutePath}
+    />
+  ) : (
+    <WorkingTreeListSection
       vm={vm}
       totalChangeCount={totalChangeCount}
-      commentCountByPath={commentCountByPath}
+      commentCountByPath={vm.workingCommentCountByPath}
     />
   );
 
-  const diffSection = vm.historyMode ? (
-    <GitDiffViewerPane
-      rootKey={executionRoot.rootKey}
-      entry={vm.history.selectedEntry}
-      scope="staged"
-      diff={vm.history.activeDiff}
-      loading={vm.history.diffLoading}
-      error={vm.history.diffError}
-      diffStyle={vm.diffStyle}
-      wrapLines={vm.wrapLines}
-      mutating={false}
-      readOnly
-      commitShortOid={vm.history.selectedFile?.shortOid ?? null}
-      onDiffStyleChange={(next) =>
-        workspaceGitStore.getState().setDiffStyle(next)
-      }
-      onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
-      onToggleStageEntry={vm.handleToggleStageEntry}
-      onOpenExternal={vm.handleOpenExternal}
-      onRevealInFileManager={vm.handleRevealInFileManager}
-      onRetryDiff={vm.history.retryDiff}
-      onCloseDiff={
-        !vm.isWideLayout && vm.history.selectedEntry
-          ? vm.history.clearSelection
-          : undefined
-      }
-    />
-  ) : (
-    <GitDiffViewerPane
-      rootKey={executionRoot.rootKey}
-      entry={vm.selectedEntry}
-      scope={vm.activeSource}
-      diff={vm.activeDiff}
-      loading={vm.diffLoading}
-      error={vm.diffError}
-      diffStyle={vm.diffStyle}
-      wrapLines={vm.wrapLines}
-      mutating={vm.mutating}
+  const diffSection = (
+    <ChangesDiffSection
+      executionRoot={executionRoot}
+      vm={vm}
       submittingDiffReview={submittingDiffReview}
+      canSendDiffReviewNow={canSendDiffReviewNow}
       onSubmitDiffReview={onSubmitDiffReview}
-      onDiffStyleChange={(next) =>
-        workspaceGitStore.getState().setDiffStyle(next)
-      }
-      onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
-      onToggleStageEntry={vm.handleToggleStageEntry}
-      onOpenExternal={vm.handleOpenExternal}
-      onRevealInFileManager={vm.handleRevealInFileManager}
-      onRetryDiff={vm.handleRetryDiff}
-      onCloseDiff={
-        !vm.isWideLayout && vm.selectedEntry
-          ? () => void workspaceGitStore.getState().selectChange(null)
-          : undefined
-      }
+      onAddDiffReviewToDraft={onAddDiffReviewToDraft}
+      onQuoteLineSelection={onQuoteLineSelection}
+      onAddSingleCommentToDraft={onAddSingleCommentToDraft}
+      onSendSingleCommentNow={onSendSingleCommentNow}
     />
   );
+
+  const splitItemCount = vm.historyMode
+    ? vm.history.commits.length
+    : vm.branchVsBaseMode
+      ? vm.branchDiff.visibleFiles.length
+      : vm.visibleEntries.length;
+  const hasSelectedEntry = vm.historyMode
+    ? vm.history.selectedEntry !== null
+    : vm.branchVsBaseMode
+      ? vm.branchDiff.selectedEntry !== null
+      : vm.selectedEntry !== null;
 
   return (
     <div
@@ -434,8 +574,15 @@ export function WorkspaceChangesPane({
         activeSource={vm.paneSource}
         unstagedCount={vm.unstagedEntries.length}
         stagedCount={vm.stagedEntries.length}
+        branchDiffCount={
+          vm.branchDiff.result?.available &&
+          vm.branchDiff.root?.rootKey === executionRoot.rootKey
+            ? vm.branchDiff.files.length
+            : null
+        }
         visibleCount={vm.visibleEntries.length}
         totalChangeCount={totalChangeCount}
+        hideTestFiles={vm.hideTestFiles}
         hasHeadCommit={hasHeadCommit}
         aheadCount={vm.status?.summary.aheadCount ?? 0}
         currentBranch={vm.status?.summary.currentBranch ?? null}
@@ -455,6 +602,7 @@ export function WorkspaceChangesPane({
         refreshing={vm.refreshing}
         displayedMutationError={displayedMutationError}
         onSourceChange={vm.handleSourceChange}
+        onToggleHideTestFiles={vm.handleToggleHideTestFiles}
         onBatchStageAction={vm.handleBatchStageAction}
         onOpenCommitDialog={openCommitDialog}
         onOpenPushDialog={() => void openPushDialog()}
@@ -473,29 +621,25 @@ export function WorkspaceChangesPane({
           workspaceGitStore.getState().dismissMutationError()
         }
       />
-      {!vm.historyMode && (vm.status?.summary.conflictedCount ?? 0) > 0 && (
-        <ChangesConflictBanner
-          conflictedCount={vm.status?.summary.conflictedCount ?? 0}
-          disabled={vm.conflictAgentAvailability.disabled}
-          disabledReason={
-            vm.conflictAgentAvailability.reasonKey
-              ? t(vm.conflictAgentAvailability.reasonKey)
-              : null
-          }
-          dispatching={vm.dispatchingConflict}
-          onResolveWithAgent={() => void vm.handleResolveConflictsWithAgent()}
-        />
-      )}
+      {!vm.historyMode &&
+        !vm.branchVsBaseMode &&
+        (vm.status?.summary.conflictedCount ?? 0) > 0 && (
+          <ChangesConflictBanner
+            conflictedCount={vm.status?.summary.conflictedCount ?? 0}
+            disabled={vm.conflictAgentAvailability.disabled}
+            disabledReason={
+              vm.conflictAgentAvailability.reasonKey
+                ? t(vm.conflictAgentAvailability.reasonKey)
+                : null
+            }
+            dispatching={vm.dispatchingConflict}
+            onResolveWithAgent={() => void vm.handleResolveConflictsWithAgent()}
+          />
+        )}
       <ChangesSplitLayout
         isWideLayout={vm.isWideLayout}
-        totalChangeCount={
-          vm.historyMode ? vm.history.commits.length : totalChangeCount
-        }
-        hasSelectedEntry={
-          vm.historyMode
-            ? vm.history.selectedEntry !== null
-            : vm.selectedEntry !== null
-        }
+        totalChangeCount={splitItemCount}
+        hasSelectedEntry={hasSelectedEntry}
         listSection={listSection}
         diffSection={diffSection}
       />

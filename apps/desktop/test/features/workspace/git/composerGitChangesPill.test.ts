@@ -88,8 +88,12 @@ function makeStatus(overrides?: {
 }
 
 // Builds an open PullRequestSnapshot fixture.
-function makeOpenPr(number = 113): PullRequestSnapshot {
+function makeOpenPr(
+  number = 113,
+  overrides: Partial<PullRequestSnapshot> = {},
+): PullRequestSnapshot {
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number,
@@ -112,6 +116,7 @@ function makeOpenPr(number = 113): PullRequestSnapshot {
     changedFiles: 3,
     updatedAt: "2026-12-03T10:00:00Z",
     fetchedAt: 1700000000,
+    ...overrides,
   };
 }
 
@@ -418,5 +423,40 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
       extractButtonTag(ownUpToDateHtml, "composer-git-push-action"),
     ).toContain('disabled=""');
     expect(ownUpToDateHtml).toContain(i18n.t("git.pushBranchAction"));
+  });
+
+  test("renders MR !N sigil in pill trigger and popover rows for GitLab merge requests", async () => {
+    const gitlabMr = makeOpenPr(19, {
+      forgeKind: "gitlab",
+      host: "gitlab.com",
+      repositoryKey: "team/platform/api",
+      url: "https://gitlab.com/team/platform/api/-/merge_requests/19",
+    });
+
+    const triggerHtml = await renderInLocale(
+      "en-US",
+      createElement(ComposerGitChangesPillTrigger, {
+        status: makeStatus({ aheadCount: 0, unstaged: [] }),
+        activeBranchPullRequest: gitlabMr,
+      }),
+    );
+    expect(triggerHtml).toContain("MR !19");
+    expect(triggerHtml).not.toContain("PR #19");
+
+    const popoverHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ComposerGitChangesPopoverBody, {
+        status: makeStatus({ aheadCount: 0, unstaged: [] }),
+        activeBranchPullRequest: gitlabMr,
+        onOpenFileDiff: NOOP,
+        onViewAllChanges: NOOP,
+        onOpenBranchView: NOOP,
+        onOpenCommitDialog: NOOP,
+        onOpenPushDialog: NOOP,
+        onOpenPullRequest: NOOP,
+      }),
+    );
+    expect(popoverHtml).toContain("MR !19");
+    expect(popoverHtml).toContain("查看 MR !19");
   });
 });

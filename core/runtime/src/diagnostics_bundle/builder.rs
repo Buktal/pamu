@@ -448,9 +448,19 @@ fn build_static_payloads(
             .map(|dir| redactor.redact_text(dir, counters))
             .collect(),
         close_to_tray: input.settings.close_to_tray,
+        launch_at_login: input.settings.launch_at_login,
+        start_minimized_to_tray: input.settings.start_minimized_to_tray,
         ui_zoom_percent: input.settings.ui_zoom_percent,
         ui_font_size: input.settings.ui_font_size,
+        ui_font_family: redactor
+            .redact_optional_text(input.settings.ui_font_family.as_deref(), counters),
         code_font_size: input.settings.code_font_size,
+        code_font_family: redactor
+            .redact_optional_text(input.settings.code_font_family.as_deref(), counters),
+        code_word_wrap: input.settings.code_word_wrap,
+        terminal_font_size: input.settings.terminal_font_size,
+        terminal_font_family: redactor
+            .redact_optional_text(input.settings.terminal_font_family.as_deref(), counters),
         preferred_external_editor: redactor.redact_optional_text(
             input.settings.preferred_external_editor.as_deref(),
             counters,
@@ -463,6 +473,10 @@ fn build_static_payloads(
         outbound_proxy_no_proxy: redactor
             .redact_optional_text(input.settings.outbound_proxy_no_proxy.as_deref(), counters),
         outbound_proxy_has_password: input.settings.outbound_proxy_has_password,
+        outbound_proxy_custom_ca_cert_path: redactor.redact_optional_text(
+            input.settings.outbound_proxy_custom_ca_cert_path.as_deref(),
+            counters,
+        ),
         disabled_user_skills: input
             .settings
             .disabled_user_skills

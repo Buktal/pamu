@@ -6,6 +6,31 @@ use serde::{Deserialize, Serialize};
 use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderKind};
 use crate::ProviderAuthStatus;
 
+/// Orthogonal three-state pricing override configured on a custom model entry.
+/// Manual rates are stored as exact integer nanodollars per 1M tokens so configs retain `Eq`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(
+    tag = "mode",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+pub enum CustomModelPricing {
+    /// Follow the remote model pricing catalog (default).
+    #[default]
+    Catalog,
+    /// Explicitly settle at `$0` (`CostConfidence::Estimated`), overriding reported costs.
+    Free,
+    /// Apply explicit per-1M-token rates (scaled by instance multiplier), overriding reported costs.
+    Custom {
+        input_nanodollars_per_million: i64,
+        output_nanodollars_per_million: i64,
+        #[serde(default)]
+        cache_read_nanodollars_per_million: Option<i64>,
+        #[serde(default)]
+        cache_write_nanodollars_per_million: Option<i64>,
+    },
+}
+
 /// Structured custom model entry persisted on a provider instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +44,8 @@ pub struct CustomModelConfig {
     pub effort_levels: Vec<String>,
     #[serde(default)]
     pub default_effort: Option<String>,
+    #[serde(default)]
+    pub pricing: CustomModelPricing,
 }
 
 /// Typed persisted configuration for a Claude Code provider instance.

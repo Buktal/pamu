@@ -17,10 +17,12 @@ import { threadProjectionStore } from "@/agent/projection";
 import { revealWorkspacePath } from "@/agent/shell";
 import {
   archiveWorkspaceThread,
-  archiveWorkspaceThreads,
   restoreWorkspaceThread,
-  restoreWorkspaceThreads,
 } from "@/features/workspace/workspaceCommands";
+import {
+  archiveWorkspaceThreads,
+  restoreWorkspaceThreads,
+} from "@/features/workspace/workspaceThreadBulkCommands";
 import i18n from "@/i18n";
 import { writeClipboardText } from "@/lib/clipboard";
 import {

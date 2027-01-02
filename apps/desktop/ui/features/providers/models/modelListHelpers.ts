@@ -5,6 +5,7 @@
 
 import {
   type CustomModelConfig,
+  type CustomModelPricing,
   MAX_CUSTOM_MODELS_PER_INSTANCE,
   type ModelInfo,
   type ProviderInstanceConfig,
@@ -36,6 +37,7 @@ export interface ProviderModelRowItem {
   supportsVision: boolean;
   effortLevels: string[];
   defaultEffort: string | null;
+  pricingMode: CustomModelPricing["mode"];
   customEntry: CustomModelConfig | null;
 }
 
@@ -92,6 +94,7 @@ export function mergeProviderModelRows(params: {
         supportsVision: matchingCustom.supportsVision,
         effortLevels: [...matchingCustom.effortLevels],
         defaultEffort: matchingCustom.defaultEffort,
+        pricingMode: matchingCustom.pricing.mode,
         customEntry: matchingCustom,
       });
     } else {
@@ -104,6 +107,7 @@ export function mergeProviderModelRows(params: {
         supportsVision: model.supportsVision,
         effortLevels: [...model.effortLevels],
         defaultEffort: model.defaultEffort,
+        pricingMode: "catalog",
         customEntry: null,
       });
     }
@@ -122,6 +126,7 @@ export function mergeProviderModelRows(params: {
       supportsVision: entry.supportsVision,
       effortLevels: [...entry.effortLevels],
       defaultEffort: entry.defaultEffort,
+      pricingMode: entry.pricing.mode,
       customEntry: entry,
     });
   }
@@ -193,7 +198,7 @@ export function filterAndFoldModelRows(params: {
 }
 
 export type CustomModelValidationError =
-  "emptyId" | "reservedId" | "duplicateId" | "limitReached";
+  "emptyId" | "reservedId" | "duplicateId" | "limitReached" | "invalidPricing";
 
 /** i18n keys for custom model quick-add and inline-editor validation errors. */
 export const CUSTOM_MODEL_ERROR_KEYS: Readonly<
@@ -203,12 +208,14 @@ export const CUSTOM_MODEL_ERROR_KEYS: Readonly<
     | "provider.modelsErrorReserved"
     | "provider.modelsErrorDuplicate"
     | "provider.modelsErrorLimit"
+    | "provider.modelsErrorInvalidPricing"
   >
 > = {
   emptyId: "provider.modelsErrorEmpty",
   reservedId: "provider.modelsErrorReserved",
   duplicateId: "provider.modelsErrorDuplicate",
   limitReached: "provider.modelsErrorLimit",
+  invalidPricing: "provider.modelsErrorInvalidPricing",
 };
 
 /** i18n keys for selectable reasoning effort chips in the inline model editor. */
@@ -331,6 +338,7 @@ export function buildQuickAddModelPatch(
       supportsVision: false,
       effortLevels: [],
       defaultEffort: null,
+      pricing: { mode: "catalog" },
     },
   ];
   return {

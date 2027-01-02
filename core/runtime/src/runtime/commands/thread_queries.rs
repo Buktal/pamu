@@ -53,10 +53,11 @@ impl AgentRuntime {
             (mem_seq, live_turn, committing_turns, live_native_session)
         };
         let pricing = self.inner.usage.pricing_resolver();
+        let pricing_for_query = std::sync::Arc::clone(&pricing);
         let mut trace = self
             .inner
             .store
-            .read_heavy(move |store| store.load_thread_trace(thread_id, pricing.as_ref()))
+            .read_heavy(move |store| store.load_thread_trace(thread_id, pricing_for_query.as_ref()))
             .await?;
         for committed in &committing_turns {
             if let Some(slot) = trace.turns.iter_mut().find(|turn| turn.id == committed.id)
@@ -96,7 +97,7 @@ impl AgentRuntime {
         trace.seq = trace.seq.max(mem_seq);
         self.inner
             .usage
-            .maybe_refresh_pricing_for_unknown_turns(trace.usage_summary.cost.unknown_cost_turns);
+            .maybe_refresh_pricing_for_unknown_turns(pricing.saw_refreshable_unknown());
         self.annotate_thread_instance_status(&mut trace.thread)
             .await;
         Ok(trace)

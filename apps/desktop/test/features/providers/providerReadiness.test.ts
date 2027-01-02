@@ -3,11 +3,20 @@
  * structured diagnostics (Claude 3-part, OpenCode 1.x, Pi launchArgs),
  * onboarding/active-instance resolution, and honest Capability Matrix derivation.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
+  ProviderStatus,
 } from "@pamu/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import {
   BUILTIN_PROVIDER_IDS,
   createDefaultProviderConfig,
@@ -37,8 +46,13 @@ import {
   shouldShowFirstLaunchOnboarding,
   stripWindowsVerbatimPrefix,
 } from "@/features/providers/status/providerReadiness";
+import { useProviderInstances } from "@/features/providers/status/useProviderInstances";
 import i18n from "@/i18n";
-import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
+import { usageQueryKey, useSettingsStore } from "@/state";
+import {
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/settings/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
 
@@ -323,6 +337,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     const acpAgent: ProviderInstanceConfig = {
       id: "acp-deepseek",
@@ -338,6 +353,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
 
     const ordered = orderProviderInstances([
@@ -520,6 +536,7 @@ describe("effective capabilities & status guidance helpers", () => {
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     expect(
       validateEditInstanceDraft("acp", createInstanceFormDraft(registryAcp), {
@@ -557,4 +574,191 @@ describe("effective capabilities & status guidance helpers", () => {
     );
     await i18n.changeLanguage("zh-CN");
   });
+
+  test("useProviderInstances recheckAll settles cleanly and invalidates runtime-status even when one probe rejects", async () => {
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const container = {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument,
+      childNodes: [],
+      firstChild: null,
+      lastChild: null,
+      textContent: "",
+      appendChild() {},
+      removeChild() {},
+      insertBefore() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLElement;
+
+    const defaults = createDefaultBuiltinInstances();
+    const claude = defaults.claude;
+    const codex = defaults.codex;
+    if (!claude || !codex) {
+      throw new Error("expected default claude and codex instances");
+    }
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const runtimeStatusKey = usageQueryKey({ kind: "runtime-status" });
+    queryClient.setQueryData(runtimeStatusKey, []);
+    const invalidateSpy = spyOn(queryClient, "invalidateQueries");
+    const refreshCalls: string[] = [];
+
+    const okStatus = (version: string): ProviderStatus => ({
+      status: "available",
+      version,
+      executablePath: "/usr/bin/cli",
+      auth: { status: "authenticated", label: "Account", account: null },
+    });
+
+    const latest: {
+      current: ReturnType<typeof useProviderInstances> | null;
+    } = { current: null };
+
+    const originalActEnv = (globalThis as Record<string, unknown>)
+      .IS_REACT_ACT_ENVIRONMENT;
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    let reactRoot: Root | null = null;
+
+    try {
+      resetAppStateForTests();
+      useSettingsStore.setState({
+        hydrated: true,
+        settings: {
+          ...DEFAULT_DESKTOP_SETTINGS,
+          providerInstances: { claude, codex },
+          defaultProviderInstanceId: "claude",
+        },
+      });
+      installTestTransports({
+        agent: {
+          listProviders: async () => [],
+          probeProviderInstance: async (instanceId, options) => {
+            if (options?.refreshQuota) {
+              refreshCalls.push(instanceId);
+              if (instanceId === "claude") {
+                throw createCommandFailure(
+                  "connection_unavailable",
+                  "Claude probe rejected",
+                );
+              }
+              return okStatus("2.0.0");
+            }
+            return okStatus("1.0.0");
+          },
+        },
+      });
+
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+      Object.defineProperty(globalThis, "document", {
+        value: ownerDocument,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "window", {
+        value: {
+          event: undefined,
+          HTMLIFrameElement: class {},
+          addEventListener() {},
+          removeEventListener() {},
+          document: ownerDocument,
+        },
+        configurable: true,
+        writable: true,
+      });
+
+      reactRoot = createRoot(container);
+      await act(async () => {
+        reactRoot?.render(
+          createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            createElement(ProviderInstancesHarness, {
+              onValue: (value) => {
+                latest.current = value;
+              },
+            }),
+          ),
+        );
+      });
+
+      expect(queryClient.getQueryState(runtimeStatusKey)?.isInvalidated).toBe(
+        false,
+      );
+
+      const recheckAll = latest.current?.recheckAll;
+      if (!recheckAll) {
+        throw new Error("expected useProviderInstances recheckAll callback");
+      }
+      await act(async () => {
+        await expect(recheckAll()).resolves.toBeUndefined();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect([...refreshCalls].sort()).toEqual(["claude", "codex"]);
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: runtimeStatusKey,
+      });
+      expect(queryClient.getQueryState(runtimeStatusKey)?.isInvalidated).toBe(
+        true,
+      );
+      expect(
+        latest.current?.instances.find((entry) => entry.instance.id === "codex")
+          ?.readiness.version,
+      ).toBe("2.0.0");
+    } finally {
+      invalidateSpy.mockRestore();
+      try {
+        if (reactRoot) {
+          await act(async () => {
+            reactRoot?.unmount();
+          });
+        }
+      } finally {
+        queryClient.clear();
+        resetAppStateForTests();
+        if (originalWindow === undefined) {
+          Reflect.deleteProperty(globalThis, "window");
+        } else {
+          Object.defineProperty(globalThis, "window", {
+            value: originalWindow,
+            configurable: true,
+            writable: true,
+          });
+        }
+        if (originalDocument === undefined) {
+          Reflect.deleteProperty(globalThis, "document");
+        } else {
+          Object.defineProperty(globalThis, "document", {
+            value: originalDocument,
+            configurable: true,
+            writable: true,
+          });
+        }
+        (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT =
+          originalActEnv;
+      }
+    }
+  });
 });
+
+function ProviderInstancesHarness({
+  onValue,
+}: {
+  onValue: (value: ReturnType<typeof useProviderInstances>) => void;
+}) {
+  onValue(useProviderInstances());
+  return null;
+}

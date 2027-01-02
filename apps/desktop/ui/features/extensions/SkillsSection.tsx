@@ -1,59 +1,54 @@
 /**
  * Settings -> Skills view.
- * Shows scope/agent selectors, search, domain-scoped discovery diagnostics, grouped workspace,
- * global, and provider-native skill cards, a read-only detail dialog, per-skill enable switches,
- * and direct opening of original SKILL.md files in an external editor.
+ * Renders scope/agent selectors, search, domain-scoped discovery diagnostics, canonical
+ * `.agents/skills` local folder/`.zip` import controls, grouped workspace/global/native skill
+ * cards, per-skill enable switches, conflict confirmation, and OS Trash uninstall dialogs.
  */
 import type {
   ProviderInstanceConfig,
+  RemoteSkillCatalogItem,
   SkillEntry,
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { cn } from "cn";
-import { ExternalLink, WandSparkles } from "lucide-react";
+import { Globe } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
-import { Button, Pressable } from "@/components/Button";
-import {
-  AppDialogBody,
-  AppDialogContent,
-  AppDialogHeader,
-  AppDialogTitle,
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { Button } from "@/components/Button";
 import {
   SettingsCard,
   SettingsDashedEmptyState,
   SettingsPageHeader,
   SettingsResourceGroupHeader,
 } from "@/components/SettingsLayout";
-import { StatusBadge } from "@/components/StatusBadge";
-import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Dialog } from "@/components/ui/dialog";
-import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
 import { appToast, useSettingsStore } from "@/state";
-import {
-  ExtensionDetailField,
-  ExtensionDetailPathField,
-  ExtensionsRefreshButton,
-} from "./ExtensionDetailParts";
+import { ExtensionsRefreshButton } from "./ExtensionDetailParts";
 import { ExtensionsDiagnosticsAlert } from "./ExtensionsDiagnosticsAlert";
 import { ExtensionsToolbar } from "./ExtensionsToolbar";
 import {
   type OpenExtensionFileTarget,
   openWorkspaceExtensionFile,
-  resolveExtensionFileTarget,
 } from "./extensionFileOpener";
 import {
   filterSkillDiagnostics,
   filterSkills,
+  type GroupedSkills,
   groupSkills,
 } from "./skillHelpers";
+import {
+  type PendingSkillConflict,
+  RemoteSkillInstallDialog,
+  type RemoteSkillInstallMode,
+  type RemoteSkillRepoInput,
+  SkillConflictDialog,
+  SkillDetailDialog,
+  SkillImportMenu,
+  SkillRow,
+  SkillUninstallDialog,
+  useSkillManagement,
+} from "./skills";
 import { useExtensionsScope } from "./useWorkspaceExtensions";
 
 export interface SkillsSectionBodyProps {
@@ -66,6 +61,7 @@ export interface SkillsSectionBodyProps {
   onSelectProviderInstance?: (instanceId: string) => void;
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
+  busy?: boolean;
   onRefresh: () => void;
   onOpenFile: (params: OpenExtensionFileTarget) => void;
   disabledUserSkills?: readonly string[];
@@ -75,228 +71,229 @@ export interface SkillsSectionBodyProps {
     skillName: string;
     enabled: boolean;
   }) => void;
+  onImportFolder?: () => void;
+  onImportArchive?: () => void;
+  onOpenRemoteInstall?: (mode: RemoteSkillInstallMode) => void;
+  remoteDialogMode?: RemoteSkillInstallMode | null;
+  installingRemoteKey?: string | null;
+  onCloseRemoteInstall?: () => void;
+  onInstallFromDirectoryItem?: (item: RemoteSkillCatalogItem) => void;
+  onInstallFromRepository?: (input: RemoteSkillRepoInput) => void;
+  onSyncSkill?: (skill: SkillEntry) => void;
+  onUninstallSkill?: (skill: SkillEntry) => void;
+  pendingConflict?: PendingSkillConflict | null;
+  onConfirmConflict?: () => void;
+  onDismissConflict?: () => void;
+  pendingUninstall?: SkillEntry | null;
+  onConfirmUninstall?: () => void;
+  onDismissUninstall?: () => void;
 }
 
-// Read-only detail dialog inspecting one skill's full description, metadata, and file path.
-function SkillDetailDialog({
-  skill,
-  disabled,
-  onClose,
-  onOpenFile,
-}: {
-  skill: SkillEntry | null;
-  disabled: boolean;
-  onClose: () => void;
-  onOpenFile: (params: OpenExtensionFileTarget) => void;
-}) {
-  const { t } = useTranslation();
-  const openTarget = skill
-    ? resolveExtensionFileTarget({
-        scope: skill.scope,
-        workspaceId: skill.workspaceId,
-        relativePath: skill.relativePath,
-        displayPath: skill.displayPath,
-      })
-    : null;
-  const statusText = skill
-    ? skill.shadowedByWorkspace
-      ? t("extensions.shadowedByWorkspace")
-      : disabled
-        ? t("extensions.detail.disabled")
-        : t("extensions.detail.enabled")
-    : "";
-
-  return (
-    <Dialog
-      open={skill !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <AppDialogContent className="flex max-h-[min(80vh,640px)] flex-col gap-0 overflow-hidden p-0 max-w-xl">
-        {skill && (
-          <>
-            <AppDialogHeader flush>
-              <AppDialogTitle className="truncate">{skill.name}</AppDialogTitle>
-            </AppDialogHeader>
-
-            <AppDialogBody className="space-y-5 px-5 py-4 [scrollbar-gutter:auto]">
-              <div className="space-y-1.5">
-                <div className="text-sm font-medium text-foreground">
-                  {t("extensions.detail.description")}
-                </div>
-                <p className="m-0 whitespace-pre-wrap text-base leading-relaxed text-muted-foreground">
-                  {skill.description || t("extensions.skills.noDescription")}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-6 gap-y-3.5">
-                <ExtensionDetailField
-                  label={t("extensions.detail.scope")}
-                  value={t(`extensions.scopeBadge.${skill.scope}`)}
-                />
-                <ExtensionDetailField
-                  label={t("extensions.detail.status")}
-                  value={statusText}
-                />
-                {skill.recognizedBy.length > 0 && (
-                  <ExtensionDetailField
-                    label={t("extensions.detail.recognizedBy")}
-                    value={skill.recognizedBy
-                      .map(providerDisplayLabel)
-                      .join(", ")}
-                  />
-                )}
-                <ExtensionDetailField
-                  label={t("extensions.detail.source")}
-                  value={skill.sourceLabel}
-                  mono
-                />
-                {skill.displayPath && (
-                  <ExtensionDetailPathField
-                    label={t("extensions.detail.path")}
-                    displayPath={skill.displayPath}
-                    openTarget={openTarget}
-                    onOpenFile={onOpenFile}
-                  />
-                )}
-              </div>
-            </AppDialogBody>
-          </>
-        )}
-      </AppDialogContent>
-    </Dialog>
-  );
-}
-
-// Renders one clean two-line skill row with shadowing badges, detail trigger, editor action, and toggle.
-function SkillRow({
-  skill,
-  disabled,
-  onInspect,
-  onToggleUserSkill,
-  onToggleWorkspaceSkill,
-  onOpenFile,
-}: {
-  skill: SkillEntry;
-  disabled: boolean;
+interface SkillsGroupListProps {
+  grouped: GroupedSkills;
+  selectedWorkspaceId: string | null;
+  isSearching: boolean;
+  isFetching: boolean;
+  busy: boolean;
+  isSkillDisabled: (skill: SkillEntry) => boolean;
+  onRefresh: () => void;
   onInspect: (skill: SkillEntry) => void;
+  onOpenFile: (params: OpenExtensionFileTarget) => void;
   onToggleUserSkill?: (skillName: string) => void;
   onToggleWorkspaceSkill?: (params: {
     workspaceId: string;
     skillName: string;
     enabled: boolean;
   }) => void;
-  onOpenFile: (params: OpenExtensionFileTarget) => void;
-}) {
+  onImportFolder?: () => void;
+  onImportArchive?: () => void;
+  onOpenRemoteInstall?: (mode: RemoteSkillInstallMode) => void;
+  onSyncSkill?: (skill: SkillEntry) => void;
+  onUninstallSkill?: (skill: SkillEntry) => void;
+}
+
+// Renders grouped workspace, global, and provider-native skill sections with at most one filled CTA.
+function SkillsGroupList({
+  grouped,
+  selectedWorkspaceId,
+  isSearching,
+  isFetching,
+  busy,
+  isSkillDisabled,
+  onRefresh,
+  onInspect,
+  onOpenFile,
+  onToggleUserSkill,
+  onToggleWorkspaceSkill,
+  onImportFolder,
+  onImportArchive,
+  onOpenRemoteInstall,
+  onSyncSkill,
+  onUninstallSkill,
+}: SkillsGroupListProps) {
   const { t } = useTranslation();
-  const openTarget = resolveExtensionFileTarget({
-    scope: skill.scope,
-    workspaceId: skill.workspaceId,
-    relativePath: skill.relativePath,
-    displayPath: skill.displayPath,
-  });
-  const workspaceId = skill.workspaceId;
+  const canImport = Boolean(onImportFolder && onImportArchive);
+  const showWorkspaceSection =
+    selectedWorkspaceId !== null &&
+    (!isSearching || grouped.workspace.length > 0);
+  const showGlobalSection =
+    selectedWorkspaceId === null
+      ? !isSearching || grouped.userGlobal.length > 0
+      : grouped.userGlobal.length > 0;
+  const showNativeSection = grouped.providerNative.length > 0;
+  const firstSection = showWorkspaceSection
+    ? "workspace"
+    : showGlobalSection
+      ? "global"
+      : showNativeSection
+        ? "native"
+        : null;
+  const activeScope: "workspace" | "global" =
+    selectedWorkspaceId !== null ? "workspace" : "global";
+  const showHeaderImport =
+    canImport &&
+    !isSearching &&
+    ((activeScope === "workspace" && grouped.workspace.length > 0) ||
+      (activeScope === "global" && grouped.userGlobal.length > 0));
 
-  return (
-    <div
-      data-testid={`skill-row-${skill.id}`}
-      className="flex w-full items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-hover"
-    >
-      <Pressable
-        type="button"
-        data-testid={`skill-detail-trigger-${skill.id}`}
-        onClick={() => onInspect(skill)}
-        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg text-left"
-      >
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
-          <WandSparkles className="size-4" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={cn(
-                "truncate text-base font-medium",
-                skill.shadowedByWorkspace
-                  ? "text-muted-foreground line-through"
-                  : disabled
-                    ? "text-muted-foreground"
-                    : "text-foreground",
-              )}
-            >
-              {skill.name}
-            </span>
-            {skill.shadowsUserGlobal && (
-              <StatusBadge tone="info">
-                {t("extensions.shadowsUserGlobal")}
-              </StatusBadge>
-            )}
-            {skill.shadowedByWorkspace && (
-              <StatusBadge tone="warning">
-                {t("extensions.shadowedByWorkspace")}
-              </StatusBadge>
-            )}
-          </div>
-          <p className="m-0 mt-0.5 truncate text-sm text-subtle-foreground">
-            {skill.description || t("extensions.skills.noDescription")}
-          </p>
-        </div>
-      </Pressable>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        {openTarget && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-md"
-                  data-testid={`skill-open-${skill.id}`}
-                  aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
-                  onClick={() => onOpenFile(openTarget)}
-                  className="text-muted-foreground hover:text-foreground"
-                />
-              }
-            >
-              <ExternalLink className="size-3.5" />
-            </TooltipTrigger>
-            <AppTooltipContent>
-              {t("extensions.openInExternalApp")}
-            </AppTooltipContent>
-          </Tooltip>
-        )}
-        {skill.scope === "user_global" && onToggleUserSkill && (
-          <ToggleSwitch
-            testId={`skill-toggle-${skill.name}`}
-            checked={!disabled}
-            onCheckedChange={() => onToggleUserSkill(skill.name)}
-            ariaLabel={t("extensions.toggleUserSkillLabel", {
-              name: skill.name,
-            })}
-            className="ml-1"
+  const renderHeaderActions = (section: "workspace" | "global" | "native") => {
+    const showRefresh = firstSection === section;
+    const showImport = showHeaderImport && activeScope === section;
+    if (!showRefresh && !showImport) return undefined;
+    return (
+      <>
+        {showRefresh && (
+          <ExtensionsRefreshButton
+            isFetching={isFetching}
+            testId="skills-refresh-btn"
+            onRefresh={onRefresh}
           />
         )}
-        {skill.scope === "workspace" &&
-          onToggleWorkspaceSkill &&
-          workspaceId && (
-            <ToggleSwitch
-              testId={`workspace-skill-toggle-${skill.name}`}
-              checked={!disabled}
-              onCheckedChange={(checked) =>
-                onToggleWorkspaceSkill({
-                  workspaceId,
-                  skillName: skill.name,
-                  enabled: checked,
-                })
-              }
-              ariaLabel={t("extensions.toggleWorkspaceSkillLabel", {
-                name: skill.name,
-              })}
-              className="ml-1"
+        {showImport && onOpenRemoteInstall && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy}
+            data-testid="skills-discover-btn"
+            onClick={() => onOpenRemoteInstall("directory")}
+          >
+            <Globe data-icon="inline-start" />
+            {t("remoteSkills.discoverAction")}
+          </Button>
+        )}
+        {showImport && onImportFolder && onImportArchive && (
+          <SkillImportMenu
+            variant="outline"
+            testId="skills-import-btn"
+            disabled={busy}
+            onImportFolder={onImportFolder}
+            onImportArchive={onImportArchive}
+            onOpenRemoteInstall={onOpenRemoteInstall}
+          />
+        )}
+      </>
+    );
+  };
+
+  const renderSkillCard = (items: readonly SkillEntry[], testId: string) => (
+    <SettingsCard testId={testId} className="divide-border/50">
+      {items.map((skill) => (
+        <SkillRow
+          key={skill.id}
+          skill={skill}
+          disabled={isSkillDisabled(skill)}
+          busy={busy}
+          onInspect={onInspect}
+          onOpenFile={onOpenFile}
+          onToggleUserSkill={onToggleUserSkill}
+          onToggleWorkspaceSkill={onToggleWorkspaceSkill}
+          onSyncSkill={onSyncSkill}
+          onUninstallSkill={onUninstallSkill}
+        />
+      ))}
+    </SettingsCard>
+  );
+
+  const emptyImportCta =
+    canImport && onImportFolder && onImportArchive ? (
+      <>
+        {onOpenRemoteInstall && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy}
+            data-testid="skills-empty-discover-btn"
+            onClick={() => onOpenRemoteInstall("directory")}
+          >
+            <Globe data-icon="inline-start" />
+            {t("remoteSkills.discoverAction")}
+          </Button>
+        )}
+        <SkillImportMenu
+          variant="default"
+          testId="skills-empty-import-btn"
+          disabled={busy}
+          onImportFolder={onImportFolder}
+          onImportArchive={onImportArchive}
+          onOpenRemoteInstall={onOpenRemoteInstall}
+        />
+      </>
+    ) : undefined;
+
+  return (
+    <div className="flex flex-col gap-6">
+      {showWorkspaceSection && (
+        <section className="flex flex-col gap-3">
+          <SettingsResourceGroupHeader
+            title={t("extensions.skills.sectionWorkspaceTitle")}
+            count={grouped.workspace.length}
+            actions={renderHeaderActions("workspace")}
+          />
+          {grouped.workspace.length > 0 ? (
+            renderSkillCard(grouped.workspace, "skills-workspace-section")
+          ) : (
+            <SettingsDashedEmptyState
+              testId="skills-workspace-empty"
+              title={t("extensions.skills.emptyWorkspaceTitle")}
+              description={t("extensions.skills.emptyWorkspaceDescription")}
+              action={emptyImportCta}
             />
           )}
-      </div>
+        </section>
+      )}
+
+      {showGlobalSection && (
+        <section className="flex flex-col gap-3">
+          <SettingsResourceGroupHeader
+            title={t("extensions.skills.sectionGlobalTitle")}
+            count={grouped.userGlobal.length}
+            actions={renderHeaderActions("global")}
+          />
+          {grouped.userGlobal.length > 0 ? (
+            renderSkillCard(grouped.userGlobal, "skills-global-section")
+          ) : (
+            <SettingsDashedEmptyState
+              testId="skills-global-empty"
+              title={t("extensions.skills.emptyGlobalTitle")}
+              description={t("extensions.skills.emptyGlobalDescription")}
+              action={activeScope === "global" ? emptyImportCta : undefined}
+            />
+          )}
+        </section>
+      )}
+
+      {showNativeSection && (
+        <section className="flex flex-col gap-3">
+          <SettingsResourceGroupHeader
+            title={t("extensions.skills.sectionNativeTitle")}
+            count={grouped.providerNative.length}
+            actions={renderHeaderActions("native")}
+          />
+          {renderSkillCard(grouped.providerNative, "skills-native-section")}
+        </section>
+      )}
     </div>
   );
 }
@@ -312,11 +309,28 @@ export function SkillsSectionBody({
   onSelectProviderInstance,
   snapshot,
   isFetching = false,
+  busy = false,
   onRefresh,
   onOpenFile,
   disabledUserSkills = [],
   onToggleUserSkill,
   onToggleWorkspaceSkill,
+  onImportFolder,
+  onImportArchive,
+  onOpenRemoteInstall,
+  remoteDialogMode = null,
+  installingRemoteKey = null,
+  onCloseRemoteInstall,
+  onInstallFromDirectoryItem,
+  onInstallFromRepository,
+  onSyncSkill,
+  onUninstallSkill,
+  pendingConflict = null,
+  onConfirmConflict,
+  onDismissConflict,
+  pendingUninstall = null,
+  onConfirmUninstall,
+  onDismissUninstall,
 }: SkillsSectionBodyProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -346,46 +360,14 @@ export function SkillsSectionBody({
   const selectedSkill = selectedSkillId
     ? (snapshot.skills.find((item) => item.id === selectedSkillId) ?? null)
     : null;
-
-  const showWorkspaceSection =
-    selectedWorkspaceId !== null &&
-    (!isSearching || grouped.workspace.length > 0);
-  const showGlobalSection =
-    selectedWorkspaceId === null
-      ? !isSearching || grouped.userGlobal.length > 0
-      : grouped.userGlobal.length > 0;
-  const showNativeSection = grouped.providerNative.length > 0;
-  const firstSection = showWorkspaceSection
-    ? "workspace"
-    : showGlobalSection
-      ? "global"
-      : showNativeSection
-        ? "native"
-        : null;
-
-  const refreshIconButton = (
-    <ExtensionsRefreshButton
-      isFetching={isFetching}
-      testId="skills-refresh-btn"
-      onRefresh={onRefresh}
-    />
-  );
-
-  const renderSkillCard = (items: readonly SkillEntry[], testId: string) => (
-    <SettingsCard testId={testId} className="divide-border/50">
-      {items.map((skill) => (
-        <SkillRow
-          key={skill.id}
-          skill={skill}
-          disabled={isSkillDisabled(skill)}
-          onInspect={(item) => setSelectedSkillId(item.id)}
-          onToggleUserSkill={onToggleUserSkill}
-          onToggleWorkspaceSkill={onToggleWorkspaceSkill}
-          onOpenFile={onOpenFile}
-        />
-      ))}
-    </SettingsCard>
-  );
+  const activeWorkspace = selectedWorkspaceId
+    ? (workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null)
+    : null;
+  const targetScopeLabel = activeWorkspace
+    ? t("remoteSkills.targetScopeWorkspace", {
+        name: activeWorkspace.name,
+      })
+    : t("remoteSkills.targetScopeGlobal");
 
   return (
     <div data-testid="skills-section" className="flex flex-col gap-6">
@@ -425,75 +407,66 @@ export function SkillsSectionBody({
           }
         />
       ) : (
-        <div className="flex flex-col gap-6">
-          {showWorkspaceSection && (
-            <section className="flex flex-col gap-3">
-              <SettingsResourceGroupHeader
-                title={t("extensions.skills.sectionWorkspaceTitle")}
-                count={grouped.workspace.length}
-                actions={
-                  firstSection === "workspace" ? refreshIconButton : undefined
-                }
-              />
-              {grouped.workspace.length > 0 ? (
-                renderSkillCard(grouped.workspace, "skills-workspace-section")
-              ) : (
-                <SettingsDashedEmptyState
-                  testId="skills-workspace-empty"
-                  title={t("extensions.skills.emptyWorkspaceTitle")}
-                  description={t("extensions.skills.emptyWorkspaceDescription")}
-                />
-              )}
-            </section>
-          )}
-
-          {showGlobalSection && (
-            <section className="flex flex-col gap-3">
-              <SettingsResourceGroupHeader
-                title={t("extensions.skills.sectionGlobalTitle")}
-                count={grouped.userGlobal.length}
-                actions={
-                  firstSection === "global" ? refreshIconButton : undefined
-                }
-              />
-              {grouped.userGlobal.length > 0 ? (
-                renderSkillCard(grouped.userGlobal, "skills-global-section")
-              ) : (
-                <SettingsDashedEmptyState
-                  testId="skills-global-empty"
-                  title={t("extensions.skills.emptyGlobalTitle")}
-                  description={t("extensions.skills.emptyGlobalDescription")}
-                />
-              )}
-            </section>
-          )}
-
-          {showNativeSection && (
-            <section className="flex flex-col gap-3">
-              <SettingsResourceGroupHeader
-                title={t("extensions.skills.sectionNativeTitle")}
-                count={grouped.providerNative.length}
-                actions={
-                  firstSection === "native" ? refreshIconButton : undefined
-                }
-              />
-              {renderSkillCard(grouped.providerNative, "skills-native-section")}
-            </section>
-          )}
-        </div>
+        <SkillsGroupList
+          grouped={grouped}
+          selectedWorkspaceId={selectedWorkspaceId}
+          isSearching={isSearching}
+          isFetching={isFetching}
+          busy={busy}
+          isSkillDisabled={isSkillDisabled}
+          onRefresh={onRefresh}
+          onInspect={(item) => setSelectedSkillId(item.id)}
+          onOpenFile={onOpenFile}
+          onToggleUserSkill={onToggleUserSkill}
+          onToggleWorkspaceSkill={onToggleWorkspaceSkill}
+          onImportFolder={onImportFolder}
+          onImportArchive={onImportArchive}
+          onOpenRemoteInstall={onOpenRemoteInstall}
+          onSyncSkill={onSyncSkill}
+          onUninstallSkill={onUninstallSkill}
+        />
       )}
 
       <SkillDetailDialog
         skill={selectedSkill}
         disabled={selectedSkill ? isSkillDisabled(selectedSkill) : false}
+        busy={busy}
         onClose={() => setSelectedSkillId(null)}
         onOpenFile={onOpenFile}
+        onSyncSkill={onSyncSkill}
       />
+
+      <SkillConflictDialog
+        conflict={pendingConflict}
+        busy={busy}
+        onClose={() => onDismissConflict?.()}
+        onConfirm={() => onConfirmConflict?.()}
+      />
+
+      <SkillUninstallDialog
+        skill={pendingUninstall}
+        busy={busy}
+        onClose={() => onDismissUninstall?.()}
+        onConfirm={() => onConfirmUninstall?.()}
+      />
+
+      {onOpenRemoteInstall && (
+        <RemoteSkillInstallDialog
+          mode={remoteDialogMode}
+          onModeChange={onOpenRemoteInstall}
+          targetScopeLabel={targetScopeLabel}
+          busy={busy}
+          installingItemId={installingRemoteKey}
+          onClose={() => onCloseRemoteInstall?.()}
+          onInstallDirectoryItem={(item) => onInstallFromDirectoryItem?.(item)}
+          onInstallRepository={(input) => onInstallFromRepository?.(input)}
+        />
+      )}
     </div>
   );
 }
 
-// Connected Settings -> Skills container bound to app navigation and settings stores.
+// Connected Settings -> Skills container bound to app navigation, settings, and skill management.
 export function SkillsSection() {
   const {
     workspaces,
@@ -513,6 +486,10 @@ export function SkillsSection() {
   const setDisabledUserSkills = useSettingsStore(
     (state) => state.setDisabledUserSkills,
   );
+  const management = useSkillManagement({
+    selectedWorkspaceId: validWorkspaceId,
+    refresh,
+  });
 
   return (
     <SkillsSectionBody
@@ -525,6 +502,7 @@ export function SkillsSection() {
       onSelectProviderInstance={setSelectedProviderId}
       snapshot={snapshot}
       isFetching={isFetching}
+      busy={management.busy}
       onRefresh={() => {
         void refresh().catch((error) => {
           appToast.errorFromUnknown(error, "errors.refreshExtensionsFailed");
@@ -549,6 +527,22 @@ export function SkillsSection() {
             appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
           });
       }}
+      onImportFolder={management.importFromFolder}
+      onImportArchive={management.importFromArchive}
+      onOpenRemoteInstall={management.openRemoteInstall}
+      remoteDialogMode={management.remoteDialogMode}
+      installingRemoteKey={management.installingRemoteKey}
+      onCloseRemoteInstall={management.closeRemoteInstall}
+      onInstallFromDirectoryItem={management.installFromDirectoryItem}
+      onInstallFromRepository={management.installFromRepository}
+      onSyncSkill={management.syncCanonicalSkill}
+      onUninstallSkill={management.requestUninstall}
+      pendingConflict={management.pendingConflict}
+      onConfirmConflict={management.confirmPendingConflict}
+      onDismissConflict={management.dismissConflict}
+      pendingUninstall={management.pendingUninstall}
+      onConfirmUninstall={management.confirmPendingUninstall}
+      onDismissUninstall={management.dismissUninstall}
     />
   );
 }

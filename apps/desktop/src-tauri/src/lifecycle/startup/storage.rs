@@ -234,14 +234,32 @@ pub(in crate::lifecycle) fn open_storage_at_with_secrets(
         .commit()
         .map_err(|error| classify_settings_open_failure(&error))?;
 
+    let cache_dir = data.join("cache");
+    pamu_platform::http::set_ca_bundle_cache_dir(cache_dir.clone());
     let (proxy_creds, vault_error) = resolve_startup_proxy_and_vault(&settings, &secrets);
-    if pamu_platform::http::configure_outbound_proxy_with_credentials(
-        settings.current().outbound_proxy.into(),
-        proxy_creds,
-    )
-    .is_err()
+    let proxy_cfg: pamu_platform::http::OutboundProxyConfig =
+        settings.current().outbound_proxy.into();
+    if let Err(detail) =
+        pamu_platform::http::configure_outbound_proxy_with_credentials_and_cache_dir(
+            proxy_cfg.clone(),
+            proxy_creds.clone(),
+            Some(&cache_dir),
+        )
     {
-        diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
+        diagnostics::failure_with_detail(
+            stage::HOST,
+            "应用全局出站代理或自定义根证书配置失败",
+            Some(detail.as_str()),
+        );
+        if proxy_cfg.custom_ca_cert_path.is_some() {
+            let mut fallback = proxy_cfg;
+            fallback.custom_ca_cert_path = None;
+            let _ = pamu_platform::http::configure_outbound_proxy_with_credentials_and_cache_dir(
+                fallback,
+                proxy_creds,
+                Some(&cache_dir),
+            );
+        }
     }
     Ok((
         (settings, secrets, resolver, external_mcp_resolver, services),

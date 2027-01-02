@@ -374,6 +374,10 @@ export function DesktopShell() {
     : null;
   const handleOpenCodeComment = (comment: CodeReviewCommentTarget) =>
     openCodeReviewComment(stage.activeExecutionRoot, activeRootKey, comment);
+  const hasUncommittedChanges =
+    activeRootKey !== null &&
+    gitRootKey === activeRootKey &&
+    Boolean(gitStatus?.summary.available && gitStatus.summary.dirty);
   const composerGitSlot =
     activeRootKey !== null &&
     gitRootKey === activeRootKey &&
@@ -417,6 +421,7 @@ export function DesktopShell() {
     <DesktopStageContent
       stage={stage}
       composerGitSlot={composerGitSlot}
+      hasUncommittedChanges={hasUncommittedChanges}
       traceSearchInputRef={traceSearchInputRef}
       onBreadcrumbChange={setSchedulesBreadcrumb}
       onRequestDeleteThread={setPendingBannerDelete}

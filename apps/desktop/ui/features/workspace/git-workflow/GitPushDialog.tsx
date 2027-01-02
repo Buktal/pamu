@@ -36,6 +36,7 @@ import {
   submitPushAndRefreshPullRequest,
   useActiveBranchPullRequest,
 } from "@/features/workspace/delivery/executionRootDelivery";
+import { resolvePullRequestForgeKind } from "@/features/workspace/pull-requests";
 import {
   GitPushCommitsSection,
   GitPushDefaultBranchGuard,
@@ -120,7 +121,12 @@ function GitPushDialogFooter({
           <GitPullRequest />
           <span>
             {openPr
-              ? t("git.pushViewPrAction", { number: openPr.number })
+              ? t(
+                  resolvePullRequestForgeKind(openPr) === "gitlab"
+                    ? "git.pushViewMrAction"
+                    : "git.pushViewPrAction",
+                  { number: openPr.number },
+                )
               : t("git.pushOpenPrAction")}
           </span>
         </Button>

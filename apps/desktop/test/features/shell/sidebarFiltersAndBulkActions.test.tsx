@@ -9,12 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { SidebarBulkActionBar } from "@/features/shell/sidebar/SidebarBulkActionBar";
+import { SidebarBulkActionBar } from "@/features/shell/sidebar/bulk/SidebarBulkActionBar";
 import {
   SidebarFilterEmptyState,
   SidebarFilterStrip,
-} from "@/features/shell/sidebar/SidebarFilterStrip";
-import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
+} from "@/features/shell/sidebar/bulk/SidebarFilterStrip";
 import {
   applySelectionToggle,
   collectActiveTagCounts,
@@ -22,7 +21,8 @@ import {
   threadMatchesStatusFilter,
   threadMatchesTagFilter,
   validateThreadTagInput,
-} from "@/features/shell/sidebar/sidebarFilterUtils";
+} from "@/features/shell/sidebar/bulk/sidebarFilterUtils";
+import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
 import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
 import i18n from "@/i18n";
 

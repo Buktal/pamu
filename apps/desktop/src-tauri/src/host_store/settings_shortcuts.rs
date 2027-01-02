@@ -18,6 +18,7 @@ const DEFAULT_REBINDABLE_SHORTCUTS: &[(&str, &str, bool, bool, bool)] = &[
     ("navigate-thread-forward", "]", true, false, false),
     ("toggle-sidebar", "b", true, false, false),
     ("toggle-side-pane", "e", true, false, true),
+    ("reopen-closed-side-pane-tab", "t", true, false, true),
     ("toggle-terminal", "j", true, false, false),
     ("find-in-thread", "f", true, false, false),
     ("open-model-picker", "/", true, false, false),

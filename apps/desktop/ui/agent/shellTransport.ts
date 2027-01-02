@@ -12,6 +12,7 @@ import type {
   BrowserViewportBounds,
   CliCommandGuidance,
   CliGuidanceAction,
+  CliPathStatus,
   CreateExternalMcpServerInput,
   CreateProviderInstanceInput,
   CredentialsVaultResetResult,
@@ -27,6 +28,7 @@ import type {
   ExitPromptPayload,
   ExternalMcpServerConfig,
   HostInfo,
+  HostWakeEvent,
   ImportNativeMcpServerRequest,
   ImportNativeMcpServerResult,
   LocalMcpClientConfigPreview,
@@ -42,6 +44,7 @@ import type {
   McpOAuthStatus,
   MenuAction,
   NotificationClickedEvent,
+  PendingDeepLinkEvent,
   ProviderAuthChangedEvent,
   ProviderAuthStatus,
   ProviderCatalogSnapshot,
@@ -49,11 +52,14 @@ import type {
   RuntimeExitSummary,
   StartupRecoveryState,
   TerminalShellInfo,
+  TestProviderConnectionInput,
+  TestProviderConnectionResult,
   ThreadActivityEvent,
   ThreadsAutoArchivedEvent,
   UiFailure,
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
+  WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 
 export type UnlistenFn = () => void;
@@ -86,6 +92,9 @@ export interface ShellTransport {
   getTerminalShellInfo(): Promise<TerminalShellInfo>;
   pickTerminalShell(): Promise<string | null>;
   getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
+  getCliPathStatus(): Promise<CliPathStatus>;
+  installCliPath(): Promise<CliPathStatus>;
+  uninstallCliPath(): Promise<CliPathStatus>;
   createProviderInstance(
     input: CreateProviderInstanceInput,
   ): Promise<ProviderInstanceConfig>;
@@ -96,6 +105,9 @@ export interface ShellTransport {
   setDefaultProviderInstance(
     instanceId: string | null,
   ): Promise<DesktopSettings>;
+  testProviderConnection(
+    input: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResult>;
   listExternalMcpServers(): Promise<ExternalMcpServerConfig[]>;
   createExternalMcpServer(
     input: CreateExternalMcpServerInput,
@@ -160,6 +172,8 @@ export interface ShellTransport {
   }): Promise<AcpTerminalAuthCommand>;
   pickProviderExecutable(): Promise<string | null>;
   pickWorkspaceDirectory(): Promise<string | null>;
+  pickSkillArchive(): Promise<string | null>;
+  pickCaCertificate(): Promise<string | null>;
   pickAttachments(): Promise<string[]>;
   subscribeDragDrop(
     onEvent: (event: WindowDragDropEvent) => void,
@@ -206,6 +220,11 @@ export interface ShellTransport {
     critical?: boolean,
     notification?: UnfocusedAttentionNotification,
   ): Promise<boolean>;
+  setUnreadBadge(count: number): Promise<void>;
+  setWindowTitle(title: string | null): Promise<void>;
+  subscribeHostWake(
+    onEvent: (event: HostWakeEvent) => void,
+  ): Promise<UnlistenFn>;
   subscribeThreadActivity(
     onEvent: (event: ThreadActivityEvent) => void,
   ): Promise<UnlistenFn>;
@@ -214,6 +233,15 @@ export interface ShellTransport {
   ): Promise<UnlistenFn>;
   subscribeNotificationClicked(
     onClick: (event: NotificationClickedEvent) => void,
+  ): Promise<UnlistenFn>;
+  takePendingWorkspaceLaunch(): Promise<WorkspaceLaunchRequestedEvent | null>;
+  subscribeWorkspaceLaunchRequested(
+    onEvent: (event: WorkspaceLaunchRequestedEvent) => void,
+  ): Promise<UnlistenFn>;
+  peekPendingDeepLink(): Promise<PendingDeepLinkEvent | null>;
+  ackPendingDeepLink(seq: number): Promise<PendingDeepLinkEvent | null>;
+  subscribeDeepLinkReceived(
+    onEvent: (event: PendingDeepLinkEvent) => void,
   ): Promise<UnlistenFn>;
   subscribeWindowMaximized(
     onChange: (maximized: boolean) => void,

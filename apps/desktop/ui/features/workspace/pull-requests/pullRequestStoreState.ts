@@ -390,7 +390,10 @@ export function buildStatusFromSnapshot(
     available: true,
     unavailableReason: null,
     message: null,
-    forgeKind: existing?.forgeKind ?? "github",
+    forgeKind:
+      pr.forgeKind && pr.forgeKind !== "unknown"
+        ? pr.forgeKind
+        : (existing?.forgeKind ?? "github"),
     host: pr.host,
     repositoryKey: pr.repositoryKey,
     currentBranch: pr.headBranch,

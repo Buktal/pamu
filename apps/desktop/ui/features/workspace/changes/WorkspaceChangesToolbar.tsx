@@ -16,6 +16,7 @@ import {
   ArchiveRestore,
   CloudDownload,
   CloudUpload,
+  FlaskConicalOff,
   GitCommitHorizontal,
   GitPullRequest,
   Minus,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -34,7 +36,6 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
@@ -54,8 +55,10 @@ export interface WorkspaceChangesToolbarProps {
   activeSource: ChangesPaneSource;
   unstagedCount: number;
   stagedCount: number;
+  branchDiffCount?: number | null;
   visibleCount: number;
   totalChangeCount: number;
+  hideTestFiles?: boolean;
   hasHeadCommit?: boolean;
   aheadCount: number;
   currentBranch: string | null;
@@ -75,6 +78,7 @@ export interface WorkspaceChangesToolbarProps {
   refreshing: boolean;
   displayedMutationError: string | null;
   onSourceChange: (next: ChangesPaneSource) => void;
+  onToggleHideTestFiles?: () => void;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
   onOpenPushDialog: () => void;
@@ -196,53 +200,70 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
   );
 }
 
-// Renders the unstaged/staged/history segmented toggle switcher with tabular file counts.
-function ChangesSourceToggle({
+// Renders the compact scope selector (`AppSelect`) covering unstaged, staged, branch-vs-base, and history.
+function ChangesSourceSelect({
   activeSource,
   unstagedCount,
   stagedCount,
+  branchDiffCount,
   onSourceChange,
 }: {
   activeSource: ChangesPaneSource;
   unstagedCount: number;
   stagedCount: number;
+  branchDiffCount?: number | null;
   onSourceChange: (next: ChangesPaneSource) => void;
 }) {
   const { t } = useTranslation();
+  const options: AppSelectOption<ChangesPaneSource>[] = [
+    {
+      value: "unstaged",
+      label: t("git.sourceUnstaged"),
+      testId: "git-source-unstaged",
+      trailing: (
+        <span className="ml-auto font-mono text-xs tabular-nums text-subtle-foreground">
+          {unstagedCount}
+        </span>
+      ),
+    },
+    {
+      value: "staged",
+      label: t("git.sourceStaged"),
+      testId: "git-source-staged",
+      trailing: (
+        <span className="ml-auto font-mono text-xs tabular-nums text-subtle-foreground">
+          {stagedCount}
+        </span>
+      ),
+    },
+    {
+      value: "branch_vs_base",
+      label: t("git.sourceBranchVsBase"),
+      testId: "git-source-branch-vs-base",
+      trailing:
+        branchDiffCount !== null && branchDiffCount !== undefined ? (
+          <span className="ml-auto font-mono text-xs tabular-nums text-subtle-foreground">
+            {branchDiffCount}
+          </span>
+        ) : undefined,
+    },
+    {
+      value: "history",
+      label: t("git.sourceHistory"),
+      testId: "git-source-history",
+    },
+  ];
 
   return (
-    <SegmentedControl
+    <AppSelect
       value={activeSource}
       onValueChange={onSourceChange}
-      size="xs"
+      options={options}
       ariaLabel={t("git.sourceScopeAriaLabel")}
-      options={[
-        {
-          value: "unstaged",
-          label: t("git.sourceUnstaged"),
-          testId: "git-source-unstaged",
-          badge: (
-            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-              {unstagedCount}
-            </span>
-          ),
-        },
-        {
-          value: "staged",
-          label: t("git.sourceStaged"),
-          testId: "git-source-staged",
-          badge: (
-            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-              {stagedCount}
-            </span>
-          ),
-        },
-        {
-          value: "history",
-          label: t("git.sourceHistory"),
-          testId: "git-source-history",
-        },
-      ]}
+      align="start"
+      testId="git-source-select"
+      triggerClassName="h-7 w-auto max-w-full min-w-0 gap-1.5 rounded-md px-2 text-xs font-medium"
+      popupClassName="w-max min-w-48"
     />
   );
 }
@@ -459,7 +480,8 @@ function ChangesStageAndCommitButtons({
   onOpenCommitDialog: () => void;
 }) {
   const { t } = useTranslation();
-  const isHistorySource = activeSource === "history";
+  const isWorkingTreeSource =
+    activeSource === "unstaged" || activeSource === "staged";
   const isStagedSource = activeSource === "staged";
   const batchDisabled = mutating || visibleCount === 0;
   const batchLabel = isStagedSource ? t("git.unstageAll") : t("git.stageAll");
@@ -474,7 +496,7 @@ function ChangesStageAndCommitButtons({
 
   return (
     <>
-      {!isHistorySource && visibleCount > 0 && (
+      {isWorkingTreeSource && visibleCount > 0 && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -517,24 +539,70 @@ function ChangesStageAndCommitButtons({
   );
 }
 
-// Renders the unstaged/staged toggle bar, batch stage/commit/push/PR/refresh actions, and status alerts.
+// Renders the compact scope selector, test-file filter, batch stage/commit/push/PR/refresh actions, and status alerts.
 export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
   const { t } = useTranslation();
 
   const createPrDisabled =
     props.mutating || props.detachedHead || !props.hasRemotes;
+  const showTestFilterToggle =
+    props.activeSource !== "history" &&
+    props.onToggleHideTestFiles !== undefined;
+  const hideTestsLabel = t(
+    props.hideTestFiles
+      ? "git.showTestFilesTooltip"
+      : "git.hideTestFilesTooltip",
+  );
 
   return (
     <>
-      <div className="@container/changes-toolbar flex h-10 shrink-0 flex-nowrap items-center justify-between gap-1.5 border-b border-border-subtle px-2.5">
-        <ChangesSourceToggle
-          activeSource={props.activeSource}
-          unstagedCount={props.unstagedCount}
-          stagedCount={props.stagedCount}
-          onSourceChange={props.onSourceChange}
-        />
+      <div
+        data-testid="workspace-changes-toolbar"
+        className="@container/changes-toolbar flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 border-b border-border-subtle px-2.5 py-1.5"
+      >
+        <div className="flex min-w-0 max-w-48 flex-1 basis-24 items-center">
+          <ChangesSourceSelect
+            activeSource={props.activeSource}
+            unstagedCount={props.unstagedCount}
+            stagedCount={props.stagedCount}
+            branchDiffCount={props.branchDiffCount}
+            onSourceChange={props.onSourceChange}
+          />
+        </div>
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div
+          data-testid="workspace-changes-toolbar-actions"
+          className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1"
+        >
+          {showTestFilterToggle && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant={props.hideTestFiles ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    data-testid="git-changes-hide-tests-toggle"
+                    aria-label={hideTestsLabel}
+                    aria-pressed={Boolean(props.hideTestFiles)}
+                    onClick={props.onToggleHideTestFiles}
+                    className={cn(
+                      "shrink-0",
+                      props.hideTestFiles
+                        ? "text-foreground"
+                        : "text-muted-foreground",
+                    )}
+                  />
+                }
+              >
+                <FlaskConicalOff />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">{hideTestsLabel}</span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
+
           <ChangesStageAndCommitButtons
             activeSource={props.activeSource}
             visibleCount={props.visibleCount}

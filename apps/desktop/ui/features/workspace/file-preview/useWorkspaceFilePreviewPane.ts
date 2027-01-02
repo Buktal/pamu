@@ -7,7 +7,9 @@ import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import { useCopyFeedback } from "@/lib/clipboard";
+import type { DiffLineComment } from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import { useLayoutStore } from "@/state";
 import {
   classifyWorkspaceFilePreview,
@@ -28,6 +30,13 @@ export interface WorkspaceFilePreviewPaneProps {
   executionRoot: ExecutionRootContext;
   relativePath?: string;
   previewStore?: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
+  submittingDiffReview?: boolean;
+  canSendDiffReviewNow?: boolean;
+  onSubmitDiffReview?: () => void;
+  onAddDiffReviewToDraft?: () => void;
+  onQuoteLineSelection?: (quote: SelectionQuoteItem) => boolean;
+  onAddSingleCommentToDraft?: (comment: DiffLineComment) => Promise<boolean>;
+  onSendSingleCommentNow?: (comment: DiffLineComment) => Promise<boolean>;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
@@ -154,46 +163,26 @@ function useEditDisabledReason(
   return t(key);
 }
 
-// Binds shared preview state and root-scoped path actions for a single top-level file tab.
-export function usePreviewPaneModel({
-  executionRoot,
-  relativePath,
-  previewStore = useWorkspaceFilePreviewStore,
-  onNotice,
-  onError,
-}: WorkspaceFilePreviewPaneProps) {
-  const { t } = useTranslation();
-  const byRoot = previewStore((state) => state.byRoot);
-  const actions = previewStore.getState();
-  const { rootKey } = executionRoot;
-  const slice = getExecutionRootFilePreviewSlice(byRoot, rootKey);
-  const targetPath = relativePath ?? slice.activeTabPath;
-  const activeTab = targetPath
-    ? slice.tabs.find((tab) => tab.relativePath === targetPath)
-    : undefined;
-  const preview =
-    activeTab?.status.kind === "ready" ? activeTab.status.preview : null;
-  const classified = useMemo(
-    () => (preview ? classifyWorkspaceFilePreview(preview) : null),
-    [preview],
-  );
-  const [imageDimensions, setImageDimensions] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
-  const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
-  const canEdit = isPreviewEditable(preview);
-  const editDisabledReason = useEditDisabledReason(classified, canEdit);
-  const isDirty = activeTab ? isTabDirty(activeTab) : false;
-  const editActions = useQuickEditActions({
+// Keeps the requested top-level file tab loaded and selected when shown or restored from LRU eviction.
+function useEnsurePreviewTabLoaded(params: {
+  actions: WorkspaceFilePreviewStoreState;
+  activeTab: WorkspaceFilePreviewTab | undefined;
+  activeTabPath: string | null;
+  executionRoot: ExecutionRootContext;
+  relativePath?: string;
+  onError?: (message: string) => void;
+}) {
+  const {
     actions,
     activeTab,
-    rootKey,
-    onNotice,
+    activeTabPath,
+    executionRoot,
+    relativePath,
     onError,
-  });
+  } = params;
+  const { t } = useTranslation();
+  const { rootKey } = executionRoot;
 
-  // Loads missing or LRU-evicted preview content when a top-level file tab is shown or reopened.
   useEffect(() => {
     if (!relativePath) return;
     if (!activeTab) {
@@ -230,22 +219,74 @@ export function usePreviewPaneModel({
         cancelled = true;
       };
     }
-    if (
-      activeTab.status.kind === "evicted" ||
-      slice.activeTabPath !== relativePath
-    ) {
+    if (activeTab.status.kind === "evicted" || activeTabPath !== relativePath) {
       void actions.selectFileTab(rootKey, relativePath);
     }
   }, [
     actions,
     activeTab,
+    activeTabPath,
     executionRoot,
     onError,
     relativePath,
     rootKey,
-    slice.activeTabPath,
     t,
   ]);
+}
+
+// Binds shared preview state and root-scoped path actions for a single top-level file tab.
+export function usePreviewPaneModel({
+  executionRoot,
+  relativePath,
+  previewStore = useWorkspaceFilePreviewStore,
+  submittingDiffReview = false,
+  canSendDiffReviewNow = true,
+  onSubmitDiffReview,
+  onAddDiffReviewToDraft,
+  onQuoteLineSelection,
+  onAddSingleCommentToDraft,
+  onSendSingleCommentNow,
+  onNotice,
+  onError,
+}: WorkspaceFilePreviewPaneProps) {
+  const byRoot = previewStore((state) => state.byRoot);
+  const actions = previewStore.getState();
+  const { rootKey } = executionRoot;
+  const slice = getExecutionRootFilePreviewSlice(byRoot, rootKey);
+  const targetPath = relativePath ?? slice.activeTabPath;
+  const activeTab = targetPath
+    ? slice.tabs.find((tab) => tab.relativePath === targetPath)
+    : undefined;
+  const preview =
+    activeTab?.status.kind === "ready" ? activeTab.status.preview : null;
+  const classified = useMemo(
+    () => (preview ? classifyWorkspaceFilePreview(preview) : null),
+    [preview],
+  );
+  const [imageDimensions, setImageDimensions] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
+  const canEdit = isPreviewEditable(preview);
+  const editDisabledReason = useEditDisabledReason(classified, canEdit);
+  const isDirty = activeTab ? isTabDirty(activeTab) : false;
+  const editActions = useQuickEditActions({
+    actions,
+    activeTab,
+    rootKey,
+    onNotice,
+    onError,
+  });
+
+  useEnsurePreviewTabLoaded({
+    actions,
+    activeTab,
+    activeTabPath: slice.activeTabPath,
+    executionRoot,
+    relativePath,
+    onError,
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preview identity resets dimensions from the previous image.
   useEffect(() => {
@@ -266,6 +307,13 @@ export function usePreviewPaneModel({
     editDisabledReason,
     isDirty,
     ...editActions,
+    submittingDiffReview,
+    canSendDiffReviewNow,
+    onSubmitDiffReview,
+    onAddDiffReviewToDraft,
+    onQuoteLineSelection,
+    onAddSingleCommentToDraft,
+    onSendSingleCommentNow,
     onNotice,
     onError,
     active: activeTab
