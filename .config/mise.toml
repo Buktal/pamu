@@ -433,7 +433,7 @@ env = { MISE_AFFECTED_COMMITTED = "1" }
 run = "mise run check:affected"
 
 [tasks."ci:rust-platform"]
-description = "Run targeted OS-boundary unit tests across cross-platform CI runners."
+description = "Run targeted OS-boundary unit and integration tests across cross-platform CI runners."
 hide = true
 tags = ["ci-route"]
 sources = [
@@ -460,10 +460,11 @@ sources = [
   "core/runtime/src/pull_requests/**",
   "core/runtime/src/storage/**",
   "core/runtime/src/support/**",
+  "core/runtime/tests/**",
   "apps/desktop/src-tauri/**",
   "xtask/**",
 ]
-run = "cargo nextest run --locked --workspace --lib -P ci-platform --no-fail-fast"
+run = "cargo nextest run --locked --workspace -P ci-platform --no-fail-fast"
 
 [tasks."ci:packaging"]
 description = "Route main-branch desktop packaging runs when packaging inputs change."
