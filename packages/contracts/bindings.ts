@@ -107,6 +107,15 @@ export const commands = {
 	 */
 	shellRequestUnfocusedAttention: (critical: boolean, title: string | null, body: string | null, threadId: string | null, workspaceId: string | null, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_unfocused_attention", { critical, title, body, threadId, workspaceId }, options)),
+	/**
+	 * Synchronizes the OS unread/attention badge for the primary window without widening WebView permissions.
+	 * Uses Dock count on macOS, best-effort `LauncherEntry` count on Linux, and a 16px red dot overlay on Windows.
+	 */
+	shellSetUnreadBadge: (count: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_unread_badge", { count }, options)),
+	/** Updates the native main window title to `<title> — Pamu` or falls back cleanly to `Pamu`. */
+	shellSetWindowTitle: (title: string | null, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_window_title", { title }, options)),
 	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
 	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
@@ -779,6 +788,7 @@ export const events = {
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
+	pamuHostWake: makeEvent<HostWakePushEvent, HostWakePushEvent>("pamu://host-wake"),
 	pamuMenuAction: makeEvent<MenuActionEvent, MenuActionEvent>("pamu://menu-action"),
 	pamuNotificationClicked: makeEvent<NotificationClickedPushEvent, NotificationClickedPushEvent>("pamu://notification-clicked"),
 	pamuProviderAuthChanged: makeEvent<ProviderAuthChangedPushEvent, ProviderAuthChangedPushEvent>("pamu://provider-auth-changed"),
@@ -2141,6 +2151,18 @@ export type HostInfo = {
  *  Serialized in lowercase to match renderer platform branching.
  */
 export type HostPlatform = "windows" | "macos" | "linux";
+
+/**
+ *  Lightweight non-sensitive payload emitted on `pamu://host-wake` after an OS sleep/wake clock jump.
+ *  Drives local relative-time and cached countdown recomputation without network or CLI polling.
+ */
+export type HostWakeEvent = {
+	wallTimeMs: number,
+	sleepDeltaMs: number,
+};
+
+/**  Typed backend push event for `pamu://host-wake`. */
+export type HostWakePushEvent = HostWakeEvent;
 
 /**  Request payload for `agent_import_local_skill`. */
 export type ImportLocalSkillRequest = {

@@ -44,6 +44,10 @@ import {
 } from "@/state";
 import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import { startThreadActivityCoordinator } from "./threadActivityCoordinator";
+import {
+  subscribeHostWakeClockSync,
+  subscribeUnreadBadgeSync,
+} from "./windowAttentionSync";
 
 export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
@@ -323,6 +327,8 @@ export function useShellRuntime(params: {
     const stopAutoArchived = subscribeThreadsAutoArchivedInvalidation(
       queryClientRef.current,
     );
+    const stopUnreadBadgeSync = subscribeUnreadBadgeSync();
+    const stopHostWakeClockSync = subscribeHostWakeClockSync();
     const invalidateThreads = () => {
       void queryClientRef.current.invalidateQueries({
         queryKey: THREADS_QUERY_KEY,
@@ -364,6 +370,8 @@ export function useShellRuntime(params: {
       stopMenu();
       stopProviderAuth();
       stopAutoArchived();
+      stopUnreadBadgeSync();
+      stopHostWakeClockSync();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);

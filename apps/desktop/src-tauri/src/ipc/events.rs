@@ -1,9 +1,9 @@
-//! Typed `tauri-specta` v2 backend push event wrappers matching all 15 `pamu://*` host event names.
+//! Typed `tauri-specta` v2 backend push event wrappers matching all 16 `pamu://*` host event names.
 
 use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
-        AntigravityAuthEventPayload, BrowserPreviewEventPayload, MenuAction,
+        AntigravityAuthEventPayload, BrowserPreviewEventPayload, HostWakeEvent, MenuAction,
         NotificationClickedEvent, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
         ThreadActivityEvent, ThreadsAutoArchivedEvent,
     },
@@ -40,6 +40,11 @@ pub struct ExitSettlingEvent(pub ());
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://git-changed")]
 pub struct GitChangedPushEvent(pub GitChangedEvent);
+
+/// Typed backend push event for `pamu://host-wake`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://host-wake")]
+pub struct HostWakePushEvent(pub HostWakeEvent);
 
 /// Typed backend push event for `pamu://menu-action`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
@@ -91,7 +96,7 @@ pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
 
-/// Collects all 15 authoritative typed backend push events for both production and mock runtimes.
+/// Collects all 16 authoritative typed backend push events for both production and mock runtimes.
 pub(crate) fn collect_ipc_events() -> Events {
     collect_events![
         AntigravityAuthPushEvent,
@@ -99,6 +104,7 @@ pub(crate) fn collect_ipc_events() -> Events {
         ExitPromptEvent,
         ExitSettlingEvent,
         GitChangedPushEvent,
+        HostWakePushEvent,
         MenuActionEvent,
         NotificationClickedPushEvent,
         ProviderAuthChangedPushEvent,

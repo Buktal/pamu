@@ -74,6 +74,24 @@ export function resolveThreadLiveStatus(
   return "idle";
 }
 
+// Counts unique threads requiring attention across pending approvals (primary + side chat) and unread outcomes.
+export function countUnreadAttentionThreads(
+  state: Pick<
+    ThreadActivityStoreState,
+    | "pendingApprovalThreadIds"
+    | "pendingSideChatApprovalByThreadId"
+    | "unreadOutcomeByThreadId"
+  >,
+): number {
+  const unique = new Set<string>();
+  for (const id of Object.keys(state.pendingApprovalThreadIds)) unique.add(id);
+  for (const id of Object.keys(state.pendingSideChatApprovalByThreadId)) {
+    unique.add(id);
+  }
+  for (const id of Object.keys(state.unreadOutcomeByThreadId)) unique.add(id);
+  return unique.size;
+}
+
 // Returns whether any turn inside a snapshot is currently starting, running, or stopping.
 function snapshotHasActiveTurn(snapshot: ThreadSnapshot): boolean {
   return snapshot.turns.some((turn) => ACTIVE_TURN_STATUSES.has(turn.status));

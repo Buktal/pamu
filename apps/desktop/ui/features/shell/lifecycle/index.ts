@@ -4,3 +4,9 @@
 
 export { bootShellLifecycle } from "./shellLifecycleCoordinator";
 export { startThreadActivityCoordinator } from "./threadActivityCoordinator";
+export {
+  resolveWindowTitleContext,
+  subscribeHostWakeClockSync,
+  subscribeUnreadBadgeSync,
+  useWindowTitleSync,
+} from "./windowAttentionSync";

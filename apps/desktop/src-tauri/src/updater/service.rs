@@ -13,6 +13,7 @@ use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS,
     diagnostics::{self, stage},
     model::RuntimeExitSummary,
+    now_epoch_millis,
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
         DesktopUpdateInstallOutcome as InstallOutcome, DesktopUpdateState,
@@ -27,7 +28,7 @@ use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_specta::Event;
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify},
+    sync::{Mutex as AsyncMutex, Notify, broadcast},
     time::{Instant, MissedTickBehavior},
 };
 use tokio_util::sync::CancellationToken;
@@ -39,15 +40,16 @@ use crate::{
     lifecycle::{
         MAIN_WINDOW,
         exit::{self, EXIT_TOTAL_BUDGET},
+        wake_monitor::WakeSignal,
     },
 };
 
 use super::policy::{
     PreInstallReverifyDecision, build_updater_proxy, classify_download_or_verify_error,
     compute_download_progress, detect_packaging, evaluate_pre_install_reverify,
-    format_install_failure_dialog, is_disabled_env_value, now_utc_iso8601,
-    resolve_auto_update_followup, resolve_endpoint_from_raw, sanitize_updater_error,
-    should_emit_progress, validate_https_url,
+    format_install_failure_dialog, is_disabled_env_value, is_periodic_update_check_overdue,
+    now_utc_iso8601, resolve_auto_update_followup, resolve_endpoint_from_raw,
+    sanitize_updater_error, should_emit_progress, validate_https_url,
 };
 pub(crate) use super::state::{DiscoveredRelease, DownloadBudget, UpdaterData};
 
@@ -102,23 +104,36 @@ impl UpdateManager {
         }
     }
 
-    /// Starts the host-owned startup delay (15s) and 6-hour periodic background update check loop.
-    pub fn start_background_checks(&self, settings: Arc<SettingsStore>) {
+    /// Starts the host-owned startup delay (15s), 6-hour periodic check loop, and wake-overdue checks.
+    pub fn start_background_checks(
+        &self,
+        settings: Arc<SettingsStore>,
+        wake_rx: broadcast::Receiver<WakeSignal>,
+    ) {
         if self.endpoint.is_none() {
             return;
         }
         let host = self.app.state::<DesktopHost>();
-        let (startup_settings, startup_mgr, check_mgr) =
-            (Arc::clone(&settings), self.clone(), self.clone());
+        let (startup_settings, wake_settings) = (Arc::clone(&settings), Arc::clone(&settings));
+        let (startup_mgr, wake_mgr, check_mgr) = (self.clone(), self.clone(), self.clone());
         host.exit.track_background_task(run_periodic_check_loop(
             Duration::from_millis(AUTO_UPDATE_STARTUP_DELAY_MS),
             Duration::from_millis(AUTO_UPDATE_CHECK_INTERVAL_MS),
             host.exit.shutdown_token(),
+            wake_rx,
             move || {
                 startup_settings.current().auto_check_updates
                     && startup_mgr.get_state().checked_at.is_none()
             },
             move || settings.current().auto_check_updates,
+            move |wall_time_ms| {
+                is_periodic_update_check_overdue(
+                    wake_settings.current().auto_check_updates,
+                    wake_mgr.last_check_epoch_ms(),
+                    wall_time_ms,
+                    AUTO_UPDATE_CHECK_INTERVAL_MS as i64,
+                )
+            },
             move || {
                 let mgr = check_mgr.clone();
                 async move {
@@ -131,6 +146,14 @@ impl UpdateManager {
     /// Returns a cloned snapshot of the current desktop updater state.
     pub fn get_state(&self) -> DesktopUpdateState {
         self.inner.lock().expect("lock poisoned").state.clone()
+    }
+
+    /// Returns the wall-clock epoch milliseconds of the most recent update check attempt, if any.
+    pub(crate) fn last_check_epoch_ms(&self) -> Option<i64> {
+        self.inner
+            .lock()
+            .expect("lock poisoned")
+            .last_check_epoch_ms
     }
 
     /// Spawns a tracked background download pass when auto-check and auto-download are both enabled.
@@ -183,26 +206,36 @@ impl UpdateManager {
         ) {
             return current;
         }
-        self.commit_state(|d| d.apply_check_start(now_utc_iso8601()));
+        self.commit_state(|d| {
+            d.record_check_epoch_ms(now_epoch_millis());
+            d.apply_check_start(now_utc_iso8601());
+        });
         diagnostics::info(stage::UPDATER, "开始检查应用更新");
 
         let next = match self.fetch_official_update(&endpoint).await {
             Ok(Some((release, update, proxy_cfg))) => {
                 diagnostics::info(stage::UPDATER, "发现可用的新版本更新");
                 self.commit_state(|d| {
+                    d.record_check_epoch_ms(now_epoch_millis());
                     d.discovered_proxy = Some(proxy_cfg);
                     d.apply_check_available(release, Some(update), now_utc_iso8601());
                 })
             }
             Ok(None) => {
                 diagnostics::info(stage::UPDATER, "当前已是最新版本");
-                self.commit_state(|d| d.apply_check_no_update(now_utc_iso8601()))
+                self.commit_state(|d| {
+                    d.record_check_epoch_ms(now_epoch_millis());
+                    d.apply_check_no_update(now_utc_iso8601());
+                })
             }
             Err((code, raw)) => self.fail_and_commit(
                 "检查更新失败",
                 code,
                 raw.as_deref(),
-                |d, c, msg, id| d.apply_check_failure(now_utc_iso8601(), c, msg, id),
+                |d, c, msg, id| {
+                    d.record_check_epoch_ms(now_epoch_millis());
+                    d.apply_check_failure(now_utc_iso8601(), c, msg, id);
+                },
             ),
         };
         drop(guard);
@@ -650,13 +683,19 @@ impl UpdateManager {
     }
 }
 
-/// Runs the cancellable startup-delay + periodic background update check loop.
+/// Runs the cancellable startup-delay, periodic interval, and host-wake overdue update check loop.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "injectable intervals, shutdown token, wake receiver, and policy predicates enable deterministic testing"
+)]
 pub(crate) async fn run_periodic_check_loop<F, Fut>(
     startup_delay: Duration,
     check_interval: Duration,
     shutdown: CancellationToken,
+    mut wake_rx: broadcast::Receiver<WakeSignal>,
     should_run_startup: impl Fn() -> bool,
     should_run_periodic: impl Fn() -> bool,
+    should_run_on_wake: impl Fn(i64) -> bool,
     run_check: F,
 ) where
     F: Fn() -> Fut,
@@ -674,7 +713,22 @@ pub(crate) async fn run_periodic_check_loop<F, Fut>(
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => break,
-            _ = ticker.tick() => if should_run_periodic() { run_check().await; }
+            _ = ticker.tick() => {
+                if should_run_periodic() {
+                    run_check().await;
+                }
+            }
+            wake = wake_rx.recv() => {
+                let wall_time_ms = match wake {
+                    Ok(signal) => signal.event.wall_time_ms,
+                    Err(broadcast::error::RecvError::Lagged(_)) => now_epoch_millis(),
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                if should_run_on_wake(wall_time_ms) {
+                    run_check().await;
+                    ticker.reset();
+                }
+            }
         }
     }
 }

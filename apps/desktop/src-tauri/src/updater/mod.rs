@@ -1,7 +1,7 @@
 //! Narrow facade for the desktop auto-updater subsystem.
 
-mod policy;
-mod service;
+pub(crate) mod policy;
+pub(crate) mod service;
 mod state;
 #[cfg(test)]
 mod tests;

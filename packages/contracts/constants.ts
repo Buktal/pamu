@@ -215,6 +215,7 @@ export const BROWSER_PREVIEW_EVENT = "pamu://browser-preview-event";
 export const EXIT_PROMPT_EVENT = "pamu://exit-requested";
 export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
+export const HOST_WAKE_EVENT = "pamu://host-wake";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
 export const NOTIFICATION_CLICKED_EVENT = "pamu://notification-clicked";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";

@@ -28,7 +28,7 @@ use crate::{
         subscriptions::{
             TerminalSubscriptions, ThreadSubscriptions, spawn_runtime_event_forwarders,
         },
-        tray,
+        tray, wake_monitor,
         window::{
             MAIN_WINDOW, attach_window_state_listener, available_monitor_work_areas,
             build_main_window, resolve_monitor_work_area_placement,
@@ -223,11 +223,17 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         });
     }
 
+    let host_wake_monitor = wake_monitor::HostWakeMonitor::for_app(app.clone());
     if let Some(updater) = host.updater() {
-        updater.start_background_checks(update_settings);
+        updater.start_background_checks(update_settings, host_wake_monitor.subscribe());
     }
     keep_awake::spawn_keep_awake_monitor(app, runtime_for_keep_awake, scheduled_for_keep_awake);
-    scheduled_tasks::spawn_scheduled_task_runner(app, scheduled_for_runner);
+    scheduled_tasks::spawn_scheduled_task_runner(
+        app,
+        scheduled_for_runner,
+        host_wake_monitor.clone(),
+    );
+    host_wake_monitor.spawn(app);
     spawn_ctrl_c_shutdown_listener(app, &host.exit);
     host.exit.track_background_task(async move {
         runtime_for_hydration

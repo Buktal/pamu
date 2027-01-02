@@ -151,6 +151,7 @@ export {
   SETTINGS_SECTION_KEYWORDS,
 } from "./settingsSectionCatalog";
 export {
+  countUnreadAttentionThreads,
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
   type ThreadLiveStatus,

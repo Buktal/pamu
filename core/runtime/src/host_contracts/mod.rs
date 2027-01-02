@@ -57,10 +57,10 @@ pub use settings::{
     WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
-    HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
-    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, SettingsRecoveryKind,
-    SettingsRecoveryNotice, StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus,
-    ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
+    HostInfo, HostPlatform, HostWakeEvent, MenuAction, NotificationClickedEvent,
+    OpenInExternalEditorRequest, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
+    SettingsRecoveryKind, SettingsRecoveryNotice, StartupRecoveryState, ThreadActivityEvent,
+    ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
@@ -80,6 +80,9 @@ pub const EXIT_SETTLING_EVENT: &str = "pamu://exit-settling";
 
 /// Tauri event channel emitted when watched Git metadata directories detect a debounced change.
 pub const GIT_CHANGED_EVENT: &str = "pamu://git-changed";
+
+/// Tauri event channel emitted when the desktop host detects an OS sleep/wake wall-clock jump.
+pub const HOST_WAKE_EVENT: &str = "pamu://host-wake";
 
 /// Tauri event channel forwarding OS notification clicks targeting a specific thread.
 pub const NOTIFICATION_CLICKED_EVENT: &str = "pamu://notification-clicked";

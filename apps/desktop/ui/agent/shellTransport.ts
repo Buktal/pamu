@@ -25,6 +25,7 @@ import type {
   DiagnosticBundleExportResult,
   ExternalMcpServerConfig,
   HostInfo,
+  HostWakeEvent,
   ImportNativeMcpServerRequest,
   ImportNativeMcpServerResult,
   LocalMcpClientConfigPreview,
@@ -204,6 +205,11 @@ export interface ShellTransport {
     critical?: boolean,
     notification?: UnfocusedAttentionNotification,
   ): Promise<boolean>;
+  setUnreadBadge(count: number): Promise<void>;
+  setWindowTitle(title: string | null): Promise<void>;
+  subscribeHostWake(
+    onEvent: (event: HostWakeEvent) => void,
+  ): Promise<UnlistenFn>;
   subscribeThreadActivity(
     onEvent: (event: ThreadActivityEvent) => void,
   ): Promise<UnlistenFn>;

@@ -439,6 +439,7 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
     let auto_enabled = Arc::new(AtomicBool::new(true));
     let checks = Arc::new(AtomicUsize::new(0));
     let check_notify = Arc::new(tokio::sync::Notify::new());
+    let (wake_tx, wake_rx) = tokio::sync::broadcast::channel(8);
 
     let loop_task = tokio::spawn({
         let shutdown = shutdown.clone();
@@ -450,8 +451,10 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
             Duration::from_millis(20),
             Duration::from_millis(25),
             shutdown,
+            wake_rx,
             move || startup_enabled.load(Ordering::SeqCst),
             move || periodic_enabled.load(Ordering::SeqCst),
+            |_| false,
             move || {
                 let checks = Arc::clone(&checks);
                 let check_notify = Arc::clone(&check_notify);
@@ -490,9 +493,134 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
 
     // Cancellation exits the loop promptly without hanging.
     shutdown.cancel();
+    drop(wake_tx);
     tokio::time::timeout(Duration::from_secs(2), loop_task)
         .await
         .expect("cancelled periodic loop must exit promptly")
+        .unwrap();
+}
+
+// Verifies the pure overdue predicate across auto-check toggle, elapsed threshold, and unchecked state.
+#[test]
+fn periodic_update_check_overdue_predicate_enforces_toggle_and_six_hour_threshold() {
+    let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+    let base_ms = 1_750_000_000_000_i64;
+    assert!(!is_periodic_update_check_overdue(
+        false,
+        Some(base_ms),
+        base_ms + interval_ms + 1_000,
+        interval_ms,
+    ));
+    assert!(!is_periodic_update_check_overdue(
+        true,
+        Some(base_ms),
+        base_ms + interval_ms - 1,
+        interval_ms,
+    ));
+    assert!(is_periodic_update_check_overdue(
+        true,
+        Some(base_ms),
+        base_ms + interval_ms,
+        interval_ms,
+    ));
+    assert!(is_periodic_update_check_overdue(
+        true,
+        None,
+        base_ms,
+        interval_ms,
+    ));
+}
+
+// Verifies host wake checks only run when the 6-hour interval is overdue and auto-check is enabled.
+#[tokio::test]
+async fn wake_signal_triggers_overdue_update_check_only_when_stale_and_enabled() {
+    use std::sync::atomic::AtomicI64;
+
+    use pamu_agent_runtime::HostWakeEvent;
+
+    use crate::lifecycle::wake_monitor::WakeSignal;
+
+    let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+    let base_ms = 1_750_000_000_000_i64;
+    let shutdown = CancellationToken::new();
+    let auto_enabled = Arc::new(AtomicBool::new(true));
+    let last_check_ms = Arc::new(AtomicI64::new(base_ms));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let check_notify = Arc::new(tokio::sync::Notify::new());
+    let (wake_tx, wake_rx) = tokio::sync::broadcast::channel(8);
+
+    let loop_task = tokio::spawn({
+        let (shutdown, wake_enabled, wake_last) = (
+            shutdown.clone(),
+            Arc::clone(&auto_enabled),
+            Arc::clone(&last_check_ms),
+        );
+        let (checks, check_notify) = (Arc::clone(&checks), Arc::clone(&check_notify));
+        run_periodic_check_loop(
+            Duration::from_millis(5),
+            Duration::from_secs(3600),
+            shutdown,
+            wake_rx,
+            || false,
+            || false,
+            move |wall_time_ms| {
+                is_periodic_update_check_overdue(
+                    wake_enabled.load(Ordering::SeqCst),
+                    Some(wake_last.load(Ordering::SeqCst)),
+                    wall_time_ms,
+                    interval_ms,
+                )
+            },
+            move || {
+                let (checks, check_notify) = (Arc::clone(&checks), Arc::clone(&check_notify));
+                async move {
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    check_notify.notify_one();
+                }
+            },
+        )
+    });
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let send_wake = |seq: u64, wall_time_ms: i64, sleep_delta_ms: i64| {
+        let _ = wake_tx.send(WakeSignal {
+            seq,
+            event: HostWakeEvent {
+                wall_time_ms,
+                sleep_delta_ms,
+            },
+        });
+    };
+
+    // Short sleep (< 6h) and auto-check-disabled stale sleep must NOT trigger checks.
+    send_wake(1, base_ms + interval_ms - 60_000, 3_600_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+    auto_enabled.store(false, Ordering::SeqCst);
+    send_wake(2, base_ms + interval_ms + 60_000, interval_ms + 60_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+    // Stale sleep (>= 6h) with auto-check enabled triggers once; subsequent short wake does not.
+    auto_enabled.store(true, Ordering::SeqCst);
+    let stale_wake_ms = base_ms + interval_ms + 120_000;
+    send_wake(3, stale_wake_ms, interval_ms + 120_000);
+    tokio::time::timeout(Duration::from_secs(2), check_notify.notified())
+        .await
+        .expect("overdue wake must trigger an update check");
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    last_check_ms.store(stale_wake_ms, Ordering::SeqCst);
+
+    send_wake(4, stale_wake_ms + 60_000, 60_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+    shutdown.cancel();
+    drop(wake_tx);
+    tokio::time::timeout(Duration::from_secs(2), loop_task)
+        .await
+        .expect("cancelled wake loop must exit promptly")
         .unwrap();
 }
 

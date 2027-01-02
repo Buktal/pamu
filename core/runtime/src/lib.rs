@@ -68,9 +68,9 @@ pub use host_contracts::updater::{
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
-    NotificationClickedEvent, OpenInExternalEditorRequest, RUNTIME_THREAD_ACTIVITY_EVENT,
-    SCHEDULED_TASKS_CHANGED_EVENT,
+    DatabaseRestoreRequest, DatabaseRestoreResult, HOST_WAKE_EVENT, HostWakeEvent,
+    LocalStorageInfo, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
+    OpenInExternalEditorRequest, RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT,
 };
 pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
