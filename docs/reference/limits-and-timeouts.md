@@ -44,7 +44,7 @@
 | `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                                            | `50` 条                             |
 | `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                                                       | `200` / `3` 字符                    |
 | `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                                                       | `50` / `240`                        |
-| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                                                          | `256 KiB` / `64` 线程               |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFT_METADATA_BYTES` / `MAX_THREAD_DRAFTS`                      | `256 KiB` / `64 KiB` / `64` 线程    |
 | `MAX_QUEUED_FOLLOWUPS_PER_THREAD` / `MAX_STEERS_PER_TURN`                                               | `64` 条 / `16` 条                   |
 | `MAX_FOLLOWUP_PROMPT_BYTES` / `MAX_FOLLOWUP_RICH_PROMPT_BYTES`（`followups/commands.rs`，实时引导复用） | `256 KiB` / `512 KiB`               |
 | `MAX_FOLLOWUP_REFERENCES`（`followups/commands.rs`，实时引导复用）                                      | `64` 条                             |
@@ -96,31 +96,32 @@
 
 ### 受管 Worktree、检查点与远端交付
 
-| 常量                                                                                                  | 值                              |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `WORKTREE_CREATE_TIMEOUT_SECS`（创建与重建）/ `MAX_PREVIOUS_WORKTREE_DIRS`                            | `120 s` / `16`                  |
-| `DEFAULT_RENAME_RETRY_DELAYS_MS`（`pamu-platform`，含 Worktree 删除同卷改名重试）                     | `50 / 100 / 200 / 400 ms`       |
-| `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                                           | `64` / `16 MiB`                 |
-| `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                                    | `8,192` 字符                    |
-| `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                                              | `4`                             |
-| `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                                     | `5 s` / `30 s`                  |
-| 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                                        | `60 s / 120 s / 300 s`          |
-| `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                                         | `64` / `500`                    |
-| `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                                      | `8 MiB` / `"\n\n[truncated]"`   |
-| `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                                    | `16 KiB`                        |
-| `MAX_TRACKED_BUILD_DIRS`（`git/watcher.rs`）                                                          | `512` 条                        |
-| `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                                     | `50` / `200` 条                 |
-| `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                                          | `120 s`                         |
-| `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                  | `300 s` / `2 MiB` / `50`        |
-| `SSH_CONFIG_RESOLVE_TIMEOUT_MS` / `SSH_HOST_ALIAS_CACHE_MAX_ENTRIES`（`git_delivery/ssh_alias.rs`）   | `1 s` / `64` 条                 |
-| `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                        | `30 s` / `4`                    |
-| `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                            | `128` / `60 s`                  |
-| `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                      | `120 s` / `4`                   |
-| `TEXT_GENERATION_MAX_PROMPT_BYTES` / `TEXT_GENERATION_MAX_OUTPUT_BYTES`                               | `64 KiB` / `32 KiB`             |
-| `GIT_AI_STAT_MAX_BYTES` / `GIT_AI_DIFF_MAX_BYTES` / `GIT_AI_COMMIT_LOG_MAX_BYTES`                     | `6 KiB` / `36 KiB` / `12 KiB`   |
-| `GIT_AI_PR_TEMPLATE_MAX_BYTES` / `GIT_AI_RECENT_SUBJECTS_LIMIT`                                       | `8 KiB` / `10` 条               |
-| `MAX_GENERATED_COMMIT_MESSAGE_BYTES` / `MAX_GENERATED_PR_TITLE_CHARS` / `MAX_GENERATED_PR_BODY_BYTES` | `4 KiB` / `200` 字符 / `16 KiB` |
-| `GIT_CONFLICT_PROMPT_MAX_CHARS` / `MAX_CONFLICT_FILES_IN_PROMPT`（`gitConflictAgentActions.ts`）      | `16,000` 字符 / `50` 个         |
+| 常量                                                                                                                            | 值                              |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `WORKTREE_CREATE_TIMEOUT_SECS`（创建与重建）/ `MAX_PREVIOUS_WORKTREE_DIRS`                                                      | `120 s` / `16`                  |
+| `DEFAULT_RENAME_RETRY_DELAYS_MS`（`pamu-platform`，含 Worktree 删除同卷改名重试）                                               | `50 / 100 / 200 / 400 ms`       |
+| `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                                                                     | `64` / `16 MiB`                 |
+| `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                                                              | `8,192` 字符                    |
+| `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                                                                        | `4`                             |
+| `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                                                               | `5 s` / `30 s`                  |
+| 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                                                                  | `60 s / 120 s / 300 s`          |
+| `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                                                                   | `64` / `500`                    |
+| `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                                                                | `8 MiB` / `"\n\n[truncated]"`   |
+| `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                                                              | `16 KiB`                        |
+| `UNTRACKED_LINE_COUNT_MAX_BYTES` / `UNTRACKED_LINE_COUNT_MAX_FILES` / `UNTRACKED_LINE_COUNT_MAX_TOTAL_BYTES`（`git/status.rs`） | `1 MiB` / `512` 个 / `8 MiB`    |
+| `MAX_TRACKED_BUILD_DIRS`（`git/watcher.rs`）                                                                                    | `512` 条                        |
+| `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                                                               | `50` / `200` 条                 |
+| `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                                                                    | `120 s`                         |
+| `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                                            | `300 s` / `2 MiB` / `50`        |
+| `SSH_CONFIG_RESOLVE_TIMEOUT_MS` / `SSH_HOST_ALIAS_CACHE_MAX_ENTRIES`（`git_delivery/ssh_alias.rs`）                             | `1 s` / `64` 条                 |
+| `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                                                  | `30 s` / `4`                    |
+| `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS` / `PR_CLI_UNAVAILABLE_TTL_MS`（`pull_requests/cache.rs`）                            | `128` / `60 s` / `10 s`         |
+| `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                                                | `120 s` / `4`                   |
+| `TEXT_GENERATION_MAX_PROMPT_BYTES` / `TEXT_GENERATION_MAX_OUTPUT_BYTES`                                                         | `64 KiB` / `32 KiB`             |
+| `GIT_AI_STAT_MAX_BYTES` / `GIT_AI_DIFF_MAX_BYTES` / `GIT_AI_COMMIT_LOG_MAX_BYTES`                                               | `6 KiB` / `36 KiB` / `12 KiB`   |
+| `GIT_AI_PR_TEMPLATE_MAX_BYTES` / `GIT_AI_RECENT_SUBJECTS_LIMIT`                                                                 | `8 KiB` / `10` 条               |
+| `MAX_GENERATED_COMMIT_MESSAGE_BYTES` / `MAX_GENERATED_PR_TITLE_CHARS` / `MAX_GENERATED_PR_BODY_BYTES`                           | `4 KiB` / `200` 字符 / `16 KiB` |
+| `GIT_CONFLICT_PROMPT_MAX_CHARS` / `MAX_CONFLICT_FILES_IN_PROMPT`（`gitConflictAgentActions.ts`）                                | `16,000` 字符 / `50` 个         |
 
 ### 集成终端（PTY）
 
@@ -197,7 +198,7 @@
 | `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT`                                                   | `25 s` / `20 s` / `30 s`                                               |
 | `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                                                                        | `30 s` / `4` 个                                                        |
 | `MAX_PROBE_TIMEOUT_SECS`（全部探测 / 握手超时环境变量夹紧上限）                                                                                  | `180 s`                                                                |
-| 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server & login                                                                   | `15 s` / `15 s` / `20 s` / `20 s` & `15 s`                             |
+| 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server、login 与目录                                                             | `15 s` / `15 s` / `20 s` / `20 s`、`15 s` 与 `12 s`                    |
 | 探测与握手默认超时：OpenCode 远程 / ACP 握手 / Antigravity（握手、版本、配额、目录）                                                             | `8 s` / `30 s` / `90 s`、`90 s`、`60 s`、`90 s`                        |
 | `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS`                                                           | `1 MiB` / `512` / `15 s`                                               |
 | `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_BROKEN_PROBE_CACHE_TTL_MS`（`providers/marketplace/version.rs`） / `MARKETPLACE_PROBE_MAX_CONCURRENCY` | `10 min` / `10 s` / `6`                                                |
