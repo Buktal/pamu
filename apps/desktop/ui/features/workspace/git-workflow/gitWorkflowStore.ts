@@ -6,7 +6,6 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
-  cancelTextGeneration,
   commitGitChanges,
   createGitBranch,
   deleteGitBranch,
@@ -14,8 +13,10 @@ import {
   listGitBranches,
   switchGitBranch,
 } from "@/agent/client";
-import { isCommandFailure } from "@/agent/errors";
-import { resolveActiveGenerationProviderContext } from "@/features/workspace/delivery/generationProviderContext";
+import {
+  cancelStatelessTextGeneration,
+  runStatelessTextGeneration,
+} from "@/features/workspace/delivery/statelessTextGeneration";
 import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
@@ -389,13 +390,12 @@ async function executeSubmitDeleteBranch(
 
 // Cancels any active commit-message generation request on the host without throwing.
 function cancelActiveCommitGeneration(ctx: WorkflowRuntimeContext): void {
-  const reqId = ctx.get().commitGenerationRequestId;
-  if (!reqId) return;
-  ctx.set({
-    commitGeneratingMessage: false,
-    commitGenerationRequestId: null,
+  cancelStatelessTextGeneration(ctx.get().commitGenerationRequestId, () => {
+    ctx.set({
+      commitGeneratingMessage: false,
+      commitGenerationRequestId: null,
+    });
   });
-  void cancelTextGeneration(reqId).catch(() => {});
 }
 
 // Runs stateless AI commit message generation for the current commit scope, preserving user draft on failure.
@@ -412,59 +412,48 @@ async function executeGenerateCommitMessage(
   ) {
     return false;
   }
-  const requestId = crypto.randomUUID();
   const expectedWsGen = ctx.gens.workspace;
-  const providerCtx = resolveActiveGenerationProviderContext();
-  ctx.set({
-    commitGeneratingMessage: true,
-    commitGenerationRequestId: requestId,
-    commitGenerationError: null,
+  return runStatelessTextGeneration({
+    onStart: (requestId) => {
+      ctx.set({
+        commitGeneratingMessage: true,
+        commitGenerationRequestId: requestId,
+        commitGenerationError: null,
+      });
+    },
+    run: (requestId, providerCtx) =>
+      generateCommitMessage({
+        requestId,
+        workspaceId: root.workspaceId,
+        worktreePath: root.worktreePath,
+        includeUnstaged: state.commitIncludeUnstaged,
+        amend: state.commitAmend,
+        instanceId: providerCtx.instanceId,
+        modelId: providerCtx.modelId,
+        reasoningEffort: providerCtx.reasoningEffort,
+      }),
+    isCurrent: (requestId) =>
+      ctx.gens.workspace === expectedWsGen &&
+      ctx.get().commitGenerationRequestId === requestId,
+    onSuccess: (result) => {
+      ctx.set({
+        commitGeneratingMessage: false,
+        commitGenerationRequestId: null,
+        commitGenerationError: null,
+        commitMessageDraft: result.message,
+        commitErrorKey: null,
+        commitError: null,
+      });
+    },
+    onError: (errorMessage) => {
+      ctx.set({
+        commitGeneratingMessage: false,
+        commitGenerationRequestId: null,
+        commitGenerationError: errorMessage,
+      });
+    },
+    fallbackErrorMessage: String(i18n.t("git.commitGenerateMessageFailed")),
   });
-  try {
-    const result = await generateCommitMessage({
-      requestId,
-      workspaceId: root.workspaceId,
-      worktreePath: root.worktreePath,
-      includeUnstaged: state.commitIncludeUnstaged,
-      amend: state.commitAmend,
-      instanceId: providerCtx.instanceId,
-      modelId: providerCtx.modelId,
-      reasoningEffort: providerCtx.reasoningEffort,
-    });
-    if (
-      ctx.gens.workspace !== expectedWsGen ||
-      ctx.get().commitGenerationRequestId !== requestId
-    ) {
-      return false;
-    }
-    ctx.set({
-      commitGeneratingMessage: false,
-      commitGenerationRequestId: null,
-      commitGenerationError: null,
-      commitMessageDraft: result.message,
-      commitErrorKey: null,
-      commitError: null,
-    });
-    return true;
-  } catch (error) {
-    if (
-      ctx.gens.workspace !== expectedWsGen ||
-      ctx.get().commitGenerationRequestId !== requestId
-    ) {
-      return false;
-    }
-    const cancelled =
-      isCommandFailure(error) && error.code === "text_generation_cancelled";
-    ctx.set({
-      commitGeneratingMessage: false,
-      commitGenerationRequestId: null,
-      commitGenerationError: cancelled
-        ? null
-        : extractErrorMessage(error) ||
-          String(i18n.t("git.commitGenerateMessageFailed")),
-    });
-    return false;
-  }
 }
 
 // Submits a local Git commit in the active execution root, preserving the draft on failure.

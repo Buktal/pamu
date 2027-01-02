@@ -4,16 +4,17 @@
 import type { StoreApi } from "zustand/vanilla";
 import {
   cancelGitPush,
-  cancelTextGeneration,
   createPullRequest,
   generatePullRequestDraft,
   preparePullRequest,
   previewGitPush,
   pushGitBranch,
 } from "@/agent/client";
-import { isCommandFailure } from "@/agent/errors";
-import { resolveActiveGenerationProviderContext } from "@/features/workspace/delivery/generationProviderContext";
-import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import {
+  cancelStatelessTextGeneration,
+  runStatelessTextGeneration,
+} from "@/features/workspace/delivery/statelessTextGeneration";
+import i18n, { formatCommandFailureParts } from "@/i18n";
 import { createClientId } from "@/lib/utils";
 import { appToast } from "@/state";
 import {
@@ -387,10 +388,9 @@ async function executePushAndCreatePullRequest(
 function cancelActivePrDraftGeneration(
   ctx: PullRequestDialogActionContext,
 ): void {
-  const reqId = ctx.get().generationRequestId;
-  if (!reqId) return;
-  ctx.set({ generatingDraft: false, generationRequestId: null });
-  void cancelTextGeneration(reqId).catch(() => {});
+  cancelStatelessTextGeneration(ctx.get().generationRequestId, () => {
+    ctx.set({ generatingDraft: false, generationRequestId: null });
+  });
 }
 
 // Runs stateless AI PR title & body generation from branch commits/diffs, preserving draft on failure.
@@ -399,8 +399,9 @@ async function executeGeneratePullRequestDraft(
 ): Promise<boolean> {
   const state = ctx.get();
   const baseBranch = state.baseBranch.trim();
+  const workspaceId = state.activeWorkspaceId;
   if (
-    !state.activeWorkspaceId ||
+    !workspaceId ||
     !baseBranch ||
     state.preparing ||
     state.creating ||
@@ -409,68 +410,56 @@ async function executeGeneratePullRequestDraft(
   ) {
     return false;
   }
-  const requestId = crypto.randomUUID();
   const expectedRootGen = ctx.gens.activeRoot;
   const expectedDialogGen = ctx.gens.dialogSession;
-  const providerCtx = resolveActiveGenerationProviderContext();
-  ctx.set({
-    generatingDraft: true,
-    generationRequestId: requestId,
-    generationError: null,
+  return runStatelessTextGeneration({
+    onStart: (requestId) => {
+      ctx.set({
+        generatingDraft: true,
+        generationRequestId: requestId,
+        generationError: null,
+      });
+    },
+    run: (requestId, providerCtx) =>
+      generatePullRequestDraft({
+        requestId,
+        workspaceId,
+        worktreePath: state.activeWorktreePath,
+        baseBranch,
+        targetRemote:
+          state.selectedTargetRemote ??
+          state.prepareResult?.targetRemoteName ??
+          null,
+        instanceId: providerCtx.instanceId,
+        modelId: providerCtx.modelId,
+        reasoningEffort: providerCtx.reasoningEffort,
+        locale: i18n.language,
+      }),
+    isCurrent: (requestId) =>
+      ctx.gens.activeRoot === expectedRootGen &&
+      ctx.gens.dialogSession === expectedDialogGen &&
+      ctx.get().generationRequestId === requestId,
+    onSuccess: (result) => {
+      ctx.set({
+        generatingDraft: false,
+        generationRequestId: null,
+        generationError: null,
+        title: result.title,
+        body: result.body,
+        createError: null,
+        createErrorCode: null,
+        createErrorId: null,
+      });
+    },
+    onError: (errorMessage) => {
+      ctx.set({
+        generatingDraft: false,
+        generationRequestId: null,
+        generationError: errorMessage,
+      });
+    },
+    fallbackErrorMessage: String(i18n.t("pullRequests.generateDraftFailed")),
   });
-  try {
-    const result = await generatePullRequestDraft({
-      requestId,
-      workspaceId: state.activeWorkspaceId,
-      worktreePath: state.activeWorktreePath,
-      baseBranch,
-      targetRemote:
-        state.selectedTargetRemote ??
-        state.prepareResult?.targetRemoteName ??
-        null,
-      instanceId: providerCtx.instanceId,
-      modelId: providerCtx.modelId,
-      reasoningEffort: providerCtx.reasoningEffort,
-      locale: i18n.language,
-    });
-    if (
-      ctx.gens.activeRoot !== expectedRootGen ||
-      ctx.gens.dialogSession !== expectedDialogGen ||
-      ctx.get().generationRequestId !== requestId
-    ) {
-      return false;
-    }
-    ctx.set({
-      generatingDraft: false,
-      generationRequestId: null,
-      generationError: null,
-      title: result.title,
-      body: result.body,
-      createError: null,
-      createErrorCode: null,
-      createErrorId: null,
-    });
-    return true;
-  } catch (error) {
-    if (
-      ctx.gens.activeRoot !== expectedRootGen ||
-      ctx.gens.dialogSession !== expectedDialogGen ||
-      ctx.get().generationRequestId !== requestId
-    ) {
-      return false;
-    }
-    const cancelled =
-      isCommandFailure(error) && error.code === "text_generation_cancelled";
-    ctx.set({
-      generatingDraft: false,
-      generationRequestId: null,
-      generationError: cancelled
-        ? null
-        : extractErrorMessage(error) ||
-          String(i18n.t("pullRequests.generateDraftFailed")),
-    });
-    return false;
-  }
 }
 
 // Builds PR form-field setter and AI draft generation/cancellation actions.

@@ -15,13 +15,13 @@ import { Semaphore } from "es-toolkit";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
-  cancelTextGeneration,
   getBranchPullRequestStatus,
   getPullRequestCheckLog,
   listPullRequestLinkedThreads,
   listPullRequestReviewThreads,
   listThreadPullRequests,
 } from "@/agent/client";
+import { cancelStatelessTextGeneration } from "@/features/workspace/delivery/statelessTextGeneration";
 import { formatCommandFailureParts } from "@/i18n";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { upsertLruRecord } from "@/lib/utils";
@@ -167,9 +167,7 @@ function executeSyncExecutionRoot(
     !rootChanged && current.activeBranch !== params.branchName;
 
   if (rootChanged) {
-    if (current.generationRequestId) {
-      void cancelTextGeneration(current.generationRequestId).catch(() => {});
-    }
+    cancelStatelessTextGeneration(current.generationRequestId);
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
@@ -201,9 +199,7 @@ function executeSyncExecutionRoot(
   }
 
   if (branchChanged && params.rootKey) {
-    if (current.generationRequestId) {
-      void cancelTextGeneration(current.generationRequestId).catch(() => {});
-    }
+    cancelStatelessTextGeneration(current.generationRequestId);
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
