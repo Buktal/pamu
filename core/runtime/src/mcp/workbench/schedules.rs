@@ -201,7 +201,6 @@ async fn dispatch_scheduled_tasks(
         "list_runs" => handle_list_runs(session, params.task_id.as_deref(), limit).await,
         action @ ("create" | "set_enabled" | "run_now" | "delete") => {
             reject_subagent_schedule_mutation(session)?;
-            let _guard = session.core.policy_dispatch_lock.lock().await;
             let fresh_policy = require_internal_workbench_access(session)?;
             match action {
                 "create" => handle_create(session, &fresh_policy, &params).await,

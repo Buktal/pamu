@@ -74,14 +74,12 @@ impl HostConfigEffects {
             }
         }
         if self.disconnect_local_mcp_and_oauth {
-            services.mcp_host.oauth_manager().on_vault_reset();
+            // `reset_credentials_vault_with_hook` already executed `on_vault_reset()` synchronously
+            // under `settings.lock_mutation()`; only drain the async Listener B handle here so a
+            // newly started post-reset OAuth flow is never aborted by a second revocation.
             services.mcp_host.stop_external_http().await;
         }
         for server_id in self.changed_external_mcp_ids {
-            services
-                .mcp_host
-                .oauth_manager()
-                .notify_server_changed(&server_id);
             services
                 .runtime
                 .notify_user_external_mcp_changed(&server_id)

@@ -66,6 +66,10 @@ pub(super) const MAX_TOOLS_LIST_NORMALIZE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum number of concurrently registered `pamu_gw_*` token digests.
 const MAX_GATEWAY_TOKENS: usize = 512;
 
+/// Maximum concurrent long-lived GET SSE streams allowed across `/mcp/up/<id>`, isolated from
+/// POST request concurrency so long-lived SSE listeners never starve tool calls.
+pub const MAX_GATEWAY_SSE_STREAMS: usize = MAX_EXTERNAL_HTTP_CONCURRENCY;
+
 /// Formats Listener A's canonical `/mcp/up/<server_id>` gateway URL using explicit IPv4 loopback.
 pub fn format_outbound_oauth_gateway_url(port: u16, server_id: &str) -> String {
     format!("http://127.0.0.1:{port}{OUTBOUND_OAUTH_GATEWAY_PREFIX}{server_id}")
@@ -164,7 +168,10 @@ pub struct OutboundOAuthGateway {
     secrets: Arc<InstanceSecretStore>,
     oauth: Arc<OutboundOAuthManager>,
     tokens: Arc<GatewayTokenRegistry>,
-    concurrency: Arc<Semaphore>,
+    /// Bounds concurrent POST requests and GET handshakes (released once a GET transitions to SSE).
+    request_concurrency: Arc<Semaphore>,
+    /// Independent slot cap held for the lifetime of long-lived GET SSE stream bodies.
+    sse_stream_slots: Arc<Semaphore>,
     server_cancels: StdMutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
 }
@@ -182,7 +189,8 @@ impl OutboundOAuthGateway {
             secrets,
             oauth: Arc::clone(&oauth),
             tokens: Arc::new(GatewayTokenRegistry::default()),
-            concurrency: Arc::new(Semaphore::new(MAX_EXTERNAL_HTTP_CONCURRENCY)),
+            request_concurrency: Arc::new(Semaphore::new(MAX_EXTERNAL_HTTP_CONCURRENCY)),
+            sse_stream_slots: Arc::new(Semaphore::new(MAX_GATEWAY_SSE_STREAMS)),
             server_cancels: StdMutex::new(HashMap::new()),
             shutdown,
         });
@@ -249,6 +257,45 @@ impl OutboundOAuthGateway {
         Ok((server_id, token_ag_compat))
     }
 
+    /// Acquires request concurrency and (for `GET` SSE streams) dedicated SSE slot permits.
+    fn acquire_gateway_permits(
+        &self,
+        method: &Method,
+    ) -> Result<
+        (
+            tokio::sync::OwnedSemaphorePermit,
+            Option<tokio::sync::OwnedSemaphorePermit>,
+        ),
+        GuardResponse,
+    > {
+        let Ok(request_permit) = Arc::clone(&self.request_concurrency).try_acquire_owned() else {
+            return Err(text_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Outbound OAuth gateway concurrency limit reached",
+            ));
+        };
+        if self.shutdown.is_cancelled() {
+            return Err(text_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Gateway shutting down",
+            ));
+        }
+        let sse_slot_permit = if method == Method::GET {
+            match Arc::clone(&self.sse_stream_slots).try_acquire_owned() {
+                Ok(slot) => Some(slot),
+                Err(_) => {
+                    return Err(text_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Outbound OAuth gateway SSE stream limit reached",
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        Ok((request_permit, sse_slot_permit))
+    }
+
     /// Handles one Listener A request targeting `/mcp/up/<server_id>`.
     pub async fn handle_request(
         &self,
@@ -260,18 +307,11 @@ impl OutboundOAuthGateway {
                 Ok(auth) => auth,
                 Err(resp) => return resp,
             };
-        let Ok(permit) = Arc::clone(&self.concurrency).try_acquire_owned() else {
-            return text_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Outbound OAuth gateway concurrency limit reached",
-            );
-        };
-
-        if self.shutdown.is_cancelled() {
-            return text_response(StatusCode::SERVICE_UNAVAILABLE, "Gateway shutting down");
-        }
-
         let method = request.method().clone();
+        let (request_permit, sse_slot_permit) = match self.acquire_gateway_permits(&method) {
+            Ok(permits) => permits,
+            Err(resp) => return resp,
+        };
         let (parts, body) = request.into_parts();
         let buffered_body = if method == Method::POST {
             match read_bounded_body(
@@ -348,11 +388,20 @@ impl OutboundOAuthGateway {
             }
         };
 
+        // For GET streams, release `request_permit` immediately after handshake so long-lived SSE
+        // listeners hold only their dedicated `sse_stream_slots` permit and never starve POST calls.
+        let body_permit = match sse_slot_permit {
+            Some(sse_permit) => {
+                drop(request_permit);
+                sse_permit
+            }
+            None => request_permit,
+        };
         build_downstream_response(
             upstream_resp,
             stream_ct,
             antigravity_compat && is_tools_list,
-            permit,
+            body_permit,
         )
         .await
     }

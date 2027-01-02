@@ -276,7 +276,47 @@ pub(crate) fn validate_host_header(
     Ok(())
 }
 
-/// Returns whether `host` is a loopback, container-host alias, or private/link-local literal IP.
+/// Restricted LAN/tailnet DNS suffixes permitted in strong-auth LAN mode (rejects public domains).
+const ALLOWED_LAN_HOSTNAME_SUFFIXES: &[&str] =
+    &[".local", ".lan", ".internal", ".home.arpa", ".ts.net"];
+
+/// Returns whether `v4` is loopback, RFC 1918 private, link-local, or RFC 6598 CGNAT (`100.64/10`).
+fn is_lan_allowed_v4(v4: std::net::Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    let is_cgnat = a == 100 && (64..=127).contains(&b);
+    v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_cgnat
+}
+
+/// Validates a single RFC 1123 DNS hostname label (1..=63 ASCII alnum/hyphen, no leading/trailing `-`).
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// Returns whether `host` is a single-label local hostname or carries an allowed LAN/tailnet suffix.
+fn is_restricted_lan_hostname(host: &str) -> bool {
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return false;
+    }
+    if !trimmed.contains('.') {
+        return is_valid_dns_label(trimmed) && !trimmed.bytes().all(|b| b.is_ascii_digit());
+    }
+    let Some(prefix) = ALLOWED_LAN_HOSTNAME_SUFFIXES
+        .iter()
+        .find_map(|suffix| trimmed.strip_suffix(suffix))
+    else {
+        return false;
+    };
+    !prefix.is_empty() && prefix.split('.').all(is_valid_dns_label)
+}
+
+/// Returns whether `host` is an allowed loopback, private/CGNAT/link-local IP, or restricted LAN hostname.
 fn is_lan_allowed_host(host: &str) -> bool {
     if matches!(
         host,
@@ -285,13 +325,14 @@ fn is_lan_allowed_host(host: &str) -> bool {
         return true;
     }
     match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        Ok(IpAddr::V4(v4)) => is_lan_allowed_v4(v4),
         Ok(IpAddr::V6(v6)) => {
             v6.is_loopback()
                 || (v6.segments()[0] & 0xfe00) == 0xfc00
                 || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.to_ipv4_mapped().is_some_and(is_lan_allowed_v4)
         }
-        Err(_) => false,
+        Err(_) => is_restricted_lan_hostname(host),
     }
 }
 
