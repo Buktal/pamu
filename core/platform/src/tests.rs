@@ -794,10 +794,9 @@ mod http {
     /// system proxy resolution, and `ALL_PROXY`/`all_proxy` env overrides while keeping
     /// `HTTP_PROXY`/`HTTPS_PROXY` compatible with Node/CLI tools that reject `socks5h://`.
     #[test]
-    fn socks5_upgrades_to_socks5h_and_no_proxy_supports_semicolons_and_validation() {
+    fn socks5_upgrades_to_socks5h_across_reqwest_matcher_and_env() {
         use crate::http::{
-            OutboundProxyCredentials, merge_loopback_no_proxy, refresh_system_proxy_cache,
-            upgrade_socks5_to_remote_dns, validate_no_proxy_list,
+            OutboundProxyCredentials, refresh_system_proxy_cache, upgrade_socks5_to_remote_dns,
         };
         use crate::http_proxy::resolve_proxy_with_matcher;
         use hyper_util::client::proxy::matcher::Matcher as SystemProxyMatcher;
@@ -878,8 +877,13 @@ mod http {
         let bypassed = reqwest::Url::parse("https://internal.corp/health").unwrap();
         assert!(resolve_proxy_with_matcher(&matcher, &bypassed).is_none());
         refresh_system_proxy_cache();
+    }
 
-        // Semicolon and comma merging + strict NO_PROXY validation error reporting.
+    /// Verifies `NO_PROXY` list merging handles semicolon/comma delimiters and strict validation.
+    #[test]
+    fn no_proxy_merges_semicolons_and_validates_entries() {
+        use crate::http::{merge_loopback_no_proxy, validate_no_proxy_list};
+
         assert_eq!(
             merge_loopback_no_proxy(Some("corp.local; *.example.org, CORP.LOCAL; ")),
             "localhost,127.0.0.1,::1,corp.local,*.example.org"

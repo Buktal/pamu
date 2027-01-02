@@ -64,7 +64,7 @@ function samePersistedProxy(
 }
 
 // Normalizes a user-entered proxy URL, prepending `http://` when no scheme is supplied.
-export function normalizeCustomProxyUrl(raw: string): string {
+function normalizeCustomProxyUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes("://")) return trimmed;
   return `http://${trimmed}`;

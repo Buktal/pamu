@@ -3113,7 +3113,7 @@ mod external_mcp_store_tests {
         let next_ref = batch.stage_put("recovered-secret").unwrap();
         store.apply_batch(batch).unwrap();
         assert!(healthy_calls.load(Ordering::Acquire) >= 2);
-        let fetched = store.get_many(&[next_ref.clone()]).unwrap();
+        let fetched = store.get_many(std::slice::from_ref(&next_ref)).unwrap();
         assert_eq!(
             fetched.get(&next_ref).map(|v| v.as_str()),
             Some("recovered-secret")
