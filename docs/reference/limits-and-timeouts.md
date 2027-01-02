@@ -107,9 +107,11 @@
 | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                                         | `64` / `500`                    |
 | `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                                      | `8 MiB` / `"\n\n[truncated]"`   |
 | `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                                    | `16 KiB`                        |
+| `MAX_TRACKED_BUILD_DIRS`（`git/watcher.rs`）                                                          | `512` 条                        |
 | `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                                     | `50` / `200` 条                 |
 | `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                                          | `120 s`                         |
 | `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                  | `300 s` / `2 MiB` / `50`        |
+| `SSH_CONFIG_RESOLVE_TIMEOUT_MS` / `SSH_HOST_ALIAS_CACHE_MAX_ENTRIES`（`git_delivery/ssh_alias.rs`）   | `1 s` / `64` 条                 |
 | `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                        | `30 s` / `4`                    |
 | `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                            | `128` / `60 s`                  |
 | `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                      | `120 s` / `4`                   |
