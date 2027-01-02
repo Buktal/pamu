@@ -137,4 +137,8 @@ pub enum BrowserPreviewEventPayload {
         tab_id: String,
         action: BrowserMoreMenuAction,
     },
+    #[serde(rename_all = "camelCase")]
+    NewWindowRequested { tab_id: String, url: String },
+    #[serde(rename_all = "camelCase")]
+    Evicted { tab_id: String },
 }

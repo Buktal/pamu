@@ -23,7 +23,7 @@ use crate::{
     PERMISSION_MODE_ENV, WORKSPACE_ROOT_ENV,
     catalog::rpc_request,
     launch_args::{apply_instance_environment, resolve_settings_launch_args},
-    locate, materialize_extension,
+    locate_for_launch, materialize_extension,
 };
 
 /// Bounded timeout for standalone Pi session fork RPC execution.
@@ -69,7 +69,8 @@ pub(crate) async fn run_fork_native_session(
 
     let launch_args =
         resolve_settings_launch_args(&launch.spec).map_err(NativeSessionOpError::Protocol)?;
-    let cli_path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
+    let cli_path =
+        locate_for_launch(&launch).map_err(|err| NativeSessionOpError::Io(err.message))?;
 
     // Copy the source session file to an independent sibling path off the async worker first so the original is never mutated.
     let copied_path = build_fork_copy_path(&source_path);
@@ -148,7 +149,12 @@ async fn execute_pi_fork_rpc(
     request: &ForkNativeSessionRequest,
     launch: &ResolvedProviderLaunch,
 ) -> Result<PathBuf, NativeSessionOpError> {
-    let mut command = process::cli_command(cli_path).map_err(NativeSessionOpError::Io)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(cli_path, instance_path)
+        .map_err(NativeSessionOpError::Io)?;
     command
         .args(["--mode", "rpc"])
         .arg("--session")

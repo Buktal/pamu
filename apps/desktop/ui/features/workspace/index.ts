@@ -12,14 +12,8 @@ export {
 } from "@/lib/executionRoot";
 export { useWorkspacesQuery } from "./useWorkspaces";
 export {
-  handleWorkspaceTrustKeyDown,
-  WorkspaceTrustDialogBody,
-} from "./WorkspaceTrustDialog";
-export {
   archiveWorkspaceThread,
   deleteWorkspaceThread,
-  openWorkspaceWithPicker,
   removeWorkspaceFromList,
   THREADS_QUERY_KEY,
 } from "./workspaceCommands";
-export { useWorkspaceTrustStore } from "./workspaceTrustStore";

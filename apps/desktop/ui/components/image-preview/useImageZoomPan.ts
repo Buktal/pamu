@@ -6,11 +6,13 @@ import { clamp } from "es-toolkit";
 import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
+import type { NaturalImageSize } from "./annotationGeometry";
 
 export const MIN_LIGHTBOX_ZOOM = 0.25;
 export const MAX_LIGHTBOX_ZOOM = 4;
@@ -168,4 +170,58 @@ export function useImageZoomPan({
     handlePointerMove: pan.handlePointerMove,
     handlePointerUp: pan.handlePointerUp,
   };
+}
+
+// Extracts natural pixel dimensions from an already-complete image node, or null when not ready.
+function readCompletedImageSize(
+  img: HTMLImageElement | null,
+): NaturalImageSize | null {
+  if (img?.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    return { width: img.naturalWidth, height: img.naturalHeight };
+  }
+  return null;
+}
+
+// Tracks natural image dimensions across both cached synchronous mounts and async `onLoad` completions.
+export function useLightboxImageDimensions(
+  open: boolean,
+  src: string | null,
+  imgRef: RefObject<HTMLImageElement | null>,
+) {
+  const [dims, setDims] = useState<NaturalImageSize | null>(null);
+
+  const syncFromNode = useCallback((node: HTMLImageElement | null) => {
+    const next = readCompletedImageSize(node);
+    if (!next) return;
+    setDims((prev) =>
+      prev && prev.width === next.width && prev.height === next.height
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!open || !src) {
+      setDims(null);
+      return;
+    }
+    const ready = readCompletedImageSize(imgRef.current);
+    setDims(ready);
+  }, [imgRef, open, src]);
+
+  const bindImageRef = useCallback(
+    (node: HTMLImageElement | null) => {
+      imgRef.current = node;
+      syncFromNode(node);
+    },
+    [imgRef, syncFromNode],
+  );
+
+  const handleImageLoad = useCallback((node: HTMLImageElement) => {
+    if (node.naturalWidth > 0 && node.naturalHeight > 0) {
+      setDims({ width: node.naturalWidth, height: node.naturalHeight });
+    }
+  }, []);
+
+  return { dims, bindImageRef, handleImageLoad };
 }

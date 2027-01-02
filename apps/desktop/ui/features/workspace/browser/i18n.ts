@@ -32,6 +32,10 @@ export const browserPreviewLocale = defineLocaleBundle({
       retry: "重试",
       elementAddedToComposer: "已将页面元素引用到输入框",
       elementAddLimitExceeded: "无法添加元素引用：已超出单条消息引用上限",
+      tabEvictedNotice:
+        "已自动关闭较早打开的标签页「{{title}}」，可在最近关闭中重新打开",
+      tabLimitEvictedNotice:
+        "内置浏览器最多同时打开 {{max}} 个标签页，已自动关闭最久未使用的标签页",
     },
   },
   "en-US": {
@@ -66,6 +70,10 @@ export const browserPreviewLocale = defineLocaleBundle({
       elementAddedToComposer: "Quoted page element into the composer",
       elementAddLimitExceeded:
         "Could not add element quote: per-message quote limit reached",
+      tabEvictedNotice:
+        'Closed older browser tab "{{title}}" (available in Recently closed)',
+      tabLimitEvictedNotice:
+        "Built-in browser supports up to {{max}} tabs; closed the oldest tab",
     },
   },
 });

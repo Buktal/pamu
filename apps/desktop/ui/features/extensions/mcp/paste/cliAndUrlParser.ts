@@ -263,10 +263,13 @@ function buildRemoteServer(params: {
   const remoteAuth = buildRemoteAuthAndHeadersFromEntries(headerEntries);
   if (!remoteAuth.ok) return withServerName(remoteAuth, name);
   const trimmedClientId = oauthClientId?.trim() || null;
+  const hasAuthorizationHeader =
+    remoteAuth.auth.kind === "bearer" ||
+    remoteAuth.headers.some((h) => h.name.toLowerCase() === "authorization");
   const auth =
     trimmedClientId &&
     transportKind === "streamable_http" &&
-    remoteAuth.auth.kind === "none"
+    !hasAuthorizationHeader
       ? {
           kind: "oauth" as const,
           clientId: trimmedClientId,

@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use lru::LruCache;
@@ -145,10 +148,36 @@ pub(crate) fn subscription_shutting_down() -> HostCommandError {
     )
 }
 
-/// Internal entry pairing one stream's cancellation handle with domain-specific metadata `T`.
+/// Internal entry pairing one stream's cancellation handle with domain-specific metadata `T`
+/// and a monotonic reservation token so failed rollbacks never evict a newer re-registration.
 struct StreamSubscriptionEntry<T> {
     cancel: oneshot::Sender<()>,
     metadata: T,
+    token: u64,
+}
+
+/// RAII guard rolling back a reserved subscription slot if lock-free snapshot delivery fails or panics.
+struct ReservedSlotGuard<'a, T> {
+    entries: &'a Mutex<HashMap<Uuid, StreamSubscriptionEntry<T>>>,
+    subscription_id: Uuid,
+    slot_token: u64,
+    armed: bool,
+}
+
+impl<T> Drop for ReservedSlotGuard<'_, T> {
+    /// Removes the reserved slot strictly if it still carries `slot_token`.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut guard) = self.entries.lock()
+            && guard
+                .get(&self.subscription_id)
+                .is_some_and(|entry| entry.token == self.slot_token)
+        {
+            guard.remove(&self.subscription_id);
+        }
+    }
 }
 
 /// Metadata linking one client terminal `subscription_id` to its runtime `SubscriberHub` entry.
@@ -162,6 +191,7 @@ pub struct TerminalSubscriptionMeta {
 /// rejecting new registrations once `ExitCoordinator` begins shutdown.
 pub struct StreamSubscriptionRegistry<T = ()> {
     entries: Arc<Mutex<HashMap<Uuid, StreamSubscriptionEntry<T>>>>,
+    next_token: Arc<AtomicU64>,
     limit_summary: &'static str,
     unavailable_summary: &'static str,
 }
@@ -170,6 +200,7 @@ impl<T> Clone for StreamSubscriptionRegistry<T> {
     fn clone(&self) -> Self {
         Self {
             entries: Arc::clone(&self.entries),
+            next_token: Arc::clone(&self.next_token),
             limit_summary: self.limit_summary,
             unavailable_summary: self.unavailable_summary,
         }
@@ -201,19 +232,21 @@ impl<T> StreamSubscriptionRegistry<T> {
     pub fn new(limit_summary: &'static str, unavailable_summary: &'static str) -> Self {
         Self {
             entries: Arc::new(Mutex::new(HashMap::new())),
+            next_token: Arc::new(AtomicU64::new(1)),
             limit_summary,
             unavailable_summary,
         }
     }
 
-    /// Registers `subscription_id` with `metadata`, rejecting shutdown, duplicate IDs (prioritized),
-    /// and capacity overflow (>= 128) before running `on_before_insert`, returning its cancel receiver.
+    /// Reserves a slot for `subscription_id` with `metadata`, drops the mutex before executing
+    /// `on_reserved` (such as `Channel::send(Snapshot)`), and rolls back the reserved slot if
+    /// `on_reserved` returns an error or panics.
     pub(crate) fn try_register<F>(
         &self,
         exit: &ExitCoordinator,
         subscription_id: Uuid,
         metadata: T,
-        on_before_insert: F,
+        on_reserved: F,
     ) -> HostResult<oneshot::Receiver<()>>
     where
         F: FnOnce() -> HostResult<()>,
@@ -221,22 +254,38 @@ impl<T> StreamSubscriptionRegistry<T> {
         if exit.is_shutting_down() {
             return Err(subscription_shutting_down());
         }
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|_| subscription_state_unavailable(self.unavailable_summary))?;
-        if entries.contains_key(&subscription_id) {
-            return Err(subscription_conflict());
-        }
-        if entries.len() >= MAX_STREAM_SUBSCRIPTIONS {
-            return Err(subscription_limit_reached(self.limit_summary));
-        }
-        on_before_insert()?;
-        let (cancel, cancelled) = oneshot::channel();
-        entries.insert(
+        let (cancelled, slot_token) = {
+            let mut entries = self
+                .entries
+                .lock()
+                .map_err(|_| subscription_state_unavailable(self.unavailable_summary))?;
+            if entries.contains_key(&subscription_id) {
+                return Err(subscription_conflict());
+            }
+            if entries.len() >= MAX_STREAM_SUBSCRIPTIONS {
+                return Err(subscription_limit_reached(self.limit_summary));
+            }
+            let (cancel, cancelled) = oneshot::channel();
+            let slot_token = self.next_token.fetch_add(1, Ordering::Relaxed);
+            entries.insert(
+                subscription_id,
+                StreamSubscriptionEntry {
+                    cancel,
+                    metadata,
+                    token: slot_token,
+                },
+            );
+            (cancelled, slot_token)
+        };
+
+        let mut rollback = ReservedSlotGuard {
+            entries: &self.entries,
             subscription_id,
-            StreamSubscriptionEntry { cancel, metadata },
-        );
+            slot_token,
+            armed: true,
+        };
+        on_reserved()?;
+        rollback.armed = false;
         Ok(cancelled)
     }
 

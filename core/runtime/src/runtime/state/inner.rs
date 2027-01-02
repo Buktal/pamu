@@ -153,10 +153,12 @@ impl CachedThreadMeta {
 }
 
 /// Tracks a `Starting` turn executing off-lock pre-dispatch (`capture_before`, MCP/trust resolution).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(in crate::runtime) struct PreDispatchState {
     pub turn_id: Uuid,
     pub interrupt_requested: bool,
+    pub cancel: CancellationToken,
+    pub finished: watch::Receiver<bool>,
 }
 
 /// Ordered batch of non-blockingly enqueued SQLite writes collected while holding `Mutex<State>`

@@ -194,6 +194,18 @@ export const trashWorkspaceEntry = bindCommand(
     ),
 );
 
+export const deleteWorkspaceEntryPermanently = bindCommand(
+  "deleteWorkspaceEntryPermanently",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentDeleteWorkspaceEntryPermanently(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
 export const watchWorkspaceDirectories = bindCommand(
   "watchWorkspaceDirectories",
   (params) =>

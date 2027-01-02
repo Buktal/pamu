@@ -21,7 +21,7 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{AcpSourceKind, ProviderConfig, ProviderKind};
 
 use super::{
-    discovery::{DiscoveryTarget, discover_primary_binary},
+    discovery::{DiscoveryTarget, builtin_to_known_cli, discover_primary_binary},
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance,
         builtin_marketplace_metadata, registry_has_cli_command,
@@ -210,13 +210,19 @@ impl MarketplaceManager {
     ) -> MarketplaceAgentEntry {
         let target = builtin_discovery_target(provider);
         let override_bin = resolve_configured_binary_override(settings, provider);
+        let instance_path = resolve_configured_instance_path(settings, provider);
         let coordinator = self.coordinator.clone();
         let dir = data_dir.to_path_buf();
         let (discovery, probe) = self
             .coordinator
             .run_bounded(async move {
+                let path_for_discovery = instance_path.clone();
                 let discovery = tokio::task::spawn_blocking(move || {
-                    discover_primary_binary(&target, override_bin.as_deref())
+                    discover_primary_binary(
+                        &target,
+                        override_bin.as_deref(),
+                        path_for_discovery.as_deref().map(std::ffi::OsStr::new),
+                    )
                 })
                 .await
                 .unwrap_or_default();
@@ -231,6 +237,7 @@ impl MarketplaceManager {
                     None => {
                         let bin_path = discovery.binary_path.clone();
                         let client = pamu_platform::http::shared_http_client();
+                        let path_for_probe = instance_path.as_deref().map(std::ffi::OsStr::new);
                         let local_fut = async {
                             match bin_path.as_deref() {
                                 Some(path) => {
@@ -238,6 +245,7 @@ impl MarketplaceManager {
                                         Path::new(path),
                                         Some(provider),
                                         Some(&dir),
+                                        path_for_probe,
                                     )
                                     .await
                                 }
@@ -309,10 +317,11 @@ impl MarketplaceManager {
         let (discovery, local_probe) = self
             .coordinator
             .run_bounded(async move {
-                let discovery =
-                    tokio::task::spawn_blocking(move || discover_primary_binary(&target, None))
-                        .await
-                        .unwrap_or_default();
+                let discovery = tokio::task::spawn_blocking(move || {
+                    discover_primary_binary(&target, None, None)
+                })
+                .await
+                .unwrap_or_default();
                 let now = MarketplaceProbeCoordinator::now_ms();
                 let local_probe = match coordinator.get_fresh(
                     &entry_id,
@@ -325,7 +334,8 @@ impl MarketplaceManager {
                         let bin_path = discovery.binary_path.clone();
                         let probed = match bin_path.as_deref() {
                             Some(path) => {
-                                probe_local_cli_version(Path::new(path), None, Some(&dir)).await
+                                probe_local_cli_version(Path::new(path), None, Some(&dir), None)
+                                    .await
                             }
                             None => LocalVersionProbe::NotInstalled,
                         };
@@ -392,11 +402,34 @@ fn resolve_configured_binary_override(
         .map(PathBuf::from)
 }
 
-/// Builds a `DiscoveryTarget` for one of the 5 built-in native drivers.
+/// Resolves any user-configured non-sensitive `PATH` env override for a built-in provider instance.
+fn resolve_configured_instance_path(
+    settings: &DesktopSettings,
+    driver: BuiltinProvider,
+) -> Option<String> {
+    settings
+        .provider_instances
+        .get(driver.as_str())
+        .and_then(|inst| {
+            inst.environment.iter().find_map(|entry| {
+                (!entry.sensitive && entry.name.trim().eq_ignore_ascii_case("PATH"))
+                    .then(|| entry.value.as_deref().map(str::trim))
+                    .flatten()
+                    .filter(|val| !val.is_empty())
+                    .map(str::to_string)
+            })
+        })
+}
+
+/// Builds a `DiscoveryTarget` for one of the 5 built-in native drivers from the platform CLI table.
 pub(crate) fn builtin_discovery_target(driver: BuiltinProvider) -> DiscoveryTarget {
     DiscoveryTarget {
         builtin: Some(driver),
-        binary_names: vec![driver.binary_name().to_string()],
+        binary_names: builtin_to_known_cli(driver)
+            .binary_names()
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect(),
     }
 }
 

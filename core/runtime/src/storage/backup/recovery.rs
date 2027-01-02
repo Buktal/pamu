@@ -337,7 +337,9 @@ fn try_create_pre_restore_backup(
 }
 
 /// Checks before host shutdown whether the live database has an unsupported higher schema version
-/// or would exceed the 2 GiB safety-backup retention budget (including WAL and protected snapshots).
+/// or would exceed the 2 GiB safety-backup retention budget. Uses SQLite logical page bytes when
+/// readable (already covering committed WAL pages without double-counting WAL physical size),
+/// falling back to `main_file + -wal` physical bytes only if page metadata cannot be read.
 fn precheck_pre_restore_backup_retention(
     db_path: &Path,
     data_dir: &Path,
@@ -379,11 +381,15 @@ fn precheck_pre_restore_backup_retention(
     } else {
         0
     };
-    let wal_bytes = fs::metadata(sidecar_path(db_path, "-wal"))
-        .ok()
-        .filter(|m| m.is_file())
-        .map_or(0, |m| m.len());
-    let estimated_backup_bytes = logical_bytes.max(meta.len().saturating_add(wal_bytes));
+    let estimated_backup_bytes = if logical_bytes > 0 {
+        logical_bytes
+    } else {
+        let wal_bytes = fs::metadata(sidecar_path(db_path, "-wal"))
+            .ok()
+            .filter(|m| m.is_file())
+            .map_or(0, |m| m.len());
+        meta.len().saturating_add(wal_bytes)
+    };
     let protected_bytes =
         protected_backup_bytes(&backups_dir_for_data_dir(data_dir), &[snapshot_path]);
     if estimated_backup_bytes.saturating_add(protected_bytes) > MAX_BACKUP_TOTAL_BYTES {

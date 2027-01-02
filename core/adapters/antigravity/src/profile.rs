@@ -223,6 +223,8 @@ pub fn prepare_profile_dir(launch: &ResolvedProviderLaunch) -> Result<PathBuf, S
     if let Some(home) = current_home_dir() {
         let user_skills = home.join(".gemini").join("skills");
         let _ = link_user_skills_into_profile(&user_skills, &profile_dir);
+        let agy_global_skills = home.join(".gemini").join("antigravity").join("skills");
+        let _ = link_antigravity_global_skills_into_profile(&agy_global_skills, &profile_dir);
     }
 
     if let Some(ProviderConfig::Antigravity(cfg)) = &launch.spec.provider_config
@@ -248,6 +250,22 @@ pub fn link_user_skills_into_profile(
     }
     let link = profile_dir.join("skills");
     pamu_platform::paths::ensure_dir_link(&link, user_skills_dir)
+}
+
+/// Links user global `~/.gemini/antigravity/skills` into `<profile_dir>/antigravity/skills`
+/// so isolated Antigravity profiles coexist with global Antigravity skills (best-effort).
+pub fn link_antigravity_global_skills_into_profile(
+    global_skills_dir: &Path,
+    profile_dir: &Path,
+) -> Result<(), String> {
+    if !global_skills_dir.is_dir() {
+        return Ok(());
+    }
+    let parent = profile_dir.join("antigravity");
+    fs::create_dir_all(&parent)
+        .map_err(|err| format!("Failed to create Antigravity profile skills directory: {err}"))?;
+    let link = parent.join("skills");
+    pamu_platform::paths::ensure_dir_link(&link, global_skills_dir)
 }
 
 /// Persists `oauth-business` GCP project and location fields into `<profile_dir>/settings.json`

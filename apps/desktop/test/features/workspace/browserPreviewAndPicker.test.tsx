@@ -5,9 +5,17 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { MAX_OPEN_BROWSER_TABS, type PickedWebElement } from "@pamu/contracts";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
+import {
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
+import { resolveToastDescription } from "@/components/AppToaster";
 import { MarkdownExternalLink } from "@/components/markdown/MarkdownExternalLink";
 import {
   SelectionQuotesStrip,
@@ -24,11 +32,15 @@ import {
   clipViewportRectToContainer,
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
+  getCommittedBrowserNavSeq,
   HIDDEN_BROWSER_BOUNDS,
+  isBrowserTabNavInFlight,
   measureClippedViewportBounds,
   type OverlayRectNode,
   subscribeBrowserWindowVisibilitySync,
 } from "@/features/workspace/browser/browserViewportSync";
+import { useBrowserPaneController } from "@/features/workspace/browser/useBrowserPaneController";
+import { handleBrowserHostEvent } from "@/features/workspace/browser/useBrowserTabsLifecycle";
 import { tryParseQuickUrl } from "@/features/workspace/pane/SidePaneNewTabLauncher";
 import i18n from "@/i18n";
 import {
@@ -235,6 +247,99 @@ describe("browser tab store slice", () => {
       useLayoutStore.getState().browserTabs.find((tab) => tab.tabId === htmlTab)
         ?.sourceFile,
     ).toBeNull();
+  });
+
+  test("records non-blank LRU-evicted browser tab into recentClosedTabs with a toast and skips blank tabs", async () => {
+    const capture = createToastCapture();
+    try {
+      const store = useLayoutStore.getState();
+      const t1 = store.openBrowserTab({
+        url: "http://localhost:5173/docs",
+        title: "Docs",
+      });
+      const t2 = store.openBrowserTab({
+        url: "http://localhost:5173/dashboard",
+        title: "Dashboard",
+      });
+      store.openBrowserTab({ url: "http://localhost:5173/api", title: "API" });
+      store.openBrowserTab({
+        url: "http://localhost:5173/logs",
+        title: "Logs",
+      });
+      // Focus t1 so t2 ("Dashboard") becomes the LRU eviction victim on the 5th tab.
+      store.setActiveSidePaneTabId(t1);
+      expect(capture.toasts).toHaveLength(0);
+
+      store.openBrowserTab({
+        url: "http://localhost:5173/fifth",
+        title: "Fifth",
+      });
+
+      const recent = useLayoutStore.getState().recentClosedTabs;
+      expect(recent).toHaveLength(1);
+      expect(recent[0]).toMatchObject({
+        tabId: t2,
+        kind: "browser",
+        title: "Dashboard",
+        payload: {
+          kind: "browser",
+          url: "http://localhost:5173/dashboard",
+          title: "Dashboard",
+        },
+      });
+      expect(capture.toasts).toHaveLength(1);
+      const evictedToast = capture.toasts[0];
+      expect(evictedToast?.data?.tone).toBe("info");
+      expect(evictedToast?.data?.infoKey).toBe(
+        "browserPreview.tabEvictedNotice",
+      );
+      await i18n.changeLanguage("en-US");
+      const renderedEn = resolveToastDescription(
+        evictedToast?.description,
+        {
+          tone: "info",
+          infoKey: "browserPreview.tabEvictedNotice",
+          infoParams: evictedToast?.data?.infoParams,
+        },
+        (key, options) => (options ? i18n.t(key, options) : i18n.t(key)),
+      );
+      expect(String(renderedEn)).toContain("Dashboard");
+
+      // Reopening from recentClosedTabs restores the evicted browser tab cleanly.
+      const reopened = useLayoutStore
+        .getState()
+        .reopenClosedSidePaneTab(recent[0].closedId);
+      expect(reopened).toBe("reopened");
+      expect(
+        useLayoutStore
+          .getState()
+          .browserTabs.some(
+            (tab) => tab.url === "http://localhost:5173/dashboard",
+          ),
+      ).toBe(true);
+
+      // Evicting a blank `about:blank` tab must NOT pollute recentClosedTabs.
+      capture.dispose();
+      resetAppStateForTests();
+      const blankCapture = createToastCapture();
+      try {
+        const blankStore = useLayoutStore.getState();
+        blankStore.openBrowserTab({ url: "about:blank" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/a" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/b" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/c" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/d" });
+        expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(0);
+        expect(blankCapture.toasts).toHaveLength(1);
+        expect(blankCapture.toasts[0]?.data?.infoKey).toBe(
+          "browserPreview.tabLimitEvictedNotice",
+        );
+      } finally {
+        blankCapture.dispose();
+      }
+    } finally {
+      capture.dispose();
+    }
   });
 });
 
@@ -581,8 +686,8 @@ describe("browser viewport geometry, overlay occlusion, and bounds pump", () => 
       measure: () => liveRect,
       send: (bounds) => {
         sent.push(bounds);
-        return new Promise<void>((resolve) => {
-          resolvers.push(resolve);
+        return new Promise<boolean>((resolve) => {
+          resolvers.push(() => resolve(true));
         });
       },
     });
@@ -867,5 +972,547 @@ describe("tryParseQuickUrl", () => {
       "https://docs.example.dev/guide",
     );
     expect(tryParseQuickUrl("my-host:3000")).toBe("http://my-host:3000/");
+  });
+});
+
+function createBrowserHookHost(): HTMLElement {
+  const ownerDocument = {
+    nodeType: 9,
+    defaultView: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument,
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    textContent: "",
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLElement;
+}
+
+function BrowserControllerHarness({
+  activeTab,
+  viewport,
+  onController,
+}: {
+  activeTab: import("@/state").BrowserSidePaneTab;
+  viewport: HTMLDivElement;
+  onController?: (ctrl: ReturnType<typeof useBrowserPaneController>) => void;
+}) {
+  const ctrl = useBrowserPaneController(activeTab);
+  ctrl.viewportRef.current = viewport;
+  onController?.(ctrl);
+  return null;
+}
+
+describe("browser keep-alive, LRU eviction rebuild, and validated new-window routing", () => {
+  test("preserves live pages across tab/side-pane remounts and rebuilds evicted tabs via event or sync_bounds=false", async () => {
+    const navigatedCalls: Array<{ tabId: string; url: string }> = [];
+    const boundsCalls: Array<{ tabId: string; visible: boolean }> = [];
+    let hostTabAlive = true;
+    const events =
+      createEventChannel<
+        Parameters<
+          Parameters<
+            typeof import("@/agent/shell").subscribeBrowserPreviewEvents
+          >[0]
+        >[0]
+      >();
+
+    installTestTransports({
+      shell: {
+        navigateBrowserPreview: async ({ tabId, url }) => {
+          navigatedCalls.push({ tabId, url });
+          hostTabAlive = true;
+          return url;
+        },
+        syncBrowserPreviewBounds: async ({ tabId, bounds }) => {
+          boundsCalls.push({ tabId, visible: bounds.visible });
+          return hostTabAlive;
+        },
+        cancelBrowserElementPicker: async () => {},
+        subscribeBrowserPreviewEvents: events.subscribe,
+      },
+    });
+
+    const tabId = useLayoutStore.getState().openBrowserTab({
+      url: "http://localhost:5173/dashboard",
+      title: "Dashboard",
+    });
+    const tab = useLayoutStore
+      .getState()
+      .browserTabs.find((item) => item.tabId === tabId);
+    expect(tab).toBeDefined();
+    if (!tab) return;
+
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        hidden: false,
+        activeElement: null,
+        documentElement: null,
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        innerWidth: 1200,
+        innerHeight: 800,
+        document: globalThis.document,
+        HTMLIFrameElement: class FakeIFrame {},
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: () => 1,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const fakeViewport = {
+      getBoundingClientRect: () => ({
+        left: 700,
+        top: 88,
+        right: 1180,
+        bottom: 760,
+        width: 480,
+        height: 672,
+        x: 700,
+        y: 88,
+        toJSON: () => ({}),
+      }),
+      closest: () => null,
+    } as unknown as HTMLDivElement;
+
+    const root = createRoot(createBrowserHookHost());
+    try {
+      // Initial mount navigates once.
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab,
+            viewport: fakeViewport,
+          }),
+        );
+      });
+      expect(navigatedCalls).toEqual([
+        { tabId, url: "http://localhost:5173/dashboard" },
+      ]);
+
+      // Unmount (tab switch / side-pane close) hides native WebView without discarding keep-alive.
+      await act(async () => {
+        root.render(null);
+      });
+      expect(boundsCalls[boundsCalls.length - 1]).toEqual({
+        tabId,
+        visible: false,
+      });
+
+      // Remount while host still retains the tab must NOT reload the page.
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab,
+            viewport: fakeViewport,
+          }),
+        );
+      });
+      expect(navigatedCalls).toHaveLength(1);
+
+      // Unmount, simulate silent LRU eviction on host (sync_bounds returns false on remount) -> auto-rebuilds!
+      await act(async () => {
+        root.render(null);
+      });
+      hostTabAlive = false;
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab,
+            viewport: fakeViewport,
+          }),
+        );
+      });
+      expect(navigatedCalls).toHaveLength(2);
+      expect(navigatedCalls[1]).toEqual({
+        tabId,
+        url: "http://localhost:5173/dashboard",
+      });
+
+      // Host eviction push event while hidden also clears keep-alive so next mount rebuilds immediately.
+      await act(async () => {
+        root.render(null);
+      });
+      handleBrowserHostEvent(
+        { type: "evicted", tabId },
+        null,
+        i18n.getFixedT("en-US"),
+      );
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab,
+            viewport: fakeViewport,
+          }),
+        );
+      });
+      expect(navigatedCalls).toHaveLength(3);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      }
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        value: originalRaf,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "cancelAnimationFrame", {
+        value: originalCancelRaf,
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+
+  test("guards stale concurrent navigation settlement by seq and defers eviction recreation while hidden", async () => {
+    const deferredNavs: Array<{
+      url: string;
+      resolve: (url: string) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const events =
+      createEventChannel<
+        Parameters<
+          Parameters<
+            typeof import("@/agent/shell").subscribeBrowserPreviewEvents
+          >[0]
+        >[0]
+      >();
+
+    installTestTransports({
+      shell: {
+        navigateBrowserPreview: ({ url }) =>
+          new Promise<string>((resolve, reject) => {
+            deferredNavs.push({ url, resolve, reject });
+          }),
+        syncBrowserPreviewBounds: async () => true,
+        cancelBrowserElementPicker: async () => {},
+        subscribeBrowserPreviewEvents: events.subscribe,
+      },
+    });
+
+    const tabId = useLayoutStore.getState().openBrowserTab({
+      url: "http://localhost:5173/first",
+      title: "First",
+    });
+    const readTab = () => {
+      const found = useLayoutStore
+        .getState()
+        .browserTabs.find((item) => item.tabId === tabId);
+      if (!found) throw new Error("Expected browser tab");
+      return found;
+    };
+
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        hidden: false,
+        activeElement: null,
+        documentElement: null,
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        innerWidth: 1200,
+        innerHeight: 800,
+        document: globalThis.document,
+        HTMLIFrameElement: class FakeIFrame {},
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: () => 1,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const fakeViewport = {
+      getBoundingClientRect: () => ({
+        left: 700,
+        top: 88,
+        right: 1180,
+        bottom: 760,
+        width: 480,
+        height: 672,
+        x: 700,
+        y: 88,
+        toJSON: () => ({}),
+      }),
+      closest: () => null,
+    } as unknown as HTMLDivElement;
+
+    const latestCtrlRef: {
+      current: ReturnType<typeof useBrowserPaneController> | null;
+    } = { current: null };
+    const root = createRoot(createBrowserHookHost());
+    try {
+      // 1. Start Nav1, then supersede with Nav2 before Nav1 settles.
+      const tab1 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab1,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(1);
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+
+      const seq2 = tab1.navigationSeq + 1;
+      useLayoutStore.getState().updateBrowserTabState(tabId, {
+        url: "http://localhost:5173/second",
+        navigationSeq: seq2,
+      });
+      const tab2 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab2,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(2);
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq2);
+
+      // Older Nav1 rejecting must NOT clear Nav2's committed seq, in-flight flag, or set errorMessage.
+      await act(async () => {
+        deferredNavs[0]?.reject(new Error("stale nav aborted"));
+      });
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq2);
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+      expect(latestCtrlRef.current?.errorMessage).toBeNull();
+
+      // Supersede with Nav3 while Nav2 is still in flight; Nav2 resolving must NOT clear Nav3's in-flight flag.
+      const seq3 = seq2 + 1;
+      useLayoutStore.getState().updateBrowserTabState(tabId, {
+        url: "http://localhost:5173/third",
+        navigationSeq: seq3,
+      });
+      const tab3 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab3,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(3);
+      await act(async () => {
+        deferredNavs[1]?.resolve("http://localhost:5173/second");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq3);
+
+      // Settling latest Nav3 clears in-flight state cleanly.
+      await act(async () => {
+        deferredNavs[2]?.resolve("http://localhost:5173/third");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(false);
+      expect(latestCtrlRef.current?.errorMessage).toBeNull();
+
+      // 2. Eviction while occluded/hidden (`!canRenderNative`) must defer recreation until visible again.
+      await act(async () => {
+        useDialogStore.getState().enterModalScope("test-hide-browser");
+      });
+      await act(async () => {
+        events.emit({ type: "evicted", tabId });
+      });
+      expect(deferredNavs).toHaveLength(3);
+
+      // Leaving modal restores `canRenderNative === true` and triggers deferred recreation once.
+      await act(async () => {
+        useDialogStore.getState().leaveModalScope("test-hide-browser");
+      });
+      expect(deferredNavs).toHaveLength(4);
+      expect(deferredNavs[3]?.url).toBe("http://localhost:5173/third");
+      await act(async () => {
+        deferredNavs[3]?.resolve("http://localhost:5173/third");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(false);
+    } finally {
+      useDialogStore.getState().leaveModalScope("test-hide-browser");
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      }
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        value: originalRaf,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "cancelAnimationFrame", {
+        value: originalCancelRaf,
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+
+  test("routes validated active-tab new_window_requested events and blocks unsafe or inactive requests", () => {
+    const tEn = i18n.getFixedT("en-US");
+    const tab1 = useLayoutStore.getState().openBrowserTab({
+      url: "http://localhost:5173/home",
+      title: "Home",
+    });
+    const tab2 = useLayoutStore.getState().openBrowserTab({
+      url: "http://localhost:5173/other",
+      title: "Other",
+    });
+    // tab2 is currently active; background tab1 cannot hijack navigation.
+    handleBrowserHostEvent(
+      {
+        type: "new_window_requested",
+        tabId: tab1,
+        url: "https://example.com/from-background",
+      },
+      null,
+      tEn,
+    );
+    expect(useLayoutStore.getState().browserTabs).toHaveLength(2);
+
+    // Unsafe URLs from the active tab are ignored.
+    for (const unsafe of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "about:blank",
+      "http://tauri.localhost/secret",
+    ]) {
+      handleBrowserHostEvent(
+        { type: "new_window_requested", tabId: tab2, url: unsafe },
+        null,
+        tEn,
+      );
+    }
+    expect(useLayoutStore.getState().browserTabs).toHaveLength(2);
+
+    // Valid http(s) URL from the active tab opens a new right-pane browser tab safely.
+    handleBrowserHostEvent(
+      {
+        type: "new_window_requested",
+        tabId: tab2,
+        url: "https://example.com/docs",
+      },
+      null,
+      tEn,
+    );
+    const tabs = useLayoutStore.getState().browserTabs;
+    expect(tabs).toHaveLength(3);
+    expect(tabs[2]?.url).toBe("https://example.com/docs");
   });
 });

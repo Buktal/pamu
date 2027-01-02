@@ -49,6 +49,9 @@ pub const SCHEDULED_TASK_WAKE_SETTLE_MS: u64 = 15_000;
 /// Execution timeout enforced on optional pre-check commands (60 seconds).
 pub const SCHEDULED_TASK_GATE_TIMEOUT_MS: u64 = 60_000;
 
+/// Execution timeout enforced on ephemeral managed worktree setup hooks (120 seconds).
+pub const SCHEDULED_TASK_WORKTREE_SETUP_TIMEOUT_MS: u64 = 120_000;
+
 /// Maximum captured UTF-8 bytes of scrubbed pre-check command output (8 KiB).
 pub const SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES: usize = 8_192;
 

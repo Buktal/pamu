@@ -1,6 +1,6 @@
 //! Per-workspace command allow/deny rule evaluation engine and live provider trait.
-//! Enforces strict precedence (`ReadOnly` -> `deny` -> `ask` -> `allow`), strict shell
-//! parsing, and typed allow-once / deny option selection with tightened fallbacks.
+//! Enforces strict precedence (`deny` -> `ReadOnly` / external MCP `ask` -> unsafe `ask` -> `allow`),
+//! strict shell parsing, and typed allow-once / deny option selection with tightened fallbacks.
 //! Note: `shlex` and POSIX-only AST crates are intentionally not reused here because they strip
 //! `#` comments, drop quote provenance for literal wildcards, lack Windows `cmd`/`powershell`
 //! and backslash semantics, and can fail open on partial parses; Pamu enforces a cross-platform
@@ -9,6 +9,8 @@
 mod matcher;
 mod parser;
 mod scanner;
+mod tokenizer;
+mod windows_safe;
 mod wrappers;
 
 #[cfg(test)]
@@ -23,19 +25,44 @@ use serde_json::Value;
 use crate::host_contracts::{CommandRuleEffect, WorkspaceCommandRule};
 
 use self::matcher::segment_matches_pattern;
-use self::parser::{parse_argv_command_for_deny, parse_shell_command};
+use self::parser::{
+    parse_argv_command_for_allow, parse_argv_command_for_deny, parse_shell_command,
+    parse_shell_command_for_allow,
+};
+use self::windows_safe::{
+    detect_explicit_outer_shell_for_argv, detect_explicit_outer_shell_for_shell,
+};
+use self::wrappers::ExplicitShellKind;
+
+/// Host operating system shell family governing when bare Windows deny/path views apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HostPlatform {
+    Posix,
+    Windows,
+}
+
+impl HostPlatform {
+    /// Returns the compile-time host platform.
+    pub(super) const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Posix
+        }
+    }
+}
 
 /// Explicit audit sentinel recorded when shell wrapper nesting exceeds `MAX_SHELL_UNWRAP_DEPTH`.
 pub(crate) const DEPTH_LIMIT_DENY_REASON: &str = "max_shell_unwrap_depth_exceeded";
 
-/// Candidate command payload inspected for workspace deny rules.
-enum DenyCandidate {
+/// Candidate command payload inspected for workspace command rules (raw shell string or argv).
+pub(super) enum CommandCandidate {
     Shell(String),
     Argv(Vec<String>),
 }
 
-impl DenyCandidate {
-    fn display_command(&self) -> String {
+impl CommandCandidate {
+    pub(super) fn display_command(&self) -> String {
         match self {
             Self::Shell(cmd) => cmd.clone(),
             Self::Argv(tokens) => tokens.join(" "),
@@ -79,24 +106,41 @@ pub(crate) enum CommandRuleDecision {
     },
 }
 
-/// Extracts the shell command payload from typed metadata or structured `detail`, failing closed
-/// to `None` when a JSON object lacks a command field or when a plain-text detail is multi-line.
-pub(crate) fn extract_approval_command(
+/// Parses a JSON array strictly as a non-empty argv vector of strings with a non-empty executable.
+fn extract_string_argv(arr: &[Value]) -> Option<Vec<String>> {
+    let tokens: Vec<String> = arr
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    if tokens.len() != arr.len() || tokens.is_empty() || tokens[0].trim().is_empty() {
+        return None;
+    }
+    Some(tokens)
+}
+
+/// Extracts the primary allow-evaluation candidate (shell string or JSON string-array argv),
+/// failing closed to `None` when a JSON object lacks a command field or a plain-text detail is multi-line.
+pub(super) fn extract_approval_command_for_allow(
     title: &str,
     detail: &str,
     explicit_command: Option<&str>,
-) -> Option<String> {
+) -> Option<CommandCandidate> {
     if let Some(cmd) = explicit_command.map(str::trim).filter(|v| !v.is_empty()) {
-        return Some(cmd.to_string());
+        return Some(CommandCandidate::Shell(cmd.to_string()));
     }
     let trimmed_detail = detail.trim();
     if let Some(obj) = parse_json_object(trimmed_detail) {
         return APPROVAL_COMMAND_JSON_KEYS
             .iter()
-            .find_map(|key| obj.get(*key).and_then(Value::as_str))
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+            .find_map(|key| match obj.get(*key) {
+                Some(Value::String(value)) => {
+                    let trimmed = value.trim();
+                    (!trimmed.is_empty()).then(|| CommandCandidate::Shell(trimmed.to_string()))
+                }
+                Some(Value::Array(arr)) => extract_string_argv(arr).map(CommandCandidate::Argv),
+                _ => None,
+            });
     }
     if !is_command_approval(title) || trimmed_detail.is_empty() {
         return None;
@@ -104,36 +148,31 @@ pub(crate) fn extract_approval_command(
     if trimmed_detail.contains('\n') || trimmed_detail.contains('\r') {
         return None;
     }
-    Some(trimmed_detail.to_string())
+    Some(CommandCandidate::Shell(trimmed_detail.to_string()))
 }
 
 /// Appends a trimmed non-empty shell candidate if not already present.
-fn push_unique_shell_candidate(candidates: &mut Vec<DenyCandidate>, raw: &str) {
+fn push_unique_shell_candidate(candidates: &mut Vec<CommandCandidate>, raw: &str) {
     let trimmed = raw.trim();
     if !trimmed.is_empty()
         && !candidates
             .iter()
-            .any(|item| matches!(item, DenyCandidate::Shell(existing) if existing == trimmed))
+            .any(|item| matches!(item, CommandCandidate::Shell(existing) if existing == trimmed))
     {
-        candidates.push(DenyCandidate::Shell(trimmed.to_string()));
+        candidates.push(CommandCandidate::Shell(trimmed.to_string()));
     }
 }
 
 /// Appends an exact non-empty string-array argv candidate if not already present.
-fn push_unique_argv_candidate(candidates: &mut Vec<DenyCandidate>, arr: &[Value]) {
-    let tokens: Vec<String> = arr
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    if tokens.len() != arr.len() || tokens.is_empty() {
+fn push_unique_argv_candidate(candidates: &mut Vec<CommandCandidate>, arr: &[Value]) {
+    let Some(tokens) = extract_string_argv(arr) else {
         return;
-    }
+    };
     if !candidates
         .iter()
-        .any(|item| matches!(item, DenyCandidate::Argv(existing) if existing == &tokens))
+        .any(|item| matches!(item, CommandCandidate::Argv(existing) if existing == &tokens))
     {
-        candidates.push(DenyCandidate::Argv(tokens));
+        candidates.push(CommandCandidate::Argv(tokens));
     }
 }
 
@@ -143,8 +182,8 @@ fn extract_approval_commands_for_deny(
     title: &str,
     detail: &str,
     explicit_command: Option<&str>,
-) -> Vec<DenyCandidate> {
-    let mut candidates: Vec<DenyCandidate> = Vec::new();
+) -> Vec<CommandCandidate> {
+    let mut candidates: Vec<CommandCandidate> = Vec::new();
     if let Some(cmd) = explicit_command {
         push_unique_shell_candidate(&mut candidates, cmd);
     }
@@ -195,31 +234,86 @@ fn needs_windows_deny_view(text: &str) -> bool {
     text.contains('\\') || text.contains('^') || text.contains('`')
 }
 
-/// Evaluates one deny candidate across primary POSIX and optional Windows/cmd.exe deny views.
+/// Detects the explicit outer shell host from a command candidate while preserving backslashes.
+fn detect_outer_shell(candidate: &CommandCandidate) -> ExplicitShellKind {
+    match candidate {
+        CommandCandidate::Shell(cmd) => detect_explicit_outer_shell_for_shell(cmd),
+        CommandCandidate::Argv(tokens) => detect_explicit_outer_shell_for_argv(tokens),
+    }
+}
+
+/// Returns whether an outer raw shell command string cannot be split, expanded, or
+/// quote-inverted by Windows `cmd.exe` or PowerShell escape rules.
+fn is_cmd_exe_quote_safe_outer_shell(cmd: &str) -> bool {
+    let mut in_double_quote = false;
+    let mut prev = '\0';
+    for ch in cmd.chars() {
+        if matches!(ch, '\r' | '\n' | '\0' | '`' | '%' | '!') {
+            return false;
+        }
+        if prev == '\\' && matches!(ch, '"' | '\'') {
+            return false;
+        }
+        if ch == '"' {
+            in_double_quote = !in_double_quote;
+        } else if !in_double_quote && matches!(ch, '&' | '|' | '<' | '>' | '^' | '(' | ')' | '\\') {
+            return false;
+        }
+        prev = ch;
+    }
+    !in_double_quote
+}
+
+/// Evaluates one deny candidate across primary POSIX and platform/shell-scoped Windows deny views.
 fn evaluate_deny_candidate(
-    candidate: &DenyCandidate,
+    candidate: &CommandCandidate,
     deny_rules: &[&WorkspaceCommandRule],
     options: &[InteractionOption],
+    platform: HostPlatform,
 ) -> Option<CommandRuleDecision> {
     let mut views = Vec::with_capacity(3);
+    let outer_shell = detect_outer_shell(candidate);
+    let posix_view = match candidate {
+        CommandCandidate::Shell(deny_cmd) => parse_shell_command(deny_cmd),
+        CommandCandidate::Argv(tokens) => parse_argv_command_for_deny(tokens),
+    };
+    let outer_safe_for_windows_suppression = match candidate {
+        CommandCandidate::Argv(_) => true,
+        CommandCandidate::Shell(cmd) => is_cmd_exe_quote_safe_outer_shell(cmd),
+    };
+    let is_unwrapped_posix = outer_shell == ExplicitShellKind::Posix
+        && posix_view.unwrapped_single_posix_wrapper
+        && outer_safe_for_windows_suppression;
+    let allow_win_literal = match outer_shell {
+        ExplicitShellKind::WindowsCmd | ExplicitShellKind::WindowsPowerShell => true,
+        ExplicitShellKind::Posix | ExplicitShellKind::None => {
+            platform == HostPlatform::Windows && !is_unwrapped_posix
+        }
+    };
+    let allow_win_cmd = match outer_shell {
+        ExplicitShellKind::WindowsCmd => true,
+        ExplicitShellKind::WindowsPowerShell => false,
+        ExplicitShellKind::Posix | ExplicitShellKind::None => {
+            platform == HostPlatform::Windows && !is_unwrapped_posix
+        }
+    };
+    views.push(posix_view);
     match candidate {
-        DenyCandidate::Shell(deny_cmd) => {
-            views.push(parse_shell_command(deny_cmd));
+        CommandCandidate::Shell(deny_cmd) => {
             let win_needed = needs_windows_deny_view(deny_cmd);
-            if win_needed {
+            if allow_win_literal && win_needed {
                 views.push(parser::parse_shell_command_windows_literal(deny_cmd));
             }
-            if win_needed || deny_cmd.contains('\'') {
+            if allow_win_cmd && (win_needed || deny_cmd.contains('\'')) {
                 views.push(parser::parse_shell_command_windows_cmd(deny_cmd));
             }
         }
-        DenyCandidate::Argv(tokens) => {
-            views.push(parse_argv_command_for_deny(tokens));
+        CommandCandidate::Argv(tokens) => {
             let win_needed = tokens.iter().any(|tok| needs_windows_deny_view(tok));
-            if win_needed {
+            if allow_win_literal && win_needed {
                 views.push(parser::parse_argv_command_for_deny_windows_literal(tokens));
             }
-            if win_needed || tokens.iter().any(|tok| tok.contains('\'')) {
+            if allow_win_cmd && (win_needed || tokens.iter().any(|tok| tok.contains('\''))) {
                 views.push(parser::parse_argv_command_for_deny_windows_cmd(tokens));
             }
         }
@@ -250,7 +344,7 @@ fn evaluate_deny_candidate(
 }
 
 /// Evaluates an incoming `Interaction::Approval` against workspace command rules, permission mode,
-/// and thread origin.
+/// and thread origin for the current host platform.
 /// Precedence: `deny` rules always win -> `ReadOnly` never auto-allows -> external MCP `ask`
 /// bypasses `allow` auto-approval so every write/command requires desktop confirmation ->
 /// unsafe/unmatched falls back to `Ask` -> `allow` only when every parsed subcommand matches.
@@ -263,6 +357,34 @@ pub(crate) fn evaluate_approval_command_rules_for_origin(
     thread_origin: crate::model::ThreadOrigin,
     rules: &[WorkspaceCommandRule],
 ) -> CommandRuleDecision {
+    evaluate_approval_command_rules_for_origin_on_platform(
+        title,
+        detail,
+        explicit_command,
+        options,
+        permission_mode,
+        thread_origin,
+        rules,
+        HostPlatform::current(),
+    )
+}
+
+/// Evaluates an incoming `Interaction::Approval` against workspace command rules for an explicit
+/// `HostPlatform`, narrowing bare Windows deny/path heuristics to Windows hosts.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal platform-parameterized command rule evaluator"
+)]
+pub(super) fn evaluate_approval_command_rules_for_origin_on_platform(
+    title: &str,
+    detail: &str,
+    explicit_command: Option<&str>,
+    options: &[InteractionOption],
+    permission_mode: PermissionMode,
+    thread_origin: crate::model::ThreadOrigin,
+    rules: &[WorkspaceCommandRule],
+    platform: HostPlatform,
+) -> CommandRuleDecision {
     if rules.is_empty() {
         return CommandRuleDecision::Ask;
     }
@@ -274,7 +396,9 @@ pub(crate) fn evaluate_approval_command_rules_for_origin(
         .collect();
     if !deny_rules.is_empty() {
         for candidate in extract_approval_commands_for_deny(title, detail, explicit_command) {
-            if let Some(decision) = evaluate_deny_candidate(&candidate, &deny_rules, options) {
+            if let Some(decision) =
+                evaluate_deny_candidate(&candidate, &deny_rules, options, platform)
+            {
                 return decision;
             }
         }
@@ -288,10 +412,14 @@ pub(crate) fn evaluate_approval_command_rules_for_origin(
         return CommandRuleDecision::Ask;
     }
 
-    let Some(command) = extract_approval_command(title, detail, explicit_command) else {
+    let Some(candidate) = extract_approval_command_for_allow(title, detail, explicit_command)
+    else {
         return CommandRuleDecision::Ask;
     };
-    let parsed = parse_shell_command(&command);
+    let parsed = match &candidate {
+        CommandCandidate::Shell(command) => parse_shell_command_for_allow(command, platform),
+        CommandCandidate::Argv(tokens) => parse_argv_command_for_allow(tokens),
+    };
 
     // 3. Unsafe shell constructs never auto-allow; fall back to interactive Ask.
     if parsed.has_unsafe_syntax || parsed.allow_segments.is_empty() {
@@ -325,7 +453,7 @@ pub(crate) fn evaluate_approval_command_rules_for_origin(
     };
     CommandRuleDecision::Allow {
         matched_pattern: matched_patterns.join(", "),
-        command,
+        command: candidate.display_command(),
         reply: InteractionReply::Choose {
             option_id: allow_option_id,
         },

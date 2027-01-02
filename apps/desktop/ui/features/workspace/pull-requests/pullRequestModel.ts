@@ -425,7 +425,15 @@ export function evaluatePullRequestCreateGuard(params: {
   return { canSubmit: true, blockReason: null };
 }
 
-// Evaluates whether inline "Push & Create PR" is enabled for an unpushed branch.
+// Returns whether the branch has unpushed history (never pushed yet or local commits ahead of upstream).
+export function needsPushBeforePullRequest(
+  prepare: PreparePullRequestResult | null,
+): boolean {
+  if (!prepare) return false;
+  return !prepare.branchPushed || prepare.aheadCount > 0;
+}
+
+// Evaluates whether inline "Push & Create PR" is enabled for an unpushed or ahead branch.
 export function evaluatePullRequestPushAndCreateGuard(params: {
   prepare: PreparePullRequestResult | null;
   baseBranch: string;
@@ -442,7 +450,7 @@ export function evaluatePullRequestPushAndCreateGuard(params: {
     !prepare ||
     prepare.unavailableReason !== null ||
     prepare.existingPullRequest !== null ||
-    prepare.branchPushed ||
+    !needsPushBeforePullRequest(prepare) ||
     !prepare.headBranch ||
     !prepare.pushRemoteName
   ) {

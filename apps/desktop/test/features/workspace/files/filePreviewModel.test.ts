@@ -282,4 +282,61 @@ describe("filePreviewModel", () => {
       scrollTarget: null,
     });
   });
+
+  test("preserves non-UTF-8 encoding metadata across code, markdown, and svg previews while defaulting UTF-8 to null", () => {
+    const gbkCode = classifyWorkspaceFilePreview({
+      kind: "text",
+      relativePath: "legacy/notes.txt",
+      content: "中文内容\n",
+      byteLength: 9,
+      lineCount: 1,
+      truncated: false,
+      limitBytes: EIGHT_MIB,
+      extension: "txt",
+      contentSha256: null,
+      modifiedUnixMs: 1_700_000_000_000,
+      editable: false,
+      encoding: "GBK",
+    });
+    expect(gbkCode.kind).toBe("code");
+    if (gbkCode.kind === "code") {
+      expect(gbkCode.encoding).toBe("GBK");
+      expect(gbkCode.editable).toBe(false);
+    }
+
+    const latinMd = classifyWorkspaceFilePreview({
+      kind: "text",
+      relativePath: "legacy/README.md",
+      content: "# Café\n",
+      byteLength: 7,
+      lineCount: 1,
+      truncated: false,
+      limitBytes: EIGHT_MIB,
+      extension: "md",
+      contentSha256: null,
+      modifiedUnixMs: 1_700_000_000_000,
+      editable: false,
+      encoding: "windows-1252",
+    });
+    expect(latinMd.kind).toBe("markdown");
+    if (latinMd.kind === "markdown") {
+      expect(latinMd.encoding).toBe("windows-1252");
+    }
+
+    const utf8Code = classifyWorkspaceFilePreview({
+      kind: "text",
+      relativePath: "src/utf8.ts",
+      content: "export const ok = true;\n",
+      byteLength: 24,
+      lineCount: 1,
+      truncated: false,
+      limitBytes: EIGHT_MIB,
+      extension: "ts",
+      ...BASE_TEXT_META,
+    });
+    expect(utf8Code.kind).toBe("code");
+    if (utf8Code.kind === "code") {
+      expect(utf8Code.encoding).toBeNull();
+    }
+  });
 });

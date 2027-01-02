@@ -368,12 +368,13 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         turn_id: Uuid,
         _workspace_id: Option<Uuid>,
         execution_root: PathBuf,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, ()> {
         let weak = self.weak.clone();
         Box::pin(async move {
             if let Some(inner) = weak.upgrade() {
                 CheckpointService { inner }
-                    .handle_capture_before(thread_id, turn_id, execution_root)
+                    .handle_capture_before(thread_id, turn_id, execution_root, cancel)
                     .await;
             }
         })
@@ -517,14 +518,10 @@ impl CheckpointService {
             let upgraded = weak.upgrade();
             Box::pin(async move {
                 if let Some(inner) = upgraded {
-                    tokio::join!(
-                        inner
-                            .timeout_backoff
-                            .cancel_all_and_wait_probes(SHUTDOWN_RESTORE_DRAIN_BUDGET),
-                        inner
-                            .in_flight_after
-                            .cancel_all_and_wait(SHUTDOWN_RESTORE_DRAIN_BUDGET),
-                    );
+                    inner
+                        .in_flight_after
+                        .cancel_all_and_wait(SHUTDOWN_RESTORE_DRAIN_BUDGET)
+                        .await;
                     inner
                         .active_restores
                         .wait_until_drained(SHUTDOWN_RESTORE_DRAIN_BUDGET)
