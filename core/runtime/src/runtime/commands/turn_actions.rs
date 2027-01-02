@@ -16,6 +16,7 @@ use crate::{
             turn_staging::{commit_claimed_off_lock, rollback_claimed_off_lock},
         },
         followups::{MAX_FOLLOWUP_PROMPT_BYTES, MAX_FOLLOWUP_REFERENCES},
+        session_ops::is_leading_slash_command_prompt,
     },
     session_ops::TurnKind,
     support::now_epoch_millis,
@@ -32,7 +33,7 @@ fn validate_steer_input(input: &SteerTurnInput) -> Result<(), RuntimeError> {
     {
         return Err(RuntimeError::Core(RuntimeCoreError::InvalidSteerPayload));
     }
-    if input.prompt.trim_start().starts_with('/') {
+    if is_leading_slash_command_prompt(&input.prompt) {
         return Err(RuntimeError::Core(RuntimeCoreError::InvalidSteerPayload));
     }
     Ok(())
@@ -67,10 +68,7 @@ impl AgentRuntime {
             .get(&thread_id)
             .filter(|live| live.turn_id() == active.id)
             .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotActive))?;
-        if live.kind() != TurnKind::Standard
-            || live.status().is_terminal()
-            || live.status() == TurnStatus::Stopping
-        {
+        if live.kind() != TurnKind::Standard || live.status() != TurnStatus::Running {
             return Err(RuntimeError::Core(RuntimeCoreError::TurnNotActive));
         }
         let provider = self
@@ -124,8 +122,8 @@ impl AgentRuntime {
         state.flush_pending_deltas(thread_id);
         let Some(live) = state.live_turns.get_mut(&thread_id).filter(|live| {
             live.turn_id() == active_turn_id
-                && !live.status().is_terminal()
-                && live.status() != TurnStatus::Stopping
+                && live.kind() == TurnKind::Standard
+                && live.status() == TurnStatus::Running
         }) else {
             return Err(RuntimeError::Core(RuntimeCoreError::TurnNotActive));
         };
