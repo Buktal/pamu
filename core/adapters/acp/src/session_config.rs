@@ -31,10 +31,19 @@ use crate::{
     session::{AcpConversation, Peer},
 };
 
-/// Bounded wait for live `session/set_mode` and `session/set_config_option` RPC switches.
-const ACP_CONFIG_SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum and maximum bounds for live `session/set_mode` and `session/set_config_option` switches.
+const ACP_CONFIG_SWITCH_MIN_TIMEOUT: Duration = Duration::from_secs(10);
+const ACP_CONFIG_SWITCH_MAX_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bounded settle wait for post-open `available_commands_update` before evaluating `/compact`.
 const ACP_COMPACT_CAPABILITY_SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Scales live ACP config/mode switch timeout relative to the flavor's `handshake_timeout`
+/// (`handshake_timeout / 2`, clamped to `10s..=30s` and never exceeding `handshake_timeout`).
+pub(crate) fn acp_config_switch_timeout(handshake_timeout: Duration) -> Duration {
+    (handshake_timeout / 2)
+        .clamp(ACP_CONFIG_SWITCH_MIN_TIMEOUT, ACP_CONFIG_SWITCH_MAX_TIMEOUT)
+        .min(handshake_timeout)
+}
 
 /// Opened ACP session paired with advertised modes and session configuration options.
 struct OpenedAcpSession {
@@ -130,6 +139,7 @@ impl AcpConversation {
         );
         self.model_config_id = parsed.model_config_id;
         self.thought_config_id = parsed.thought_config_id;
+        self.available_thought_levels = parsed.available_thought_levels;
         self.applied_model_id = parsed.current_model_id.clone();
         self.applied_effort = parsed.current_thought_level.clone();
         if capture_defaults {
@@ -293,16 +303,12 @@ impl AcpConversation {
         if self.applied_acp_mode.as_deref() == Some(target_mode.as_str()) {
             return Ok(());
         }
+        let switch_timeout = acp_config_switch_timeout(self.flavor.handshake_timeout());
         let req = SetSessionModeRequest::new(
             open.session_id().clone(),
             SessionModeId::from(target_mode.clone()),
         );
-        match timeout(
-            ACP_CONFIG_SWITCH_TIMEOUT,
-            self.cx.send_request(req).block_task(),
-        )
-        .await
-        {
+        match timeout(switch_timeout, self.cx.send_request(req).block_task()).await {
             Ok(Ok(_)) => {
                 self.applied_acp_mode = Some(target_mode);
                 Ok(())
@@ -371,6 +377,16 @@ impl AcpConversation {
             }
             return Ok(ConfigSyncOutcome::Applied);
         }
+        if !is_model && (config_id.is_none() || self.available_thought_levels.is_empty()) {
+            if requested.is_some() {
+                log::warn!(
+                    "ACP: active model does not support reasoning effort; ignoring requested effort '{target_val}'"
+                );
+            }
+            self.applied_effort = None;
+            self.effort_overridden = false;
+            return Ok(ConfigSyncOutcome::Applied);
+        }
         let Some(config_id) = config_id else {
             if requested.is_some() {
                 return Err(format!(
@@ -383,6 +399,7 @@ impl AcpConversation {
                 ConfigSyncOutcome::Applied
             });
         };
+        let switch_timeout = acp_config_switch_timeout(self.flavor.handshake_timeout());
         let Some(config_options) = send_config_option_switch(
             &self.cx,
             self.session.as_ref().map(|s| s.session_id().clone()),
@@ -390,6 +407,7 @@ impl AcpConversation {
             config_id,
             &target_val,
             requested.is_none() && overridden,
+            switch_timeout,
         )
         .await?
         else {
@@ -422,6 +440,7 @@ impl AcpConversation {
         }
         if parsed.thought_config_id.is_some() {
             self.thought_config_id = parsed.thought_config_id;
+            self.available_thought_levels = parsed.available_thought_levels;
             if let Some(current_effort) = parsed.current_thought_level {
                 if !self.effort_overridden && self.default_effort.is_none() {
                     self.default_effort = Some(current_effort.clone());
@@ -431,6 +450,7 @@ impl AcpConversation {
         } else if has_model_snapshot {
             // The newly active model exposes no `thought_level` config option; clear active effort tracking.
             self.thought_config_id = None;
+            self.available_thought_levels.clear();
             self.applied_effort = None;
             self.effort_overridden = false;
         }
@@ -614,6 +634,7 @@ async fn send_config_option_switch(
     config_id: SessionConfigId,
     value: &str,
     allow_reopen_fallback: bool,
+    switch_timeout: Duration,
 ) -> Result<Option<Vec<SessionConfigOption>>, String> {
     let Some(session_id) = session_id else {
         return Err(format!("ACP session is not open; cannot switch {label}"));
@@ -623,7 +644,7 @@ async fn send_config_option_switch(
         config_id,
         SessionConfigOptionValue::value_id(value.to_string()),
     );
-    match timeout(ACP_CONFIG_SWITCH_TIMEOUT, cx.send_request(req).block_task()).await {
+    match timeout(switch_timeout, cx.send_request(req).block_task()).await {
         Ok(Ok(resp)) => Ok(Some(resp.config_options)),
         Ok(Err(error)) if !allow_reopen_fallback => {
             Err(format!("ACP rejected {label} switch ({value}): {error}"))

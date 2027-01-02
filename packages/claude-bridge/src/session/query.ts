@@ -57,6 +57,46 @@ export type QueryRun = {
   done: Promise<void>;
 };
 
+/** Hard timeout ceiling for SDK control RPCs (`setPermissionMode`, `setModel`, `stopTask`). */
+export const CONTROL_CALL_TIMEOUT_MS = 5_000;
+
+/** Hard timeout ceiling when awaiting an aborted/idle SDK query generator to unwind. */
+export const IDLE_CLOSE_TIMEOUT_MS = 3_000;
+
+// Awaits `promise` up to `timeoutMs` (and optional `signal`), cleaning up timers and swallowing late rejections.
+export async function awaitWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
+    void promise.catch(() => {});
+    throw new Error(`${label} (aborted)`);
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const fail = (message: string) => {
+        void promise.catch(() => {});
+        reject(new Error(message));
+      };
+      timer = setTimeout(() => fail(label), timeoutMs);
+      if (signal) {
+        onAbort = () => fail(`${label} (aborted)`);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      promise.then(resolve, reject);
+    });
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 const READ_ONLY_PLAN_MODE_INSTRUCTIONS =
   "This conversation is in read-only mode. Read, search, and inspect the workspace directly to answer the user's request. Do not write or edit any files (including plan files), do not run mutating commands, and do not call ExitPlanMode; if the user asks to create or modify files or execute commands, explain that the conversation is currently in read-only mode and ask them to switch the permission mode in the bottom-left selector.";
 
@@ -489,10 +529,11 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
 }
 
 // Reconciles an idle query against `policy`, hot-switching model and compatible permission modes
-// before falling back to closing and resuming.
+// under hard timeouts before falling back to closing and resuming.
 export async function reconcileIdleQueryForPolicy(
   ctx: BridgeSessionState,
   policy: ClaudeQueryPolicy,
+  signal?: AbortSignal,
 ): Promise<void> {
   const idle = ctx.current;
   if (!idle || idle.policyKey === policy.key) return;
@@ -505,25 +546,35 @@ export async function reconcileIdleQueryForPolicy(
     try {
       if (idle.sdkPermissionMode !== policy.sdkPermissionMode) {
         if (typeof idle.handle.setPermissionMode !== "function") {
-          await closeIdleQuery(ctx, idle);
+          await closeIdleQuery(ctx, idle, signal);
           return;
         }
-        await idle.handle.setPermissionMode(policy.sdkPermissionMode);
+        await awaitWithTimeout(
+          idle.handle.setPermissionMode(policy.sdkPermissionMode),
+          ctx.controlCallTimeoutMs,
+          "Claude setPermissionMode timed out",
+          signal,
+        );
         idle.sdkPermissionMode = policy.sdkPermissionMode;
         idle.basePolicyKey = policy.baseKey;
       }
       if (idle.modelId !== policy.modelId) {
-        await idle.handle.setModel(policy.modelId);
+        await awaitWithTimeout(
+          idle.handle.setModel(policy.modelId),
+          ctx.controlCallTimeoutMs,
+          "Claude setModel timed out",
+          signal,
+        );
         idle.modelId = policy.modelId;
       }
       idle.policyKey = policy.key;
       return;
     } catch {
-      await closeIdleQuery(ctx, idle);
+      await closeIdleQuery(ctx, idle, signal);
       return;
     }
   }
-  await closeIdleQuery(ctx, idle);
+  await closeIdleQuery(ctx, idle, signal);
 }
 
 // Opens a resumable SDK query configured with `policy` and registers it on `ctx`.
@@ -597,13 +648,20 @@ export function openQuery(
   return run;
 }
 
-// Gracefully closes an idle query so the next turn can reopen with updated policy and resume the native session.
-async function closeIdleQuery(
+// Gracefully closes an idle query under a hard timeout so a stuck SDK generator cannot deadlock turns or shutdown.
+export async function closeIdleQuery(
   ctx: BridgeSessionState,
   run: QueryRun,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (ctx.current === run) ctx.current = undefined;
+  run.boundTurnId = undefined;
   run.prompts.end();
   run.abort.abort();
-  await run.done;
+  await awaitWithTimeout(
+    run.done,
+    ctx.idleCloseTimeoutMs,
+    "Claude idle query close timed out",
+    signal,
+  ).catch(() => {});
 }

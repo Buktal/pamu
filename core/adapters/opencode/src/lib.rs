@@ -24,9 +24,9 @@ use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderConfig, ProviderDescription, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
-    SessionContext, TextGenerationRequest, TextGenerationResult, WorkspaceBinding,
+    ProviderConfig, ProviderDescription, ProviderError, ProviderFuture, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    TextGenerationRequest, TextGenerationResult, WorkspaceBinding,
 };
 pub(crate) use session::mcp::RemoteMcpRegistry;
 
@@ -228,19 +228,13 @@ impl ProviderAdapter for OpenCodeAdapter {
         let remote_mcp_registry = self.remote_mcp_registry.clone();
         Box::pin(async move {
             let (session, input, output) = support_session::session_channels();
-            tokio::spawn(async move {
-                let result =
-                    match session::open(context, output.clone(), &servers, &remote_mcp_registry)
-                        .await
-                    {
-                        Ok((mut session, _server)) => session.run(input).await,
-                        Err(reason) => Err(reason),
-                    };
-                let reason = result
-                    .err()
-                    .unwrap_or_else(|| "OpenCode session closed".into());
-                let _ = output.send(ProviderEvent::Disconnected { reason }).await;
-            });
+            tokio::spawn(session::run_connection(
+                context,
+                input,
+                output,
+                servers,
+                remote_mcp_registry,
+            ));
             Ok(session)
         })
     }

@@ -159,6 +159,7 @@ async fn initialize_conversation(
         applied_acp_mode: None,
         model_config_id: None,
         thought_config_id: None,
+        available_thought_levels: Vec::new(),
         default_model_id: None,
         default_effort: None,
         applied_model_id: None,
